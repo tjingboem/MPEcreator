@@ -16,6 +16,10 @@ Draw a pitch curve over one note in the MIDI editor: **Ctrl+Alt+left drag** over
 - **Flat**: click a note to remove its bend (neutral line).
 - **Vibrato**: click a note to add vibrato. Drag up/down = depth (0-200 cents), right/left = rate (2-10 Hz); the sliders set depth, rate, start and ramp-in (% of the note). Defaults 35 cents, 5.5 Hz, start 15%, ramp 35%. Applying it again replaces the earlier vibrato (it remembers the curve underneath while the script runs); a short fade-out at note-off.
 
+## Preview
+
+Every note in the active take with a non-neutral pitch bend shows a thin grey curve (muted notes dimmer). It follows scroll and zoom and re-reads the take only when its MIDI hash changes. Checkbox "Show all curves" turns it off.
+
 ## Channels, resets, timebase
 
 - **Channels:** with "MPE member channels only" on (default), a note keeps its channel if that is a member channel (2-16) with no overlapping note. Otherwise it moves to a member channel that has no notes and no channel events anywhere in the take. If none is left, the edit is refused (status line says so). Off = the old rule (own channel unless an overlapping note uses it).

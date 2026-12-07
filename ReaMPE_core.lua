@@ -192,4 +192,20 @@ function M.serialize(events)
     return table.concat(t, ";")
 end
 
+-- ---- preview ----
+-- The curve a note plays: events = the channel's pitch bends sorted by ppq. Returns points {ppq, value} from note start to just before note
+-- end, or nil when the note sits at neutral pitch all the way (nothing to show).
+function M.curve_points(events, note_s, note_e, tolerance)
+    tolerance = tolerance or 8
+    local last = math.max(note_s, math.ceil(note_e) - 1)
+    local pts = { { ppq = note_s, value = M.value_at(events, note_s) } }
+    for _, e in ipairs(events) do
+        if e.ppq > note_s and e.ppq < last then pts[#pts + 1] = { ppq = e.ppq, value = e.value } end
+    end
+    if last > note_s then pts[#pts + 1] = { ppq = last, value = M.value_at(events, last) } end
+    local moved = false
+    for _, p in ipairs(pts) do if math.abs(p.value - 8192) > tolerance then moved = true break end end
+    return moved and pts or nil
+end
+
 return M

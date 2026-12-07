@@ -86,5 +86,12 @@ check(vb[1].value == 9000 and vb[#vb].value == 9000, "depth 0 keeps the baseline
 check(#C.vibrato_events(0, 3840 * 100, {}, { depth = 50, rate = 10, start = 0, ramp = 0 }, conv) <= 4100, "event count is capped")
 check(C.serialize({ { ppq = 1, value = 2 }, { ppq = 3, value = 4 } }) == "1:2;3:4", "serialize")
 
+-- preview points
+local cev = { { ppq = 90, value = 8192 }, { ppq = 100, value = 9000 }, { ppq = 150, value = 9500 }, { ppq = 300, value = 8192 } }
+local cp = C.curve_points(cev, 100, 200)
+check(cp and cp[1].ppq == 100 and cp[1].value == 9000 and cp[#cp].ppq == 199 and #cp == 3, "curve points: start, inner event, end")
+check(C.curve_points({ { ppq = 0, value = 8192 } }, 100, 200) == nil and C.curve_points({}, 100, 200) == nil, "neutral note = no curve")
+check(C.curve_points({ { ppq = 0, value = 9000 } }, 100, 200) ~= nil, "a held bend from before the note shows")
+
 print(string.format("RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

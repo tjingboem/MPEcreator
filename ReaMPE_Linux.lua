@@ -19,7 +19,7 @@ if not reaper.JS_Window_FindChildByID or not reaper.ImGui_CreateContext then
 end
 
 local ctx = reaper.ImGui_CreateContext("ReaMPE Linux")
-local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true,
+local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true,
            vib = { depth = C.VIB_DEFAULT.depth, rate = C.VIB_DEFAULT.rate, start = C.VIB_DEFAULT.start, ramp = C.VIB_DEFAULT.ramp } }   -- tool 1 Freehand, 2 Flat, 3 Vibrato   -- mod 1 = Ctrl+Alt, 2 = Win, 3 = Shift+Win
 local ov = { bm = nil, roll = nil, w = 0, h = 0 }
 local stroke = nil          -- { pts = {}, note = {...}, view = ..., rect = {...} }
@@ -163,6 +163,41 @@ local function vibrato_baseline(take, note)
     return cur
 end
 
+-- ---------- faint preview of every curve in the take ----------
+local cache = { take = nil, hash = nil, notes = {}, ev = {} }
+local function refresh_cache(take)
+    local _, h = reaper.MIDI_GetHash(take, false, "")
+    if cache.take == take and cache.hash == h then return end
+    cache.take, cache.hash, cache.notes, cache.ev = take, h, {}, {}
+    local _, nn, ncc = reaper.MIDI_CountEvts(take)
+    for i = 0, nn - 1 do
+        local ok, sel, muted, s_, e_, ch, pitch = reaper.MIDI_GetNote(take, i)
+        if ok then cache.notes[#cache.notes + 1] = { s = s_, e = e_, ch = ch, pitch = pitch, muted = muted } end
+    end
+    for i = 0, ncc - 1 do
+        local ok, _, _, ppq, cmsg, cch, m2, m3 = reaper.MIDI_GetCC(take, i)
+        if ok and cmsg == 0xE0 then
+            local l = cache.ev[cch]
+            if not l then l = {}; cache.ev[cch] = l end
+            l[#l + 1] = { ppq = ppq, value = m2 | (m3 << 7) }
+        end
+    end
+    for _, l in pairs(cache.ev) do table.sort(l, function(a, b) return a.ppq < b.ppq end) end
+end
+-- the faint curves of the notes in view: list of { note, pts }
+local function faint_curves(take, mapper, w)
+    refresh_cache(take)
+    local out = {}
+    for _, n in ipairs(cache.notes) do
+        local l = cache.ev[n.ch]
+        if l and mapper.x(n.e) >= 0 and mapper.x(n.s) <= w then
+            local pts = C.curve_points(l, n.s, n.e)
+            if pts then out[#out + 1] = { note = n, pts = pts } end
+        end
+    end
+    return out
+end
+
 -- ---------- overlay ----------
 local function ensure_overlay(st)
     if ov.roll ~= st.roll or ov.w ~= st.w or ov.h ~= st.h then
@@ -191,9 +226,25 @@ local function dashed_rect(bm, x1, y1, x2, y2, col)
     local function seg(a, b, c, d) reaper.JS_LICE_Line(bm, a, b, c, d, col, 0.8, "COPY", false) end
     seg(x1, y1, x2, y1); seg(x1, y2, x2, y2); seg(x1, y1, x1, y2); seg(x2, y1, x2, y2)
 end
-local function draw(st, mapper, note, pts, curve)
+local function draw(st, mapper, note, pts, curve, faint)
     ensure_overlay(st)
     reaper.JS_LICE_Clear(ov.bm, 0)
+    if faint then
+        local rh = mapper.view.rowHeight
+        for _, f in ipairs(faint) do
+            local base = mapper.y(f.note.pitch)
+            local px, py
+            for _, p in ipairs(f.pts) do
+                local x, y = mapper.x(p.ppq), C.y_from_value(p.value, base, rh)
+                if px then
+                    local a = f.note.muted and 0.35 or 0.8
+                    reaper.JS_LICE_Line(ov.bm, px, py, x, y, 0xFFAAAAAA, a, "COPY", true)
+                    reaper.JS_LICE_Line(ov.bm, px, py + 1, x, y + 1, 0xFFAAAAAA, a, "COPY", true)
+                end
+                px, py = x, y
+            end
+        end
+    end
     if note then
         local x1, x2 = mapper.x(note.s), mapper.x(note.e)
         local rh = mapper.view.rowHeight
@@ -315,12 +366,12 @@ local function frame()
             if inside then show = pick_note(st.take, mapper, rx, ry) end
         end
         if stroke then written = nil end
-        draw(st, mapper, show, stroke and stroke.tool == 1 and stroke.pts or nil, preview or written)
+        draw(st, mapper, show, stroke and stroke.tool == 1 and stroke.pts or nil, preview or written, S.show and faint_curves(st.take, mapper, st.w) or nil)
     end
 end
 
 local function gui()
-    reaper.ImGui_SetNextWindowSize(ctx, 420, 430, reaper.ImGui_Cond_FirstUseEver())
+    reaper.ImGui_SetNextWindowSize(ctx, 420, 450, reaper.ImGui_Cond_FirstUseEver())
     local visible, open = reaper.ImGui_Begin(ctx, "ReaMPE Linux prototype", true)
     if visible then
         local _, en = reaper.ImGui_Checkbox(ctx, "On (modifier + left drag over a note)", S.enabled); S.enabled = en
@@ -330,6 +381,7 @@ local function gui()
         reaper.ImGui_SameLine(ctx)
         if reaper.ImGui_RadioButton(ctx, "Shift+Win", S.mod == 3) then S.mod = 3 end
         reaper.ImGui_Text(ctx, string.format("mouse/key state: %d (1 left, 4 ctrl, 8 shift, 16 alt, 32 win)", S.keys or 0))
+        local _, sh = reaper.ImGui_Checkbox(ctx, "Show all curves (faint)", S.show); S.show = sh
         local _, mo = reaper.ImGui_Checkbox(ctx, "MPE member channels only (2-16)", S.members_only); S.members_only = mo
         reaper.ImGui_Separator(ctx)
         if reaper.ImGui_RadioButton(ctx, "Freehand", S.tool == 1) then S.tool = 1 end
