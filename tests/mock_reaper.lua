@@ -49,7 +49,8 @@ local want_limit = false
 R.ImGui_Checkbox = function(_, label, v) if label:find("time selection") then return true, want_limit end return false, v end
 R.ImGui_RadioButton = function() return false end
 R.ImGui_Button = function() return false end
-R.ImGui_SliderInt = function(_, _, v) return false, v end
+local want_smooth = 0
+R.ImGui_SliderInt = function(_, label, v) if label:find("Smoothing") then return true, want_smooth end return false, v end
 R.ImGui_SliderDouble = function(_, _, v) return false, v end
 
 local dir = ""
@@ -244,6 +245,35 @@ W.ts = { 0.12345, 0.23456 }
 mouse(px(300), py(60), SHIFTWIN); step(); mouse(px(300), py(60), 0); step()
 check(true, "fractional time selection ran without error")
 W.ts = { 0, 0 }; want_limit = false; step()
+
+-- Freehand with smoothing: a zigzag stroke gives a calmer curve than the same stroke without
+local function zigzag_range(amount)
+    want_smooth = amount; want_tool = 1; want_limit = false; step()
+    W.ccs = {}
+    mouse(px(100), py(60), SHIFTWIN); step()
+    for i = 1, 24 do mouse(px(100 + i * 30), py(60) - (i % 2 == 0 and 30 or -30), SHIFTWIN); step() end
+    mouse(px(850), py(60), 0); step()
+    local lo, hi = 1e9, -1e9
+    for _, c in ipairs(ccs_on(W.notes[1].ch)) do if c.ppq > 250 and c.ppq < 700 then local v = c.m2 | (c.m3 << 7); lo = math.min(lo, v); hi = math.max(hi, v) end end
+    return hi - lo
+end
+local raw_r, smooth_r = zigzag_range(0), zigzag_range(80)
+check(smooth_r < raw_r / 2, "smoothing calms a zigzag stroke (" .. raw_r .. " -> " .. smooth_r .. ")")
+want_smooth = 0; step()
+
+-- Alt held during the middle of a zigzag stroke: only that stretch is calm
+want_smooth = 70; want_tool = 1; want_limit = false; step()
+W.ccs = {}
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 30 do mouse(px(100 + i * 25), py(60) - (i % 2 == 0 and 30 or -30), (i >= 12 and i <= 20) and (SHIFTWIN | 16) or SHIFTWIN); step() end
+mouse(px(870), py(60), 0); step()
+local function range_between(t1, t2)
+    local lo, hi = 1e9, -1e9
+    for _, c in ipairs(ccs_on(W.notes[1].ch)) do if c.ppq >= t1 and c.ppq <= t2 then local v = c.m2 | (c.m3 << 7); lo = math.min(lo, v); hi = math.max(hi, v) end end
+    return hi - lo
+end
+check(range_between(430, 590) < 400 and range_between(600, 860) > 600, "Alt smooths only the stretch drawn with Alt (" .. range_between(430, 590) .. " vs " .. range_between(600, 860) .. ")")
+want_smooth = 0; step()
 
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

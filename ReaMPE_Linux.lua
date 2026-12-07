@@ -19,7 +19,7 @@ if not reaper.JS_Window_FindChildByID or not reaper.ImGui_CreateContext then
 end
 
 local ctx = reaper.ImGui_CreateContext("ReaMPE Linux")
-local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false,
+local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false, smooth_amt = 0,
            vib = { depth = C.VIB_DEFAULT.depth, rate = C.VIB_DEFAULT.rate, start = C.VIB_DEFAULT.start, ramp = C.VIB_DEFAULT.ramp } }   -- tool 1 Freehand, 2 Flat, 3 Vibrato, 4 Smooth   -- mod 1 = Ctrl+Alt, 2 = Win, 3 = Shift+Win
 local saved_range = tonumber(reaper.GetExtState("ReaMPE", "range"))
 if saved_range and saved_range >= 1 and saved_range <= 96 then S.range = math.floor(saved_range) end
@@ -477,6 +477,17 @@ local function smooth_release(st, mapper)
     end
 end
 
+-- the events for a Freehand stroke, smoothed by the slider
+-- Alt held while drawing smooths just those stretches (by the slider; at 0 %, 50 %); no Alt = the slider smooths the whole stroke
+local function freehand_events(pts, n, mapper, view)
+    local any_alt = false
+    for _, p in ipairs(pts) do if p.alt then any_alt = true break end end
+    local amount = S.smooth_amt
+    if any_alt and amount <= 0 then amount = 50 end
+    local bends = C.stroke_to_bends(pts, mapper.x(n.s), mapper.x(n.e), mapper.y(n.pitch), view.rowHeight, amount / 100, any_alt)
+    return C.bends_to_events(bends, n.s, n.e, S.min_ticks)
+end
+
 -- ---------- the loop ----------
 local function frame()
     local st = editor_state()
@@ -499,7 +510,7 @@ local function frame()
     local want = (S.mod == 3) and (1 | 8 | 32) or (S.mod == 2) and (1 | 32) or (1 | 4 | 16)
     local mask = 1 | 4 | 16 | 8 | 32
     if S.mod ~= 1 then mask = mask & ~4 end                 -- with Win / Shift+Win, Ctrl may be added: it ignores the time selection
-    if S.tool == 4 and S.mod ~= 1 then mask = mask & ~16 end  -- Smooth: Alt is free (Alt-click deletes a handle)
+    if (S.tool == 4 or S.tool == 1) and S.mod ~= 1 then mask = mask & ~16 end  -- Smooth: Alt-click deletes a handle; Freehand: Alt held while drawing = smooth that stretch
     local live_bypass = S.mod ~= 1 and (state & 4) ~= 0
     if stroke and stroke.bypass ~= nil then S.bypass = stroke.bypass else S.bypass = live_bypass end
     local gesture = (state & mask) == want
@@ -511,7 +522,7 @@ local function frame()
     elseif gesture and not stroke and inside then
         local note = pick_note(st.take, mapper, rx, ry)
         if note then
-            stroke = { pts = { { x = rx, y = ry } }, note = note, st = st, tool = S.tool, x0 = rx, y0 = ry,
+            stroke = { pts = { { x = rx, y = ry, alt = (state & 16) ~= 0 } }, note = note, st = st, tool = S.tool, x0 = rx, y0 = ry,
                        vib = { depth = S.vib.depth, rate = S.vib.rate, start = S.vib.start, ramp = S.vib.ramp } }
             if S.tool == 3 then stroke.base = vibrato_baseline(st.take, note) end
             S.status = string.format("note %d (pitch %d, channel %d)", note.idx, note.pitch, note.ch + 1)
@@ -522,7 +533,9 @@ local function frame()
         local rxx = math.max(0, math.min(st.w, rx)); local ryy = math.max(0, math.min(st.h, ry))
         if stroke.tool == 1 then
             local last = stroke.pts[#stroke.pts]
-            if math.abs(last.x - rxx) >= 1 or math.abs(last.y - ryy) >= 1 then stroke.pts[#stroke.pts + 1] = { x = rxx, y = ryy } end
+            if math.abs(last.x - rxx) >= 1 or math.abs(last.y - ryy) >= 1 then stroke.pts[#stroke.pts + 1] = { x = rxx, y = ryy, alt = (state & 16) ~= 0 } end
+            -- the smoothed result, live (yellow) next to the raw stroke (green)
+            if (S.smooth_amt > 0 or stroke.pts[#stroke.pts].alt or stroke.used_alt) and #stroke.pts >= 4 then stroke.used_alt = stroke.used_alt or stroke.pts[#stroke.pts].alt; preview = { note = stroke.note, events = freehand_events(stroke.pts, stroke.note, mapper, view) } end
         elseif stroke.tool == 4 then
             preview = smooth_drag(st, mapper, rxx, ryy)
         elseif stroke.tool == 3 then
@@ -545,8 +558,7 @@ local function frame()
         local n = stroke.note
         local events
         if stroke.tool == 1 then
-            local bends = C.stroke_to_bends(stroke.pts, mapper.x(n.s), mapper.x(n.e), mapper.y(n.pitch), view.rowHeight)
-            events = C.bends_to_events(bends, n.s, n.e, S.min_ticks)
+            events = freehand_events(stroke.pts, n, mapper, view)
         elseif stroke.tool == 2 then
             events = { { ppq = n.s, value = 8192 }, { ppq = math.max(n.s, math.ceil(n.e) - 1), value = 8192 } }
         else
@@ -602,7 +614,7 @@ local function frame()
 end
 
 local function gui()
-    reaper.ImGui_SetNextWindowSize(ctx, 540, 660, reaper.ImGui_Cond_FirstUseEver())
+    reaper.ImGui_SetNextWindowSize(ctx, 540, 680, reaper.ImGui_Cond_FirstUseEver())
     local visible, open = reaper.ImGui_Begin(ctx, "ReaMPE Linux prototype", true)
     if visible then
         local _, en = reaper.ImGui_Checkbox(ctx, "On (modifier + left drag over a note)", S.enabled); S.enabled = en
@@ -623,6 +635,10 @@ local function gui()
         if reaper.ImGui_RadioButton(ctx, "Vibrato", S.tool == 3) then S.tool = 3 end
         reaper.ImGui_SameLine(ctx)
         if reaper.ImGui_RadioButton(ctx, "Smooth", S.tool == 4) then S.tool = 4 end
+        if S.tool == 1 then
+            local _, sa = reaper.ImGui_SliderInt(ctx, "Smoothing (%)", S.smooth_amt, 0, 100); S.smooth_amt = sa
+            reaper.ImGui_Text(ctx, "Hold Alt while drawing to smooth only that stretch (Shift+Win / Win; not Ctrl+Alt).")
+        end
         if S.tool == 4 then
             reaper.ImGui_Text(ctx, "Smooth: click a note to show its handles. Drag a handle; drag the curve")
             reaper.ImGui_Text(ctx, "up/down to bend a segment; double-click the curve to add a handle;")

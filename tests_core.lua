@@ -149,5 +149,33 @@ check(lim[1].ppq == 1000 and lim[#lim].ppq == 1999, "covers the whole note")
 local lim2 = C.limit_events({}, nw, 1000, 2000, 1000, 2000, 60)
 check(at(lim2, 1500) == 8192, "no existing curve: neutral stays neutral")
 
+-- smoothing
+local zig = {}
+for i = 0, 40 do zig[#zig + 1] = { f = i / 40, value = 8192 + (i % 2 == 0 and 600 or -600) } end
+local zs = C.smooth_bends(zig, 0.5)
+local function range_of(l) local lo, hi = 1e9, -1e9 for _, b in ipairs(l) do lo = math.min(lo, b.value); hi = math.max(hi, b.value) end return hi - lo end
+local mid = {}
+for i = 30, 90 do mid[#mid + 1] = zs[i] end
+check(range_of(mid) < range_of(zig) / 3, "smoothing flattens a zigzag")
+check(C.smooth_bends(zig, 0) == zig, "smoothing 0 returns the stroke as it is")
+local ramp = {}
+for i = 0, 40 do ramp[#ramp + 1] = { f = i / 40, value = 8192 + i * 50 } end
+local rs = C.smooth_bends(ramp, 1)
+check(rs[1].f == 0 and rs[#rs].f == 1 and rs[1].value == 8192 and rs[#rs].value == 8192 + 2000, "ends and extent are kept")
+check(math.abs(rs[60].value - (8192 + 1000)) < 40, "a straight ramp stays straight in the middle")
+local sb = C.stroke_to_bends({ { x = 100, y = 200 }, { x = 120, y = 150 }, { x = 140, y = 220 }, { x = 160, y = 140 }, { x = 180, y = 200 } }, 100, 200, 200, 12, 0.8)
+check(sb[1].f == 0 and sb[#sb].f == 1 and #sb > 5, "stroke_to_bends smooths and still reaches the note ends")
+
+-- smoothing only where Alt was held
+local zp = {}
+for i = 0, 40 do zp[#zp + 1] = { x = 100 + i * 5, y = 200 + (i % 2 == 0 and 40 or -40), alt = (i >= 20 and i <= 30) } end
+local zm = C.stroke_to_bends(zp, 100, 300, 200, 12, 0.8, true)
+local function span(l, f1, f2) local lo, hi = 1e9, -1e9 for _, b in ipairs(l) do if b.f >= f1 and b.f <= f2 then lo = math.min(lo, b.value); hi = math.max(hi, b.value) end end return hi - lo end
+check(span(zm, 0.0, 0.35) > 800, "before the Alt section the stroke is raw (span " .. span(zm, 0.0, 0.35) .. ")")
+check(span(zm, 0.55, 0.7) < 400, "inside the Alt section it is smoothed (span " .. span(zm, 0.55, 0.7) .. ")")
+check(span(zm, 0.85, 1.0) > 800, "after it the stroke is raw again (span " .. span(zm, 0.85, 1.0) .. ")")
+local zn = C.stroke_to_bends(zp, 100, 300, 200, 12, 0.8, false)
+check(span(zn, 0.1, 0.35) < 400, "without alt_only the whole stroke is smoothed")
+
 print(string.format("RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

@@ -80,9 +80,66 @@ function M.y_from_value(value, baseline_y, row_height)
     return baseline_y - (value - 8192) / 8192 * M.RANGE * row_height
 end
 
+-- Gaussian smoothing of a drawn curve: bends {f, value} (sorted by f); amount 0..1 (1 = a kernel width of 20% of the stroke's own extent).
+-- Returns about 120 points over the same extent; the ends are kept (the kernel is renormalised at the edges).
+function M.smooth_bends(bends, amount)
+    if not amount or amount <= 0 or #bends < 3 then return bends end
+    local f0, f1 = bends[1].f, bends[#bends].f
+    local span = f1 - f0
+    if span <= 0 then return bends end
+    local n = 120
+    local v, k = {}, 1
+    for i = 1, n do
+        local f = f0 + span * (i - 1) / (n - 1)
+        while k < #bends - 1 and bends[k + 1].f < f do k = k + 1 end
+        local a, b = bends[k], bends[k + 1]
+        local t = (b.f > a.f) and math.max(0, math.min(1, (f - a.f) / (b.f - a.f))) or 0
+        v[i] = a.value + (b.value - a.value) * t
+    end
+    local sig = amount * 0.2 * n          -- in samples
+    local reach = math.max(1, math.ceil(3 * sig))
+    local out = {}
+    for i = 1, n do
+        local sum, wsum = 0, 0
+        for j = math.max(1, i - reach), math.min(n, i + reach) do
+            local w = math.exp(-((i - j) ^ 2) / (2 * sig * sig))
+            sum = sum + w * v[j]
+            wsum = wsum + w
+        end
+        out[i] = { f = f0 + span * (i - 1) / (n - 1), value = math.floor(sum / wsum + 0.5) }
+    end
+    out[1].value, out[n].value = math.floor(v[1] + 0.5), math.floor(v[n] + 0.5)
+    return out
+end
+
+-- Smooth only the points flagged `alt` (drawn while Alt was held): the smoothed curve is blended in where flagged points are, over a few
+-- neighbouring points, so the stretch joins the raw part without a jump. Unflagged strokes are returned untouched.
+function M.smooth_masked(bends, amount)
+    local any = false
+    for _, b in ipairs(bends) do if b.alt then any = true break end end
+    if not any then return bends end
+    local sm = M.smooth_bends(bends, amount)
+    local function sm_at(f)
+        if f <= sm[1].f then return sm[1].value end
+        if f >= sm[#sm].f then return sm[#sm].value end
+        local lo, hi = 1, #sm
+        while hi - lo > 1 do local mid = (lo + hi) // 2; if sm[mid].f <= f then lo = mid else hi = mid end end
+        local a, b = sm[lo], sm[hi]
+        return a.value + (b.value - a.value) * (f - a.f) / (b.f - a.f)
+    end
+    local n, out = #bends, {}
+    for i, b in ipairs(bends) do
+        local cnt, tot = 0, 0
+        for j = math.max(1, i - 3), math.min(n, i + 3) do tot = tot + 1; if bends[j].alt then cnt = cnt + 1 end end
+        local w = cnt / tot
+        out[i] = { f = b.f, value = math.floor(b.value * (1 - w) + sm_at(b.f) * w + 0.5) }
+    end
+    return out
+end
+
 -- A stroke (points {x, y} in pixels) -> { {f, value}, ... } with f from 0 to 1 over the note. Going back over earlier time repaints that
 -- stretch with the newest stroke. The first and last value extend to the note's ends.
-function M.stroke_to_bends(points, x_left, x_right, baseline_y, row_height)
+function M.stroke_to_bends(points, x_left, x_right, baseline_y, row_height, smoothing, alt_only)
     local out = {}
     if x_right <= x_left or #points == 0 then return out end
     local prev
@@ -100,10 +157,13 @@ function M.stroke_to_bends(points, x_left, x_right, baseline_y, row_height)
         prev = f
         local placed = false
         for k = 1, #out do
-            if out[k].f == f then out[k].value = value; placed = true; break end
-            if out[k].f > f then table.insert(out, k, { f = f, value = value }); placed = true; break end
+            if out[k].f == f then out[k].value = value; out[k].alt = p.alt; placed = true; break end
+            if out[k].f > f then table.insert(out, k, { f = f, value = value, alt = p.alt }); placed = true; break end
         end
-        if not placed then out[#out + 1] = { f = f, value = value } end
+        if not placed then out[#out + 1] = { f = f, value = value, alt = p.alt } end
+    end
+    if smoothing and smoothing > 0 and #out >= 3 then
+        if alt_only then out = M.smooth_masked(out, smoothing) else out = M.smooth_bends(out, smoothing) end
     end
     if #out == 1 then out = { { f = 0, value = out[1].value }, { f = 1, value = out[1].value } } end
     if out[1].f > 0 then table.insert(out, 1, { f = 0, value = out[1].value }) end
