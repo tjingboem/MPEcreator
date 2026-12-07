@@ -10,6 +10,18 @@ Draw a pitch curve over one note in the MIDI editor: **Ctrl+Alt+left drag** over
 
 `ReaMPE_core.lua` holds the testable logic (`lua5.4 tests_core.lua`). Mapping ideas follow reaper-mpe-main (not his code).
 
+## Tools (window)
+
+- **Freehand**: drag over a note to draw its pitch curve.
+- **Flat**: click a note to remove its bend (neutral line).
+- **Vibrato**: click a note to add vibrato. Drag up/down = depth (0-200 cents), right/left = rate (2-10 Hz); the sliders set depth, rate, start and ramp-in (% of the note). Defaults 35 cents, 5.5 Hz, start 15%, ramp 35%. Applying it again replaces the earlier vibrato (it remembers the curve underneath while the script runs); a short fade-out at note-off.
+
+## Channels, resets, timebase
+
+- **Channels:** with "MPE member channels only" on (default), a note keeps its channel if that is a member channel (2-16) with no overlapping note. Otherwise it moves to a member channel that has no notes and no channel events anywhere in the take. If none is left, the edit is refused (status line says so). Off = the old rule (own channel unless an overlapping note uses it).
+- **Resets:** a neutral pitch bend one tick before note-on (only if there is none there yet); nothing at note-off, so a longer note holds its last pitch.
+- **Timebase:** Beats and Seconds both work. Seconds mode follows reaper-mpe's mapping and is untested here: check that the grey box fits the note.
+
 ## Credit
 
 The idea (a per-note pitch curve drawn over the piano roll, written as MPE pitch bend) and the numbers behind the mapping (editor view in the item chunk, +-48 semitone range, the 62 px offset) come from **reaper-mpe** (`reaper-mpe-main`, a REAPER extension for Windows and macOS). This is a new Lua implementation; none of its code is copied, and its files are not part of this folder. That project has no license file, so before publishing this, ask its author.

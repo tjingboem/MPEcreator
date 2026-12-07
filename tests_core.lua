@@ -64,5 +64,27 @@ local conv = { ppq_to_time = function(p) return p / 1920 end, time_to_ppq = func
 local ms = C.new_mapper(vs, 0, 0, conv)
 check(near(ms.x(1920), 100) and near(ms.ppq(100), 1920, 1e-6), "seconds timebase maps through the tempo")
 
+-- vibrato (120 bpm, 960 ppq per quarter: 1 s = 1920 ppq)
+local vset = { depth = 100, rate = 5, start = 0.2, ramp = 0.2 }
+local ve = C.vibrato_events(0, 3840, {}, vset, conv)    -- a 2 s note
+check(ve[1].ppq == 0 and ve[#ve].ppq <= 3839, "vibrato stays inside the note")
+local early_flat, peak, last_ok = true, 0, true
+for _, e in ipairs(ve) do
+    if e.ppq < 0.2 * 3840 - 1 and e.value ~= 8192 then early_flat = false end
+    peak = math.max(peak, math.abs(e.value - 8192))
+end
+check(early_flat, "no vibrato before the start")
+check(math.abs(peak - 100 / 100 / 48 * 8192) < 25, "peak depth is the depth in cents")
+local crossings = 0
+local sgn = 0
+for _, e in ipairs(ve) do local d = e.value - 8192; local g = d > 0 and 1 or d < 0 and -1 or 0; if g ~= 0 then if sgn ~= 0 and g ~= sgn then crossings = crossings + 1 end sgn = g end end
+check(crossings >= 14 and crossings <= 18, "rate: about 2 crossings per cycle (got " .. crossings .. ")")
+check(math.abs(ve[#ve].value - 8192) < 40, "it fades back to the baseline at the end")
+local base = { { ppq = 0, value = 9000 }, { ppq = 3840, value = 9000 } }
+local vb = C.vibrato_events(0, 3840, base, { depth = 0, rate = 5, start = 0, ramp = 0 }, conv)
+check(vb[1].value == 9000 and vb[#vb].value == 9000, "depth 0 keeps the baseline")
+check(#C.vibrato_events(0, 3840 * 100, {}, { depth = 50, rate = 10, start = 0, ramp = 0 }, conv) <= 4100, "event count is capped")
+check(C.serialize({ { ppq = 1, value = 2 }, { ppq = 3, value = 4 } }) == "1:2;3:4", "serialize")
+
 print(string.format("RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

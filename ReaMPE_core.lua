@@ -149,4 +149,47 @@ function M.value_at(events, ppq)
     return a.value + (b.value - a.value) * (ppq - a.ppq) / (b.ppq - a.ppq)
 end
 
+-- ---- vibrato ----
+-- baseline: events {ppq, value} of the note's existing curve (empty = neutral). set: depth (cents, peak), rate (Hz), start, ramp (fractions of
+-- the note: nothing before `start`, rising linearly over `ramp`), a short fade-out over the last 5%. conv: { ppq_to_time, time_to_ppq }.
+-- Returns events {ppq, value} on whole ticks inside the note (the last one before note-off), at most about 4096 of them.
+M.VIB_DEFAULT = { depth = 35, rate = 5.5, start = 0.15, ramp = 0.35 }
+function M.vibrato_events(note_s, note_e, baseline, set, conv)
+    local t0, t1 = conv.ppq_to_time(note_s), conv.ppq_to_time(note_e)
+    local dur = t1 - t0
+    local last_tick = math.max(note_s, math.ceil(note_e) - 1)
+    if dur <= 0 then return {} end
+    local step = 1 / (math.max(set.rate, 0.1) * 16)
+    if dur / step > 4096 then step = dur / 4096 end
+    local out = {}
+    local t = 0
+    local function env(f)
+        local e
+        if f < set.start then e = 0
+        elseif set.ramp <= 0 or f >= set.start + set.ramp then e = 1
+        else e = (f - set.start) / set.ramp end
+        if f > 0.95 then e = e * math.max(0, (1 - f) / 0.05) end
+        return e
+    end
+    while true do
+        local f = math.min(t / dur, 1)
+        local tick = math.floor(conv.time_to_ppq(t0 + t) + 0.5)
+        if tick < note_s then tick = note_s elseif tick > last_tick then tick = last_tick end
+        local semis = set.depth / 100 * env(f) * math.sin(2 * math.pi * set.rate * t)
+        local v = math.floor(M.value_at(baseline, tick) + semis / M.RANGE * 8192 + 0.5)
+        if v < 0 then v = 0 elseif v > 16383 then v = 16383 end
+        local n = #out
+        if n > 0 and out[n].ppq == tick then out[n].value = v else out[n + 1] = { ppq = tick, value = v } end
+        if t >= dur then break end
+        t = math.min(t + step, dur)
+    end
+    return out
+end
+
+function M.serialize(events)
+    local t = {}
+    for i, e in ipairs(events) do t[i] = e.ppq .. ":" .. e.value end
+    return table.concat(t, ";")
+end
+
 return M
