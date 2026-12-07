@@ -137,5 +137,17 @@ local big = {}
 for i = 0, 40 do big[#big + 1] = { f = i / 40, value = 8192 + i } end
 check(C.add_handle(big, 0.9999, true) == nil, "no handle past the end")
 
+-- limited edits
+local ex = { { ppq = 1000, value = 9000 }, { ppq = 1500, value = 9000 }, { ppq = 2000, value = 9000 } }    -- flat at +800
+local nw = { { ppq = 1000, value = 8192 }, { ppq = 1999, value = 8192 } }                              -- the tool made it neutral
+local lim = C.limit_events(ex, nw, 1000, 2000, 1400, 1600, 60)
+local function at(list, t) return C.value_at(list, t) end
+check(math.abs(at(lim, 1100) - 9000) < 20 and math.abs(at(lim, 1900) - 9000) < 20, "outside the range the existing curve stays")
+check(at(lim, 1500) == 8192, "inside the range the new curve applies")
+check(at(lim, 1420) > 8192 and at(lim, 1420) < 9000, "blended at the edge, no jump")
+check(lim[1].ppq == 1000 and lim[#lim].ppq == 1999, "covers the whole note")
+local lim2 = C.limit_events({}, nw, 1000, 2000, 1000, 2000, 60)
+check(at(lim2, 1500) == 8192, "no existing curve: neutral stays neutral")
+
 print(string.format("RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

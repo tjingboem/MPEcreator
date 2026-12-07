@@ -8,6 +8,10 @@ local TAKE, ITEM, EDITOR, ROLL = {}, {}, {}, {}
 local LEFT, TOP, WIDTH, HEIGHT = 100, 200, 800, 600
 local CHUNK = "<ITEM\nCFGEDIT 1 1 0 1 0 0 1 1 1 0 1 0.25 0 0 0 0 0 0 0 1\nCFGEDITVIEW 0 0.5 32 12 0 0 0 0 0 0.5\n>\n"   -- zoom .5 px/tick, top pitch 95, 12 px rows
 R.atexit = function() end
+W.ts = { 0, 0 }
+R.GetSet_LoopTimeRange = function() return W.ts[1], W.ts[2] end
+R.GetExtState = function() return "" end
+R.SetExtState = function() end
 R.defer = function(f) W.deferred = f end
 R.MB = function() end
 R.CountTakes = function() return 1 end
@@ -41,7 +45,8 @@ R.ImGui_CreateContext = function() return {} end
 R.ImGui_Begin = function() return false, true end
 R.ImGui_Cond_FirstUseEver = function() return 0 end
 for _, n in ipairs({ "ImGui_SetNextWindowSize", "ImGui_End", "ImGui_Text", "ImGui_SameLine", "ImGui_Separator" }) do R[n] = function() end end
-R.ImGui_Checkbox = function(_, _, v) return false, v end
+local want_limit = false
+R.ImGui_Checkbox = function(_, label, v) if label:find("time selection") then return true, want_limit end return false, v end
 R.ImGui_RadioButton = function() return false end
 R.ImGui_Button = function() return false end
 R.ImGui_SliderInt = function(_, _, v) return false, v end
@@ -174,6 +179,71 @@ check(#ccs_on(1) > 5, "drawing in Smooth mode wrote a curve")
 want_tool = 1; step()
 mouse(px(1050), py(64), SHIFTWIN); step(); mouse(px(1400), py(64) - 20, SHIFTWIN); step(); mouse(px(1400), py(64) - 20, 0); step()
 check(W.notes[2].ch >= 1 and W.notes[2].ch ~= W.notes[1].ch, "a second note gets its own member channel (" .. tostring(W.notes[2].ch) .. ")")
+
+-- LIMITED to the time selection: a rising curve over note 1, then Flat only between 0.1 s and 0.2 s (ticks 192..384)
+want_limit = true; want_tool = 1; step()
+W.ccs = {}
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
+mouse(px(900), py(60) - 60, 0); step()
+local function val_at_tick(t)
+    local ev = {}
+    for _, c in ipairs(ccs_on(W.notes[1].ch)) do ev[#ev + 1] = { ppq = c.ppq, value = c.m2 | (c.m3 << 7) } end
+    local C = require("ReaMPE_core")
+    return C.value_at(ev, t)
+end
+local rising_outside = val_at_tick(700)
+W.ts = { 0.1, 0.2 }                       -- 192..384 ticks
+want_tool = 2; step()
+mouse(px(300), py(60), SHIFTWIN); step(); mouse(px(300), py(60), 0); step()
+check(math.abs(val_at_tick(288) - 8192) < 30, "inside the time selection the note is flat (" .. val_at_tick(288) .. ")")
+check(math.abs(val_at_tick(700) - rising_outside) < 25, "outside it the curve is unchanged (" .. rising_outside .. " -> " .. val_at_tick(700) .. ")")
+-- a time selection that does not touch the note: refused, nothing written
+local nb = #W.ccs
+W.ts = { 5, 6 }
+mouse(px(300), py(60), SHIFTWIN); step(); mouse(px(300), py(60), 0); step()
+check(#W.ccs == nb, "a time selection beside the note refuses the edit")
+W.ts = { 0, 0 }
+want_limit = false; step()
+
+-- LIMITED + FREEHAND over an existing curve: a new line drawn inside the range must leave the outside alone
+want_limit = true; want_tool = 1; step()
+W.ccs = {}
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
+mouse(px(900), py(60) - 60, 0); step()
+local out_before = val_at_tick(700)
+local early_before = val_at_tick(60)
+W.ts = { 0.1, 0.2 }
+for i = 0, 6 do mouse(px(200 + i * 30), py(60) + 30 - i * 2, SHIFTWIN); step() end
+mouse(px(380), py(60) + 20, 0); step()
+check(math.abs(val_at_tick(700) - out_before) < 25 and math.abs(val_at_tick(60) - early_before) < 25, "freehand inside the range keeps the outside (" .. out_before .. "/" .. early_before .. " -> " .. val_at_tick(700) .. "/" .. val_at_tick(60) .. ")")
+W.ts = { 0, 0 }; want_limit = false; step()
+
+-- Ctrl added (Shift+Ctrl+Win), NO time selection: only the stretch drawn over is replaced
+want_limit = false; want_tool = 1; step()
+W.ccs = {}
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
+mouse(px(900), py(60) - 60, 0); step()
+local o700, o60 = val_at_tick(700), val_at_tick(60)
+local CTRL = SHIFTWIN | 4
+mouse(px(200), py(60), CTRL); step()                           -- press on the note, then draw a dip between ticks 200 and 360
+for i = 1, 8 do mouse(px(200 + i * 20), py(60) + 40, CTRL); step() end
+mouse(px(360), py(60) + 40, 0); step()
+check(math.abs(val_at_tick(700) - o700) < 25 and math.abs(val_at_tick(60) - o60) < 25, "Ctrl-draw keeps the outside (" .. o700 .. "/" .. o60 .. " -> " .. val_at_tick(700) .. "/" .. val_at_tick(60) .. ")")
+check(val_at_tick(280) < 8192 - 400, "Ctrl-draw replaced the stretch drawn (" .. val_at_tick(280) .. ")")
+-- a click with Ctrl (no stroke) draws nothing
+local nb2 = #W.ccs
+mouse(px(300), py(60), CTRL); step(); mouse(px(300), py(60), 0); step()
+check(#W.ccs == nb2, "a Ctrl click without drawing changes nothing")
+
+-- fractional tick positions (a real time selection is rarely on a whole tick) must not break the status text
+want_limit = true; want_tool = 2; step()
+W.ts = { 0.12345, 0.23456 }
+mouse(px(300), py(60), SHIFTWIN); step(); mouse(px(300), py(60), 0); step()
+check(true, "fractional time selection ran without error")
+W.ts = { 0, 0 }; want_limit = false; step()
 
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

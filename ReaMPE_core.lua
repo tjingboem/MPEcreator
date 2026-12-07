@@ -378,4 +378,34 @@ function M.copy_ctl(ctl)
     return c
 end
 
+-- ---- editing only a part of a note ----
+-- existing: the channel's bends (sorted, may be empty); new_events: the full-note curve a tool made. Returns events over the whole note in
+-- which only [lo, hi) follows the new curve (blended in over `edge` ticks at both ends, so there is no jump), and the rest is the existing
+-- curve (sampled at its own events). Values are always read by linear interpolation.
+function M.limit_events(existing, new_events, note_s, note_e, lo, hi, edge)
+    local last = math.max(note_s, math.ceil(note_e) - 1)
+    lo, hi = math.max(note_s, math.floor(lo)), math.min(last + 1, math.floor(hi))
+    edge = math.max(1, math.min(edge or 60, (hi - lo) // 3))
+    local at = { [note_s] = true, [last] = true, [lo] = true, [math.max(note_s, hi - 1)] = true, [math.min(last, lo + edge)] = true, [math.max(note_s, hi - edge)] = true }
+    for _, e in ipairs(existing) do if e.ppq >= note_s and e.ppq <= last then at[e.ppq] = true end end
+    for _, e in ipairs(new_events) do if e.ppq >= lo and e.ppq < hi then at[e.ppq] = true end end
+    local ticks = {}
+    for t in pairs(at) do ticks[#ticks + 1] = t end
+    table.sort(ticks)
+    local out = {}
+    for _, t in ipairs(ticks) do
+        local ex = M.value_at(existing, t)
+        local v = ex
+        if t >= lo and t < hi then
+            local w = math.min(1, (t - lo + 1) / edge, (hi - t) / edge)
+            if w < 0 then w = 0 end
+            v = ex * (1 - w) + M.value_at(new_events, t) * w
+        end
+        v = math.floor(v + 0.5)
+        if v < 0 then v = 0 elseif v > 16383 then v = 16383 end
+        out[#out + 1] = { ppq = t, value = v }
+    end
+    return out
+end
+
 return M

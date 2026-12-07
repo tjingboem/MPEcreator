@@ -19,8 +19,10 @@ if not reaper.JS_Window_FindChildByID or not reaper.ImGui_CreateContext then
 end
 
 local ctx = reaper.ImGui_CreateContext("ReaMPE Linux")
-local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false,
+local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false,
            vib = { depth = C.VIB_DEFAULT.depth, rate = C.VIB_DEFAULT.rate, start = C.VIB_DEFAULT.start, ramp = C.VIB_DEFAULT.ramp } }   -- tool 1 Freehand, 2 Flat, 3 Vibrato, 4 Smooth   -- mod 1 = Ctrl+Alt, 2 = Win, 3 = Shift+Win
+local saved_range = tonumber(reaper.GetExtState("ReaMPE", "range"))
+if saved_range and saved_range >= 1 and saved_range <= 96 then S.range = math.floor(saved_range) end
 local ov = { bm = nil, roll = nil, w = 0, h = 0 }
 local stroke = nil          -- { pts = {}, note = {...}, view = ..., rect = {...} }
 local last_draw = 0
@@ -77,19 +79,104 @@ end
 
 local function overlaps(a_s, a_e, b_s, b_e) return a_s < b_e and b_s < a_e end
 
+-- ---------- faint preview of every curve in the take ----------
+local cache = { take = nil, hash = nil, notes = {}, ev = {}, chan_used = {} }
+local function refresh_cache(take)
+    local _, h = reaper.MIDI_GetHash(take, false, "")
+    if cache.take == take and cache.hash == h then return end
+    local t0 = reaper.time_precise()
+    cache.take, cache.hash, cache.notes, cache.ev, cache.chan_used = take, h, {}, {}, {}
+    local _, nn, ncc = reaper.MIDI_CountEvts(take)
+    for i = 0, nn - 1 do
+        local ok, sel, muted, s_, e_, ch, pitch = reaper.MIDI_GetNote(take, i)
+        if ok then cache.notes[#cache.notes + 1] = { s = s_, e = e_, ch = ch, pitch = pitch, muted = muted } end
+    end
+    for i = 0, ncc - 1 do
+        local ok, _, _, ppq, cmsg, cch, m2, m3 = reaper.MIDI_GetCC(take, i)
+        if ok then cache.chan_used[cch] = true end
+        if ok and cmsg == 0xE0 then
+            local l = cache.ev[cch]
+            if not l then l = {}; cache.ev[cch] = l end
+            l[#l + 1] = { ppq = ppq, value = m2 | (m3 << 7) }
+        end
+    end
+    for _, l in pairs(cache.ev) do table.sort(l, function(a, b) return a.ppq < b.ppq end) end
+    S.t_cache = (reaper.time_precise() - t0) * 1000
+    S.n_events = ncc
+end
+-- the faint curves of the notes in view: list of { note, pts }
+local function faint_curves(take, mapper, w)
+    refresh_cache(take)
+    local out = {}
+    for _, n in ipairs(cache.notes) do
+        local l = cache.ev[n.ch]
+        if l and mapper.x(n.e) >= 0 and mapper.x(n.s) <= w then
+            local pts = C.curve_points(l, n.s, n.e)
+            if pts then out[#out + 1] = { note = n, pts = pts } end
+        end
+    end
+    return out
+end
+
+-- Only inside the project's time selection (the range dragged in the ruler), when the checkbox is on:
+-- nil = no limit (box off, or no time selection); false = a time selection exists but does not touch this note; else lo, hi in ticks.
+local function time_range(take, note)
+    if not S.limit or S.bypass then return nil end      -- Ctrl held (Win / Shift+Win): the drawn stretch decides, not the time selection
+    local rs, re = reaper.GetSet_LoopTimeRange(false, false, 0, 0, false)
+    if not rs or re - rs <= 0 then rs, re = reaper.GetSet_LoopTimeRange(false, true, 0, 0, false) end   -- no time selection: the loop points
+    if not rs or re - rs <= 0 then return nil end
+    local lo = math.max(note.s, reaper.MIDI_GetPPQPosFromProjTime(take, rs))
+    local hi = math.min(note.e, reaper.MIDI_GetPPQPosFromProjTime(take, re))
+    if hi - lo < 2 then return false end
+    return lo, hi
+end
+-- the events a tool made for the whole note -> only the part inside the time selection changes (the rest stays as it is); nil = refused
+local function limited(take, note, events, drawn)
+    local lo, hi
+    if S.bypass then
+        -- Ctrl held (Shift+Ctrl+Win): only the stretch that was drawn is replaced; no time selection needed. Tools without a drawn stretch
+        -- (Flat, Vibrato, handles) edit the whole note.
+        if not drawn then S.lim_note = "Ctrl held: whole note"; return events end
+        lo, hi = math.max(note.s, drawn[1]), math.min(note.e, drawn[2])
+        if hi - lo < 2 then S.lim_note = "the drawn stretch is too short"; return nil end
+    else
+        lo, hi = time_range(take, note)
+        if lo == nil then
+            local rs, re = reaper.GetSet_LoopTimeRange(false, false, 0, 0, false)
+            S.lim_note = S.limit and string.format("limit ON but no time selection (%.2f-%.2f s): whole note", rs or 0, re or 0) or "limit off: whole note"
+            return events
+        end
+        if lo == false then S.lim_note = "time selection does not touch the note"; return nil end
+    end
+    refresh_cache(take)
+    local existing = cache.ev[note.ch] or {}
+    S.lim_note = string.format("%s ticks %.0f-%.0f of note %.0f-%.0f; %d existing bends kept as base", S.bypass and "only the drawn stretch:" or "limited to", lo, hi, note.s, note.e, #existing)
+    return C.limit_events(existing, events, note.s, note.e, lo, hi, 60)
+end
+
+-- CC events are kept in ppq order (after MIDI_Sort): the index of the first event at or after `ppq`, by binary search, so edits only touch
+-- the events around the note instead of scanning the whole take
+local function cc_lower_bound(take, ppq)
+    local _, _, ncc = reaper.MIDI_CountEvts(take)
+    local lo, hi = 0, ncc
+    while lo < hi do
+        local mid = (lo + hi) // 2
+        local ok, _, _, p = reaper.MIDI_GetCC(take, mid)
+        if ok and p < ppq then lo = mid + 1 else hi = mid end
+    end
+    return lo
+end
+
 -- the channel for the note.
 -- Member-channels mode (default): the note keeps its channel if that is a member channel (2-16) with no overlapping note; otherwise it gets a
 -- member channel that has no notes and no channel events anywhere in this take. nil = none left (the edit is refused).
 -- With members_only off: the note's own channel unless an overlapping note uses it, else the first channel free at that time.
 local function choose_channel(take, note)
+    refresh_cache(take)            -- notes and channels of all events, read once per change of the take
     local busy, used = {}, {}
-    local _, nn, ncc = reaper.MIDI_CountEvts(take)
-    for i = 0, nn - 1 do
-        local n = note_info(take, i)
-        if n then
-            used[n.ch] = true
-            if i ~= note.idx and overlaps(note.s, note.e, n.s, n.e) then busy[n.ch] = true end
-        end
+    for i, n in ipairs(cache.notes) do
+        used[n.ch] = true
+        if i - 1 ~= note.idx and overlaps(note.s, note.e, n.s, n.e) then busy[n.ch] = true end
     end
     if not S.members_only then
         if not busy[note.ch] then return note.ch end
@@ -97,23 +184,22 @@ local function choose_channel(take, note)
         return note.ch
     end
     if note.ch >= 1 and not busy[note.ch] then return note.ch end
-    for i = 0, ncc - 1 do
-        local ok, _, _, _, _, cch = reaper.MIDI_GetCC(take, i)
-        if ok then used[cch] = true end
-    end
+    for ch in pairs(cache.chan_used) do used[ch] = true end
     for ch = 1, 15 do if not used[ch] then return ch end end
     return nil
 end
 
 local function write_curve(take, note, events, label)
+    local t0 = reaper.time_precise()
     local ch = choose_channel(take, note)
     if not ch then return nil end
     reaper.Undo_BeginBlock2(0)
+    reaper.MIDI_Sort(take)
     if ch ~= note.ch then reaper.MIDI_SetNote(take, note.idx, nil, nil, nil, nil, ch, nil, nil, true) end
     -- delete this channel's pitch bends inside the note; remember whether one already sits just before it (the neutral reset)
-    local _, _, ncc = reaper.MIDI_CountEvts(take)
     local has_reset = false
-    for i = ncc - 1, 0, -1 do
+    local lo, hi = cc_lower_bound(take, note.s - 1), cc_lower_bound(take, note.e)
+    for i = hi - 1, lo, -1 do
         local ok, _, _, ppq, cmsg, cch = reaper.MIDI_GetCC(take, i)
         if ok and cmsg == 0xE0 and cch == ch then
             if ppq >= note.s and ppq < note.e then reaper.MIDI_DeleteCC(take, i)
@@ -126,25 +212,25 @@ local function write_curve(take, note, events, label)
     for _, e in ipairs(events) do bend(e.ppq, e.value) end
     reaper.MIDI_Sort(take)
     -- joined by straight lines (REAPER's default shape is square = steps)
-    local _, _, ncc2 = reaper.MIDI_CountEvts(take)
-    for i = 0, ncc2 - 1 do
-        local ok, _, _, ppq, cmsg, cch = reaper.MIDI_GetCC(take, i)
-        if ok and cmsg == 0xE0 and cch == ch and ppq >= note.s and ppq < note.e then reaper.MIDI_SetCCShape(take, i, 1, 0, true) end
+    lo, hi = cc_lower_bound(take, note.s), cc_lower_bound(take, note.e)
+    for i = lo, hi - 1 do
+        local ok, _, _, _, cmsg, cch = reaper.MIDI_GetCC(take, i)
+        if ok and cmsg == 0xE0 and cch == ch then reaper.MIDI_SetCCShape(take, i, 1, 0, true) end
     end
     reaper.MIDI_Sort(take)
     reaper.Undo_EndBlock2(0, "ReaMPE: " .. (label or "pitch curve") .. " on one note", -1)
+    S.t_write = (reaper.time_precise() - t0) * 1000
     return ch
 end
 
 -- the pitch bends now inside the note on a channel (not the reset just before it, nor the one at note-off)
 local function note_bends(take, note, ch)
     local out = {}
-    local _, _, ncc = reaper.MIDI_CountEvts(take)
-    for i = 0, ncc - 1 do
+    local lo, hi = cc_lower_bound(take, note.s), cc_lower_bound(take, note.e)
+    for i = lo, hi - 1 do
         local ok, _, _, ppq, cmsg, cch, m2, m3 = reaper.MIDI_GetCC(take, i)
-        if ok and cmsg == 0xE0 and cch == ch and ppq >= note.s and ppq < note.e then out[#out + 1] = { ppq = ppq, value = m2 | (m3 << 7) } end
+        if ok and cmsg == 0xE0 and cch == ch then out[#out + 1] = { ppq = ppq, value = m2 | (m3 << 7) } end
     end
-    table.sort(out, function(a, b) return a.ppq < b.ppq end)
     return out
 end
 
@@ -161,41 +247,6 @@ local function vibrato_baseline(take, note)
     local mem = VIB[vib_key(take, note)]
     if mem and mem.last == C.serialize(cur) then return mem.base end
     return cur
-end
-
--- ---------- faint preview of every curve in the take ----------
-local cache = { take = nil, hash = nil, notes = {}, ev = {} }
-local function refresh_cache(take)
-    local _, h = reaper.MIDI_GetHash(take, false, "")
-    if cache.take == take and cache.hash == h then return end
-    cache.take, cache.hash, cache.notes, cache.ev = take, h, {}, {}
-    local _, nn, ncc = reaper.MIDI_CountEvts(take)
-    for i = 0, nn - 1 do
-        local ok, sel, muted, s_, e_, ch, pitch = reaper.MIDI_GetNote(take, i)
-        if ok then cache.notes[#cache.notes + 1] = { s = s_, e = e_, ch = ch, pitch = pitch, muted = muted } end
-    end
-    for i = 0, ncc - 1 do
-        local ok, _, _, ppq, cmsg, cch, m2, m3 = reaper.MIDI_GetCC(take, i)
-        if ok and cmsg == 0xE0 then
-            local l = cache.ev[cch]
-            if not l then l = {}; cache.ev[cch] = l end
-            l[#l + 1] = { ppq = ppq, value = m2 | (m3 << 7) }
-        end
-    end
-    for _, l in pairs(cache.ev) do table.sort(l, function(a, b) return a.ppq < b.ppq end) end
-end
--- the faint curves of the notes in view: list of { note, pts }
-local function faint_curves(take, mapper, w)
-    refresh_cache(take)
-    local out = {}
-    for _, n in ipairs(cache.notes) do
-        local l = cache.ev[n.ch]
-        if l and mapper.x(n.e) >= 0 and mapper.x(n.s) <= w then
-            local pts = C.curve_points(l, n.s, n.e)
-            if pts then out[#out + 1] = { note = n, pts = pts } end
-        end
-    end
-    return out
 end
 
 -- ---------- overlay ----------
@@ -259,6 +310,10 @@ local function draw(st, mapper, note, pts, curve, faint, handles)
             reaper.JS_LICE_Line(ov.bm, x2 - d, y1, x2 - d, y2, 0xFF40C8FF, 0.9, "COPY", false)
         end
         reaper.JS_LICE_Line(ov.bm, x1, cy, x2, cy, 0xFF40C8FF, 0.5, "COPY", false)
+        if S.rng then   -- the part inside the time selection
+            local rx1, rx2 = math.floor(mapper.x(S.rng[1])), math.floor(mapper.x(S.rng[2]))
+            reaper.JS_LICE_FillRect(ov.bm, rx1, math.floor(y1), math.max(1, rx2 - rx1), math.max(1, math.floor(rh)), 0xFFFFA040, 0.4, "COPY")
+        end
     end
     if pts and #pts > 1 then
         for i = 2, #pts do thick(ov.bm, pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, 0xFF40FF70) end
@@ -317,7 +372,8 @@ local function f_at(mapper, note, x) return (mapper.ppq(x) - note.s) / (note.e -
 local function commit_ctl(take)
     local n = refind(take, active.note)
     if not n then S.status = "note not found"; return end
-    local events = ctl_events(n, active.ctl)
+    local events = limited(take, n, ctl_events(n, active.ctl), active.drawn)
+    if not events then S.status = S.lim_note or "nothing to change here"; return end
     local ch = write_curve(take, n, events, "smooth curve")
     if not ch then S.status = "refused: no free member channel (2-16) left in this take"; return end
     written = { note = n, events = events, t = reaper.time_precise() }
@@ -326,6 +382,7 @@ local function commit_ctl(take)
     local old = n.ch
     n.ch = ch
     active.note = n
+    if time_range(take, n) or (S.bypass and active.drawn) then CTLMEM[ctl_key(take, n)] = nil; activate(take, n) end   -- only part was changed: rebuild the handles from the MIDI
     S.status = string.format("smooth: %d handles, %d bends; channel %d -> %d%s", #active.ctl, #events, old + 1, ch + 1, ch ~= old and " (moved)" or "")
 end
 
@@ -396,7 +453,7 @@ local function smooth_drag(st, mapper, rx, ry)
     else
         return nil
     end
-    return { note = n, events = ctl_events(n, ctl) }
+    return { note = n, events = limited(st.take, n, ctl_events(n, ctl)) or {} }
 end
 
 local function smooth_release(st, mapper)
@@ -409,7 +466,11 @@ local function smooth_release(st, mapper)
             local pts = {}
             for i, b in ipairs(bends) do pts[i] = { ppq = n.s + b.f * (n.e - n.s), value = b.value } end
             active.ctl = C.ctl_from_curve(pts, n.s, n.e, 12)
+            local x1, x2 = math.huge, -math.huge
+            for _, p in ipairs(sk.pts) do x1 = math.min(x1, p.x); x2 = math.max(x2, p.x) end
+            active.drawn = { mapper.ppq(x1), mapper.ppq(x2) }
             commit_ctl(st.take)
+            active.drawn = nil
         end
     elseif sk.kind == "commit" or sk.dirty then
         commit_ctl(st.take)
@@ -428,6 +489,7 @@ local function frame()
     local view = take_view(st.take)
     if not view then S.status = "cannot read the editor view"; return end
     S.tb = view.timebase
+    C.RANGE = S.range
     local mapper = C.new_mapper(view, S.xoff, S.yoff, conv_for(st.take))
     local mx, my = reaper.GetMousePosition()
     local rx, ry = mx - st.l, my - st.t
@@ -435,7 +497,11 @@ local function frame()
     local state = reaper.JS_Mouse_GetState(1 | 4 | 16 | 8 | 32)
     S.keys = state
     local want = (S.mod == 3) and (1 | 8 | 32) or (S.mod == 2) and (1 | 32) or (1 | 4 | 16)
-    local mask = (S.tool == 4 and S.mod ~= 1) and (1 | 4 | 8 | 32) or (1 | 4 | 16 | 8 | 32)   -- Smooth: Alt is free (Alt-click deletes a handle)
+    local mask = 1 | 4 | 16 | 8 | 32
+    if S.mod ~= 1 then mask = mask & ~4 end                 -- with Win / Shift+Win, Ctrl may be added: it ignores the time selection
+    if S.tool == 4 and S.mod ~= 1 then mask = mask & ~16 end  -- Smooth: Alt is free (Alt-click deletes a handle)
+    local live_bypass = S.mod ~= 1 and (state & 4) ~= 0
+    if stroke and stroke.bypass ~= nil then S.bypass = stroke.bypass else S.bypass = live_bypass end
     local gesture = (state & mask) == want
 
     local preview = nil
@@ -467,10 +533,10 @@ local function frame()
             local key = stroke.vib.depth .. ":" .. stroke.vib.rate
             if stroke.pkey ~= key then
                 stroke.pkey = key
-                stroke.pre = { note = n, events = C.vibrato_events(n.s, n.e, stroke.base, stroke.vib, conv_for(st.take)) }
+                stroke.pre = { note = n, events = limited(st.take, n, C.vibrato_events(n.s, n.e, stroke.base, stroke.vib, conv_for(st.take))) or {} }
             end
             preview = stroke.pre
-            S.status = string.format("vibrato: depth %d cents, rate %.1f Hz", stroke.vib.depth, stroke.vib.rate)
+            S.status = string.format("vibrato: depth %.0f cents, rate %.1f Hz", stroke.vib.depth, stroke.vib.rate)
         end
     elseif stroke and not gesture and stroke.tool == 4 then
         smooth_release(st, mapper)
@@ -487,6 +553,18 @@ local function frame()
             events = C.vibrato_events(n.s, n.e, stroke.base, stroke.vib, conv_for(st.take))
         end
         if #events > 0 then
+            local drawn
+            if stroke.tool == 1 then
+                local x1, x2 = math.huge, -math.huge
+                for _, p in ipairs(stroke.pts) do x1 = math.min(x1, p.x); x2 = math.max(x2, p.x) end
+                drawn = { mapper.ppq(x1), mapper.ppq(x2) }
+            end
+            events = limited(st.take, n, events, drawn)
+            if not events then
+                S.status = S.lim_note or "nothing to change here"
+                stroke = nil
+                goto done
+            end
             local ch = write_curve(st.take, n, events, stroke.tool == 3 and "vibrato" or stroke.tool == 2 and "flat" or "pitch curve")
             if not ch then
                 S.status = "refused: no free member channel (2-16) left in this take"
@@ -504,6 +582,7 @@ local function frame()
         end
         stroke = nil
     end
+    if stroke and stroke.bypass == nil then stroke.bypass = live_bypass end
     ::done::
 
     local now = reaper.time_precise()
@@ -515,13 +594,15 @@ local function frame()
             if inside then show = pick_note(st.take, mapper, rx, ry) end
         end
         if stroke then written = nil end
+        S.rng = nil
+        if show and S.limit then local lo, hi = time_range(st.take, show); if lo then S.rng = { lo, hi } end end
         draw(st, mapper, show, stroke and (stroke.tool == 1 or stroke.kind == "draw") and stroke.pts or nil, preview or written, S.show and faint_curves(st.take, mapper, st.w) or nil,
              S.tool == 4 and active and active.take == st.take and active or nil)
     end
 end
 
 local function gui()
-    reaper.ImGui_SetNextWindowSize(ctx, 440, 560, reaper.ImGui_Cond_FirstUseEver())
+    reaper.ImGui_SetNextWindowSize(ctx, 540, 660, reaper.ImGui_Cond_FirstUseEver())
     local visible, open = reaper.ImGui_Begin(ctx, "ReaMPE Linux prototype", true)
     if visible then
         local _, en = reaper.ImGui_Checkbox(ctx, "On (modifier + left drag over a note)", S.enabled); S.enabled = en
@@ -532,6 +613,7 @@ local function gui()
         if reaper.ImGui_RadioButton(ctx, "Shift+Win", S.mod == 3) then S.mod = 3 end
         reaper.ImGui_Text(ctx, string.format("mouse/key state: %d (1 left, 4 ctrl, 8 shift, 16 alt, 32 win)", S.keys or 0))
         local _, sh = reaper.ImGui_Checkbox(ctx, "Show all curves (faint)", S.show); S.show = sh
+        local _, lm = reaper.ImGui_Checkbox(ctx, "Only inside the time selection", S.limit); S.limit = lm
         local _, mo = reaper.ImGui_Checkbox(ctx, "MPE member channels only (2-16)", S.members_only); S.members_only = mo
         reaper.ImGui_Separator(ctx)
         if reaper.ImGui_RadioButton(ctx, "Freehand", S.tool == 1) then S.tool = 1 end
@@ -558,9 +640,14 @@ local function gui()
         reaper.ImGui_Separator(ctx)
         local _, xo = reaper.ImGui_SliderInt(ctx, "Offset X", S.xoff, -100, 100); S.xoff = xo
         local _, yo = reaper.ImGui_SliderInt(ctx, "Offset Y", S.yoff, -150, 150); S.yoff = yo
+        local _, rg = reaper.ImGui_SliderInt(ctx, "Pitch bend range (semitones)", S.range, 1, 96); S.range = rg
+        if rg ~= saved_range then saved_range = rg; reaper.SetExtState("ReaMPE", "range", tostring(rg), true) end
         local _, mt = reaper.ImGui_SliderInt(ctx, "Min ticks", S.min_ticks, 1, 60); S.min_ticks = mt
         if reaper.ImGui_Button(ctx, "Clear curve") then written = nil end
         reaper.ImGui_Text(ctx, string.format("editor time base: %s (%s)", tostring(S.tb), S.tb and (C.beats({ timebase = S.tb }) and "beats" or "seconds") or "?"))
+        reaper.ImGui_Text(ctx, string.format("last write %.0f ms; preview refresh %.0f ms (%d CC events in the take)", S.t_write or 0, S.t_cache or 0, S.n_events or 0))
+        reaper.ImGui_Text(ctx, "Shift+Ctrl+Win: draw, and only the stretch you draw over is replaced.")
+        reaper.ImGui_Text(ctx, S.lim_note or "")
         reaper.ImGui_Text(ctx, S.status)
         reaper.ImGui_End(ctx)
     end
