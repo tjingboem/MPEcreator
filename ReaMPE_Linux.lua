@@ -125,6 +125,13 @@ local function write_curve(take, note, events, label)
     if note.s > 0 and not has_reset then bend(note.s - 1, 8192) end
     for _, e in ipairs(events) do bend(e.ppq, e.value) end
     reaper.MIDI_Sort(take)
+    -- joined by straight lines (REAPER's default shape is square = steps)
+    local _, _, ncc2 = reaper.MIDI_CountEvts(take)
+    for i = 0, ncc2 - 1 do
+        local ok, _, _, ppq, cmsg, cch = reaper.MIDI_GetCC(take, i)
+        if ok and cmsg == 0xE0 and cch == ch and ppq >= note.s and ppq < note.e then reaper.MIDI_SetCCShape(take, i, 1, 0, true) end
+    end
+    reaper.MIDI_Sort(take)
     reaper.Undo_EndBlock2(0, "ReaMPE: " .. (label or "pitch curve") .. " on one note", -1)
     return ch
 end
