@@ -15,6 +15,7 @@ Draw a pitch curve over one note in the MIDI editor: **Ctrl+Alt+left drag** over
 - **Freehand**: drag over a note to draw its pitch curve.
 - **Flat**: click a note to remove its bend (neutral line).
 - **Vibrato**: click a note to add vibrato. Drag up/down = depth (0-200 cents), right/left = rate (2-10 Hz); the sliders set depth, rate, start and ramp-in (% of the note). Defaults 35 cents, 5.5 Hz, start 15%, ramp 35%. Applying it again replaces the earlier vibrato (it remembers the curve underneath while the script runs); a short fade-out at note-off.
+- **Smooth**: click a note to show its handles (white squares; built from the note's bends, at most 64). Drag a handle to move it in pitch and time (the two end handles keep their time). Drag the curve between two handles up/down to bow that segment (it stays between its end values unless it is flat). Double-click the curve to add a handle (keep dragging to place it). Alt-click a handle to delete it (the ends cannot be deleted). Drag away from the curve to draw a new one, which becomes a few handles. Segments are smoothed with a monotone cubic (no overshoot); "Straight segments" joins the handles with straight lines. Needs the Shift+Win or Win choice for Alt-click (Ctrl+Alt cannot).
 
 ## Preview
 
@@ -32,5 +33,5 @@ The idea (a per-note pitch curve drawn over the piano roll, written as MPE pitch
 
 ## Files
 
-- `ReaMPE_Linux.lua`, `ReaMPE_core.lua`, `tests_core.lua`: the prototype.
+- `ReaMPE_Linux.lua`, `ReaMPE_core.lua`, `tests_core.lua`: the prototype and its core tests; `tests/mock_reaper.lua` runs the script against a fake REAPER (`lua5.4 tests/mock_reaper.lua`).
 - `checks/`: the two scripts used on 7 Dec 2026 to find out what js_ReaScriptAPI can do on Linux (overlay and polled mouse work; message interception does not).

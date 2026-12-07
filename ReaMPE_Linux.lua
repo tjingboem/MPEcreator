@@ -19,8 +19,8 @@ if not reaper.JS_Window_FindChildByID or not reaper.ImGui_CreateContext then
 end
 
 local ctx = reaper.ImGui_CreateContext("ReaMPE Linux")
-local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true,
-           vib = { depth = C.VIB_DEFAULT.depth, rate = C.VIB_DEFAULT.rate, start = C.VIB_DEFAULT.start, ramp = C.VIB_DEFAULT.ramp } }   -- tool 1 Freehand, 2 Flat, 3 Vibrato   -- mod 1 = Ctrl+Alt, 2 = Win, 3 = Shift+Win
+local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false,
+           vib = { depth = C.VIB_DEFAULT.depth, rate = C.VIB_DEFAULT.rate, start = C.VIB_DEFAULT.start, ramp = C.VIB_DEFAULT.ramp } }   -- tool 1 Freehand, 2 Flat, 3 Vibrato, 4 Smooth   -- mod 1 = Ctrl+Alt, 2 = Win, 3 = Shift+Win
 local ov = { bm = nil, roll = nil, w = 0, h = 0 }
 local stroke = nil          -- { pts = {}, note = {...}, view = ..., rect = {...} }
 local last_draw = 0
@@ -226,7 +226,7 @@ local function dashed_rect(bm, x1, y1, x2, y2, col)
     local function seg(a, b, c, d) reaper.JS_LICE_Line(bm, a, b, c, d, col, 0.8, "COPY", false) end
     seg(x1, y1, x2, y1); seg(x1, y2, x2, y2); seg(x1, y1, x1, y2); seg(x2, y1, x2, y2)
 end
-local function draw(st, mapper, note, pts, curve, faint)
+local function draw(st, mapper, note, pts, curve, faint, handles)
     ensure_overlay(st)
     reaper.JS_LICE_Clear(ov.bm, 0)
     if faint then
@@ -272,8 +272,148 @@ local function draw(st, mapper, note, pts, curve, faint)
             px, py = x, y
         end
     end
+    if handles then
+        for _, h in ipairs(handles.ctl) do
+            local x, y = math.floor(mapper.x(handles.note.s + h.f * (handles.note.e - handles.note.s))), math.floor(C.y_from_value(h.value, mapper.y(handles.note.pitch), mapper.view.rowHeight))
+            reaper.JS_LICE_FillRect(ov.bm, x - 5, y - 5, 11, 11, 0xFF000000, 1, "COPY")
+            reaper.JS_LICE_FillRect(ov.bm, x - 4, y - 4, 9, 9, 0xFFFFFFFF, 1, "COPY")
+        end
+    end
     reaper.JS_Composite(st.roll, 0, 0, st.w, st.h, ov.bm, 0, 0, st.w, st.h, true)
     reaper.JS_Window_InvalidateRect(st.roll, 0, 0, st.w, st.h, false)
+end
+
+-- ---------- Smooth tool: handles ----------
+local active = nil          -- { take, note, ctl }: the note whose handles are shown
+local CTLMEM = {}           -- handles remembered per note while the script runs (valid while the note's bends are still what we wrote)
+local last_press = nil
+local function ctl_key(take, note) return tostring(take) .. ":" .. note.s .. ":" .. note.pitch end
+local function refind(take, note)
+    local _, nn = reaper.MIDI_CountEvts(take)
+    for i = 0, nn - 1 do
+        local n = note_info(take, i)
+        if n and n.s == note.s and n.pitch == note.pitch then return n end
+    end
+end
+local function activate(take, note)
+    refresh_cache(take)
+    local mem = CTLMEM[ctl_key(take, note)]
+    local ctl
+    if mem and mem.last == C.serialize(note_bends(take, note, note.ch)) then
+        ctl = C.copy_ctl(mem.ctl)
+    else
+        ctl = C.ctl_from_curve(C.curve_points(cache.ev[note.ch] or {}, note.s, note.e, 0), note.s, note.e)
+    end
+    active = { take = take, note = note, ctl = ctl }
+end
+local function ctl_events(note, ctl)
+    return C.bends_to_events(C.ctl_sample(ctl, not S.straight, 16), note.s, note.e, 4, 15)
+end
+local function handle_xy(mapper, note, h)
+    return mapper.x(note.s + h.f * (note.e - note.s)), C.y_from_value(h.value, mapper.y(note.pitch), mapper.view.rowHeight)
+end
+local function f_at(mapper, note, x) return (mapper.ppq(x) - note.s) / (note.e - note.s) end
+
+local function commit_ctl(take)
+    local n = refind(take, active.note)
+    if not n then S.status = "note not found"; return end
+    local events = ctl_events(n, active.ctl)
+    local ch = write_curve(take, n, events, "smooth curve")
+    if not ch then S.status = "refused: no free member channel (2-16) left in this take"; return end
+    written = { note = n, events = events, t = reaper.time_precise() }
+    local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
+    CTLMEM[ctl_key(take, n)] = { ctl = C.copy_ctl(active.ctl), last = C.serialize(note_bends(take, moved, ch)) }
+    local old = n.ch
+    n.ch = ch
+    active.note = n
+    S.status = string.format("smooth: %d handles, %d bends; channel %d -> %d%s", #active.ctl, #events, old + 1, ch + 1, ch ~= old and " (moved)" or "")
+end
+
+local function smooth_press(st, mapper, rx, ry, alt)
+    local now = reaper.time_precise()
+    local dbl = last_press and now - last_press.t < 0.4 and math.abs(rx - last_press.x) < 6 and math.abs(ry - last_press.y) < 6
+    last_press = { t = now, x = rx, y = ry }
+    local smooth = not S.straight
+    if active and active.take == st.take then
+        local n, ctl = active.note, active.ctl
+        for i, h in ipairs(ctl) do
+            local hx, hy = handle_xy(mapper, n, h)
+            if (rx - hx) ^ 2 + (ry - hy) ^ 2 <= 81 then
+                if alt then
+                    if C.delete_handle(ctl, i) then S.status = "handle deleted"; return { tool = 4, kind = "commit", pts = {} } end
+                    S.status = "the end handles cannot be deleted"
+                    return { tool = 4, kind = "none", pts = {} }
+                end
+                return { tool = 4, kind = "handle", i = i, x0 = rx, y0 = ry, dirty = false, pts = {} }
+            end
+        end
+        local f = f_at(mapper, n, rx)
+        if f >= 0 and f <= 1 then
+            local cy = C.y_from_value(C.ctl_value(ctl, f, smooth), mapper.y(n.pitch), mapper.view.rowHeight)
+            if math.abs(ry - cy) <= 7 then
+                if dbl then
+                    local i = C.add_handle(ctl, f, smooth)
+                    if i then return { tool = 4, kind = "handle", i = i, x0 = rx, y0 = ry, dirty = true, pts = {} } end
+                else
+                    for i = 1, #ctl - 1 do
+                        if f <= ctl[i + 1].f then
+                            return { tool = 4, kind = "shape", i = i, x0 = rx, y0 = ry, base = ctl[i].shape, dirty = false, pts = {} }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local note = pick_note(st.take, mapper, rx, ry)
+    if not note then return nil end
+    if not (active and active.take == st.take and active.note.s == note.s and active.note.pitch == note.pitch) then activate(st.take, note) end
+    S.status = string.format("handles of note %d (pitch %d)", note.idx, note.pitch)
+    return { tool = 4, kind = "draw", pts = { { x = rx, y = ry } }, x0 = rx, y0 = ry }
+end
+
+-- returns the preview curve while dragging
+local function smooth_drag(st, mapper, rx, ry)
+    local sk = stroke
+    local n, ctl = active.note, active.ctl
+    local rh = mapper.view.rowHeight
+    if sk.kind == "draw" then
+        local last = sk.pts[#sk.pts]
+        if math.abs(last.x - rx) >= 1 or math.abs(last.y - ry) >= 1 then sk.pts[#sk.pts + 1] = { x = rx, y = ry } end
+        return nil
+    elseif sk.kind == "handle" then
+        if sk.dirty or math.abs(rx - sk.x0) > 2 or math.abs(ry - sk.y0) > 2 then
+            sk.dirty = true
+            C.move_handle(ctl, sk.i, f_at(mapper, n, rx), C.value_from_y(ry, mapper.y(n.pitch), rh))
+        end
+    elseif sk.kind == "shape" then
+        if sk.dirty or math.abs(ry - sk.y0) > 2 then
+            sk.dirty = true
+            -- the bow is a half sine, so a drag at u along the segment needs 1/sin(pi u) times as much bow to follow the mouse there
+            local a_, b_ = ctl[sk.i], ctl[sk.i + 1]
+            local u = (f_at(mapper, n, sk.x0) - a_.f) / (b_.f - a_.f)
+            C.set_shape(ctl, sk.i, sk.base, (sk.y0 - ry) / rh / C.RANGE * 8192 / math.max(0.25, math.sin(math.pi * u)))
+        end
+    else
+        return nil
+    end
+    return { note = n, events = ctl_events(n, ctl) }
+end
+
+local function smooth_release(st, mapper)
+    local sk = stroke
+    if not active then return end
+    if sk.kind == "draw" then
+        if #sk.pts >= 4 and (math.abs(sk.pts[#sk.pts].x - sk.x0) > 6 or math.abs(sk.pts[#sk.pts].y - sk.y0) > 6) then
+            local n = active.note
+            local bends = C.stroke_to_bends(sk.pts, mapper.x(n.s), mapper.x(n.e), mapper.y(n.pitch), mapper.view.rowHeight)
+            local pts = {}
+            for i, b in ipairs(bends) do pts[i] = { ppq = n.s + b.f * (n.e - n.s), value = b.value } end
+            active.ctl = C.ctl_from_curve(pts, n.s, n.e, 12)
+            commit_ctl(st.take)
+        end
+    elseif sk.kind == "commit" or sk.dirty then
+        commit_ctl(st.take)
+    end
 end
 
 -- ---------- the loop ----------
@@ -295,10 +435,14 @@ local function frame()
     local state = reaper.JS_Mouse_GetState(1 | 4 | 16 | 8 | 32)
     S.keys = state
     local want = (S.mod == 3) and (1 | 8 | 32) or (S.mod == 2) and (1 | 32) or (1 | 4 | 16)
-    local gesture = (state & (1 | 4 | 16 | 8 | 32)) == want
+    local mask = (S.tool == 4 and S.mod ~= 1) and (1 | 4 | 8 | 32) or (1 | 4 | 16 | 8 | 32)   -- Smooth: Alt is free (Alt-click deletes a handle)
+    local gesture = (state & mask) == want
 
     local preview = nil
-    if gesture and not stroke and inside then
+    if gesture and not stroke and inside and S.tool == 4 then
+        stroke = smooth_press(st, mapper, rx, ry, (state & 16) ~= 0)
+        if not stroke then S.status = "no note under the cursor and none selected" end
+    elseif gesture and not stroke and inside then
         local note = pick_note(st.take, mapper, rx, ry)
         if note then
             stroke = { pts = { { x = rx, y = ry } }, note = note, st = st, tool = S.tool, x0 = rx, y0 = ry,
@@ -313,6 +457,8 @@ local function frame()
         if stroke.tool == 1 then
             local last = stroke.pts[#stroke.pts]
             if math.abs(last.x - rxx) >= 1 or math.abs(last.y - ryy) >= 1 then stroke.pts[#stroke.pts + 1] = { x = rxx, y = ryy } end
+        elseif stroke.tool == 4 then
+            preview = smooth_drag(st, mapper, rxx, ryy)
         elseif stroke.tool == 3 then
             -- up/down = depth (2 cents per pixel), right/left = rate (0.03 Hz per pixel)
             stroke.vib.depth = math.max(0, math.min(200, S.vib.depth + (stroke.y0 - ryy) * 2))
@@ -326,6 +472,9 @@ local function frame()
             preview = stroke.pre
             S.status = string.format("vibrato: depth %d cents, rate %.1f Hz", stroke.vib.depth, stroke.vib.rate)
         end
+    elseif stroke and not gesture and stroke.tool == 4 then
+        smooth_release(st, mapper)
+        stroke = nil
     elseif stroke and not gesture then
         local n = stroke.note
         local events
@@ -366,12 +515,13 @@ local function frame()
             if inside then show = pick_note(st.take, mapper, rx, ry) end
         end
         if stroke then written = nil end
-        draw(st, mapper, show, stroke and stroke.tool == 1 and stroke.pts or nil, preview or written, S.show and faint_curves(st.take, mapper, st.w) or nil)
+        draw(st, mapper, show, stroke and (stroke.tool == 1 or stroke.kind == "draw") and stroke.pts or nil, preview or written, S.show and faint_curves(st.take, mapper, st.w) or nil,
+             S.tool == 4 and active and active.take == st.take and active or nil)
     end
 end
 
 local function gui()
-    reaper.ImGui_SetNextWindowSize(ctx, 420, 450, reaper.ImGui_Cond_FirstUseEver())
+    reaper.ImGui_SetNextWindowSize(ctx, 440, 560, reaper.ImGui_Cond_FirstUseEver())
     local visible, open = reaper.ImGui_Begin(ctx, "ReaMPE Linux prototype", true)
     if visible then
         local _, en = reaper.ImGui_Checkbox(ctx, "On (modifier + left drag over a note)", S.enabled); S.enabled = en
@@ -389,6 +539,14 @@ local function gui()
         if reaper.ImGui_RadioButton(ctx, "Flat", S.tool == 2) then S.tool = 2 end
         reaper.ImGui_SameLine(ctx)
         if reaper.ImGui_RadioButton(ctx, "Vibrato", S.tool == 3) then S.tool = 3 end
+        reaper.ImGui_SameLine(ctx)
+        if reaper.ImGui_RadioButton(ctx, "Smooth", S.tool == 4) then S.tool = 4 end
+        if S.tool == 4 then
+            reaper.ImGui_Text(ctx, "Smooth: click a note to show its handles. Drag a handle; drag the curve")
+            reaper.ImGui_Text(ctx, "up/down to bend a segment; double-click the curve to add a handle;")
+            reaper.ImGui_Text(ctx, "Alt-click a handle to delete it; drag elsewhere to draw a new curve.")
+            local _, sg = reaper.ImGui_Checkbox(ctx, "Straight segments (no smoothing)", S.straight); S.straight = sg
+        end
         if S.tool == 2 then reaper.ImGui_Text(ctx, "Flat: click a note to remove its bend.") end
         if S.tool == 3 then
             reaper.ImGui_Text(ctx, "Vibrato: click a note; drag up/down = depth, right/left = rate.")

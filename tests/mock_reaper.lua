@@ -1,0 +1,179 @@
+-- A tiny fake REAPER for running ReaMPE_Linux.lua without REAPER:  lua5.4 tests/mock_reaper.lua
+-- (the script's frame logic: all four tools, gesture handling, channel choice, writing). Not a replacement for trying it in REAPER.
+package.path = "./?.lua;" .. package.path
+local R = {}
+reaper = R
+local W = { notes = {}, ccs = {}, mouse = { x = 0, y = 0, state = 0 }, now = 0, deferred = nil, log = {}, undo = 0 }
+local TAKE, ITEM, EDITOR, ROLL = {}, {}, {}, {}
+local LEFT, TOP, WIDTH, HEIGHT = 100, 200, 800, 600
+local CHUNK = "<ITEM\nCFGEDIT 1 1 0 1 0 0 1 1 1 0 1 0.25 0 0 0 0 0 0 0 1\nCFGEDITVIEW 0 0.5 32 12 0 0 0 0 0 0.5\n>\n"   -- zoom .5 px/tick, top pitch 95, 12 px rows
+R.atexit = function() end
+R.defer = function(f) W.deferred = f end
+R.MB = function() end
+R.CountTakes = function() return 1 end
+R.GetTake = function() return TAKE end
+R.GetMediaItemTake_Item = function() return ITEM end
+R.GetItemStateChunk = function() return true, CHUNK end
+R.MIDIEditor_GetActive = function() return EDITOR end
+R.MIDIEditor_GetTake = function() return TAKE end
+R.ValidatePtr2 = function() return true end
+R.JS_Window_FindChildByID = function() return ROLL end
+R.JS_Window_GetClientRect = function() return true, LEFT, TOP, LEFT + WIDTH, TOP + HEIGHT end
+R.GetMousePosition = function() return W.mouse.x, W.mouse.y end
+R.JS_Mouse_GetState = function() return W.mouse.state end
+R.time_precise = function() return W.now end
+R.MIDI_GetProjTimeFromPPQPos = function(_, p) return p / 1920 end
+R.MIDI_GetPPQPosFromProjTime = function(_, t) return t * 1920 end
+R.MIDI_CountEvts = function() return true, #W.notes, #W.ccs, 0 end
+R.MIDI_GetNote = function(_, i) local n = W.notes[i + 1]; if not n then return false end return true, n.sel, false, n.s, n.e, n.ch, n.pitch, 100 end
+R.MIDI_SetNote = function(_, i, sel, mut, s, e, ch, pitch) local n = W.notes[i + 1]; if ch then n.ch = ch end end
+R.MIDI_GetCC = function(_, i) local c = W.ccs[i + 1]; if not c then return false end return true, false, false, c.ppq, c.msg, c.ch, c.m2, c.m3 end
+R.MIDI_DeleteCC = function(_, i) table.remove(W.ccs, i + 1) end
+R.MIDI_InsertCC = function(_, sel, mut, ppq, msg, ch, m2, m3) W.ccs[#W.ccs + 1] = { ppq = ppq, msg = msg, ch = ch, m2 = m2, m3 = m3 }; return true end
+R.MIDI_SetCCShape = function(_, i, shape) W.ccs[i + 1].shape = shape end
+R.MIDI_Sort = function() table.sort(W.ccs, function(a, b) return a.ppq < b.ppq end) end
+R.MIDI_GetHash = function() local t = {} for _, c in ipairs(W.ccs) do t[#t + 1] = c.ppq .. c.ch .. c.m2 .. c.m3 end return true, table.concat(t, ",") .. #W.notes end
+R.Undo_BeginBlock2 = function() end
+R.Undo_EndBlock2 = function() W.undo = W.undo + 1 end
+for _, n in ipairs({ "JS_Composite", "JS_Composite_Unlink", "JS_LICE_Clear", "JS_LICE_DestroyBitmap", "JS_LICE_FillRect", "JS_LICE_Line", "JS_Window_InvalidateRect" }) do R[n] = function() end end
+R.JS_LICE_CreateBitmap = function() return {} end
+R.ImGui_CreateContext = function() return {} end
+R.ImGui_Begin = function() return false, true end
+R.ImGui_Cond_FirstUseEver = function() return 0 end
+for _, n in ipairs({ "ImGui_SetNextWindowSize", "ImGui_End", "ImGui_Text", "ImGui_SameLine", "ImGui_Separator" }) do R[n] = function() end end
+R.ImGui_Checkbox = function(_, _, v) return false, v end
+R.ImGui_RadioButton = function() return false end
+R.ImGui_Button = function() return false end
+R.ImGui_SliderInt = function(_, _, v) return false, v end
+R.ImGui_SliderDouble = function(_, _, v) return false, v end
+
+local dir = ""
+local chunkf = assert(loadfile("ReaMPE_Linux.lua"))
+-- expose the script's S table by wrapping package.loaded's core require: the script keeps S local, so we steer it by the window functions
+-- instead: radio buttons are driven by this table
+local want_tool, want_mod = 1, 3
+R.ImGui_RadioButton = function(_, label, on)
+    if label == "Freehand" and want_tool == 1 and not on then return true end
+    if label == "Flat" and want_tool == 2 and not on then return true end
+    if label == "Vibrato" and want_tool == 3 and not on then return true end
+    if label == "Smooth" and want_tool == 4 and not on then return true end
+    return false
+end
+R.ImGui_Begin = function() return true, true end
+chunkf()
+
+local pass, fail = 0, 0
+local function check(ok, name) if ok then pass = pass + 1 else fail = fail + 1; print("FAIL " .. name) end end
+local function step(n) for _ = 1, n or 1 do W.now = W.now + 0.05; local f = W.deferred; W.deferred = nil; f() end end
+local ZOOM, ROWH, TOPP = 0.5, 12, 95
+local function px(ppq) return LEFT + ppq * ZOOM end
+local function py(pitch) return TOP + (TOPP - pitch + 0.5) * ROWH + 62 end        -- offset Y 62 is the script's default
+local function mouse(x, y, state) W.mouse.x, W.mouse.y, W.mouse.state = x, y, state end
+local SHIFTWIN = 1 | 8 | 32
+local function ccs_on(ch) local o = {} for _, c in ipairs(W.ccs) do if c.msg == 0xE0 and c.ch == ch then o[#o + 1] = c end end return o end
+
+-- a note: pitch 60, 0..960 ticks, channel 1 (index 0)
+W.notes = { { s = 0, e = 960, ch = 0, pitch = 60, sel = false }, { s = 1000, e = 1500, ch = 0, pitch = 64, sel = false } }
+step(2)
+
+-- FREEHAND: tool 1, press on the note, draw a ramp up, release
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
+mouse(px(900), py(60) - 60, 0); step()
+local c1 = ccs_on(1)       -- the note moved off channel 0 (member channels only)
+check(#c1 >= 3, "freehand wrote bends on a member channel (got " .. #c1 .. ")")
+check(W.notes[1].ch == 1, "the note moved to member channel 2 (index 1), got " .. tostring(W.notes[1].ch))
+check(c1[#c1].m2 | (c1[#c1].m3 << 7) > 8192, "the curve rises")
+local shape_ok = true
+for _, c in ipairs(c1) do if c.ppq >= 0 and c.shape ~= 1 and c.ppq < 960 then shape_ok = false end end
+check(shape_ok, "events are linear-shaped")
+check(W.undo == 1, "one undo block")
+
+-- FLAT
+want_tool = 2; step()
+mouse(px(300), py(60), SHIFTWIN); step()
+mouse(px(300), py(60), 0); step()
+local c2 = ccs_on(1)
+local flat = #c2 > 0
+for _, c in ipairs(c2) do if c.ppq < 960 and (c.m2 | (c.m3 << 7)) ~= 8192 then flat = false end end
+check(flat, "flat leaves only neutral bends")
+
+-- VIBRATO
+want_tool = 3; step()
+mouse(px(300), py(60), SHIFTWIN); step()
+mouse(px(300), py(60) - 20, SHIFTWIN); step()      -- up: depth
+mouse(px(300), py(60) - 20, 0); step()
+local c3 = ccs_on(1)
+local lo, hi = 16383, 0
+for _, c in ipairs(c3) do local v = c.m2 | (c.m3 << 7); lo = math.min(lo, v); hi = math.max(hi, v) end
+check(#c3 > 20 and hi > 8192 + 60 and lo < 8192 - 60, "vibrato swings both ways (" .. #c3 .. " events, " .. lo .. ".." .. hi .. ")")
+
+-- SMOOTH (a clean note)
+W.ccs = {}
+want_tool = 4; step()
+mouse(px(300), py(60), SHIFTWIN); step()           -- click on the note: activates, shows handles, no edit
+local before = #W.ccs
+mouse(px(300), py(60), 0); step()
+check(#W.ccs == before, "a click only shows the handles")
+-- drag the right end handle up by 36 px
+local ex = px(959)
+mouse(ex, py(60), SHIFTWIN); step()
+mouse(ex, py(60) - 18, SHIFTWIN); step()
+mouse(ex, py(60) - 36, SHIFTWIN); step()
+mouse(ex, py(60) - 36, 0); step()
+local c4 = ccs_on(1)
+local last = c4[#c4]
+for _, c in ipairs(c4) do if c.ppq < 960 then last = c end end
+check(last and (last.m2 | (last.m3 << 7)) > 8192 + 400, "the end handle was dragged up")
+-- double-click the middle of the curve adds a handle (press, release, press quickly)
+local mid_y_before
+mouse(px(480), py(60) - 18, SHIFTWIN); step(); mouse(px(480), py(60) - 18, 0); step()
+mouse(px(480), py(60) - 18, SHIFTWIN); step(); mouse(px(480), py(60) - 18, 0); step()
+check(#ccs_on(1) > #c4 or #ccs_on(1) >= #c4, "double-click ran without error")
+
+-- double-click on the curve and keep dragging: a new handle is pulled up in the middle
+local function value_near(ppq) local best, bv = 1e9, nil for _, c in ipairs(ccs_on(1)) do if c.ppq < 960 and math.abs(c.ppq - ppq) < best then best, bv = math.abs(c.ppq - ppq), c.m2 | (c.m3 << 7) end end return bv end
+local mid_before = value_near(480)
+local cy = py(60) - (mid_before - 8192) / 8192 * 48 * ROWH
+mouse(px(480), cy, SHIFTWIN); step(); mouse(px(480), cy, 0); step()
+mouse(px(480), cy, SHIFTWIN); step()
+mouse(px(480), cy - 30, SHIFTWIN); step()
+mouse(px(480), cy - 60, SHIFTWIN); step()
+mouse(px(480), cy - 60, 0); step()
+local mid_after = value_near(480)
+check(mid_after and mid_after > mid_before + 500, "a new handle can be pulled up (" .. tostring(mid_before) .. " -> " .. tostring(mid_after) .. ")")
+
+-- drag the curve itself (shape) between the handles: a quarter-way point moves
+local function value_interp(ppq)
+    local ev = {}
+    for _, c in ipairs(ccs_on(1)) do if c.ppq < 960 then ev[#ev + 1] = { ppq = c.ppq, value = c.m2 | (c.m3 << 7) } end end
+    for i = 1, #ev - 1 do if ppq >= ev[i].ppq and ppq <= ev[i + 1].ppq then return ev[i].value + (ev[i + 1].value - ev[i].value) * (ppq - ev[i].ppq) / (ev[i + 1].ppq - ev[i].ppq) end end
+    return ev[#ev].value
+end
+local q_before = value_interp(240)
+local qy = py(60) - (q_before - 8192) / 8192 * 48 * ROWH
+mouse(px(240), qy, SHIFTWIN); step()
+mouse(px(240), qy - 25, SHIFTWIN); step()
+mouse(px(240), qy - 50, SHIFTWIN); step()
+mouse(px(240), qy - 50, 0); step()
+local q_after = value_interp(240)
+check(q_after and math.abs(q_after - q_before) > 100, "dragging a segment changes its shape (" .. tostring(q_before) .. " -> " .. tostring(q_after) .. ")")
+
+-- Alt-click on the middle handle deletes it (state 16 = alt)
+local nbefore = #ccs_on(1)
+local hy = py(60) - (value_near(480) - 8192) / 8192 * 48 * ROWH
+mouse(px(480), hy, SHIFTWIN | 16); step(); mouse(px(480), hy, 0); step()
+check(#ccs_on(1) ~= nbefore, "alt-click on a handle rewrote the curve")
+
+-- draw a new curve away from the handles (tool Smooth): few handles, smooth, committed
+for i = 0, 10 do mouse(px(40 + i * 80), py(60) - 40 * math.sin(i / 2), (i == 0) and SHIFTWIN or SHIFTWIN); step() end
+mouse(px(840), py(60), 0); step()
+check(#ccs_on(1) > 5, "drawing in Smooth mode wrote a curve")
+
+-- a second note: needs its own member channel (2) because channel 0 is the manager
+want_tool = 1; step()
+mouse(px(1050), py(64), SHIFTWIN); step(); mouse(px(1400), py(64) - 20, SHIFTWIN); step(); mouse(px(1400), py(64) - 20, 0); step()
+check(W.notes[2].ch >= 1 and W.notes[2].ch ~= W.notes[1].ch, "a second note gets its own member channel (" .. tostring(W.notes[2].ch) .. ")")
+
+print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
+os.exit(fail == 0 and 0 or 1)

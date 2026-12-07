@@ -208,4 +208,174 @@ function M.curve_points(events, note_s, note_e, tolerance)
     return moved and pts or nil
 end
 
+-- ---- handles (Smooth tool) ----
+-- A curve as control points ctl = { {f = 0..1 along the note, value = 0..16383, shape = optional}, ... }, first f = 0, last f = 1, at most
+-- CTL_MAX. `shape` sits on the LEFT point of a segment: a bow in pitch-bend units (positive = up) added to the segment's curve.
+M.CTL_MAX = 64
+
+local function rdp_keep(xs, ys, eps)
+    local n = #xs
+    local keep = { [1] = true, [n] = true }
+    local stack = { { 1, n } }
+    while #stack > 0 do
+        local seg = table.remove(stack)
+        local a, b = seg[1], seg[2]
+        if b - a > 1 then
+            local dmax, idx = -1, nil
+            for k = a + 1, b - 1 do
+                local t = (xs[k] - xs[a]) / (xs[b] - xs[a])
+                local d = math.abs(ys[k] - (ys[a] + t * (ys[b] - ys[a])))
+                if d > dmax then dmax, idx = d, k end
+            end
+            if dmax > eps then
+                keep[idx] = true
+                stack[#stack + 1] = { a, idx }
+                stack[#stack + 1] = { idx, b }
+            end
+        end
+    end
+    return keep
+end
+
+-- points {ppq, value} (see curve_points) -> control points, thinned until there are at most `maxn`
+function M.ctl_from_curve(pts, note_s, note_e, maxn)
+    maxn = math.min(maxn or M.CTL_MAX, M.CTL_MAX)
+    if not pts or #pts < 2 then
+        return { { f = 0, value = pts and pts[1] and pts[1].value or 8192 }, { f = 1, value = pts and pts[1] and pts[1].value or 8192 } }
+    end
+    local xs, ys = {}, {}
+    local span = math.max(1, note_e - note_s)
+    for i, p in ipairs(pts) do xs[i] = (p.ppq - note_s) / span; ys[i] = p.value end
+    xs[1] = 0
+    xs[#xs] = 1
+    local eps = 30
+    local keep
+    repeat
+        keep = rdp_keep(xs, ys, eps)
+        local c = 0
+        for _ in pairs(keep) do c = c + 1 end
+        if c <= maxn then break end
+        eps = eps * 1.5
+    until false
+    local ctl = {}
+    for i = 1, #xs do if keep[i] and (#ctl == 0 or xs[i] > ctl[#ctl].f) then ctl[#ctl + 1] = { f = xs[i], value = ys[i] } end end
+    return ctl
+end
+
+local function tangents(ctl)
+    local n, m, d = #ctl, {}, {}
+    if n == 1 then return { 0 } end
+    for k = 1, n - 1 do d[k] = (ctl[k + 1].value - ctl[k].value) / (ctl[k + 1].f - ctl[k].f) end
+    m[1], m[n] = d[1], d[n - 1]
+    for k = 2, n - 1 do
+        if d[k - 1] * d[k] <= 0 then m[k] = 0
+        else
+            local h0, h1 = ctl[k].f - ctl[k - 1].f, ctl[k + 1].f - ctl[k].f
+            local w1, w2 = 2 * h1 + h0, h1 + 2 * h0
+            m[k] = (w1 + w2) / (w1 / d[k - 1] + w2 / d[k])
+        end
+    end
+    return m
+end
+
+local function seg_value(ctl, m, i, u, smooth)
+    local a, b = ctl[i], ctl[i + 1]
+    local v
+    if not smooth then v = a.value + (b.value - a.value) * u
+    else
+        local h = b.f - a.f
+        local u2, u3 = u * u, u * u * u
+        v = (2 * u3 - 3 * u2 + 1) * a.value + (u3 - 2 * u2 + u) * h * m[i] + (-2 * u3 + 3 * u2) * b.value + (u3 - u2) * h * m[i + 1]
+    end
+    if a.shape then
+        v = v + a.shape * math.sin(math.pi * u)
+        if a.value ~= b.value then      -- a rising or falling segment stays between its two end values
+            local lo, hi = math.min(a.value, b.value), math.max(a.value, b.value)
+            if v < lo then v = lo elseif v > hi then v = hi end
+        end
+    end
+    return v
+end
+
+local function clamp_bend(v)
+    v = math.floor(v + 0.5)
+    if v < 0 then return 0 elseif v > 16383 then return 16383 end
+    return v
+end
+
+function M.ctl_value(ctl, f, smooth)
+    local n = #ctl
+    if f <= ctl[1].f then return ctl[1].value end
+    if f >= ctl[n].f then return ctl[n].value end
+    local m = tangents(ctl)
+    for i = 1, n - 1 do
+        if f <= ctl[i + 1].f then return seg_value(ctl, m, i, (f - ctl[i].f) / (ctl[i + 1].f - ctl[i].f), smooth) end
+    end
+    return ctl[n].value
+end
+
+-- bends {f, value} for writing; straight segments need only their end points, curved ones are sampled `per_seg` times
+function M.ctl_sample(ctl, smooth, per_seg)
+    per_seg = per_seg or 16
+    local m = tangents(ctl)
+    local out = {}
+    for i = 1, #ctl - 1 do
+        local a, b = ctl[i], ctl[i + 1]
+        local k = (smooth or a.shape) and per_seg or 1
+        for j = 0, k - 1 do
+            out[#out + 1] = { f = a.f + (b.f - a.f) * j / k, value = clamp_bend(seg_value(ctl, m, i, j / k, smooth)) }
+        end
+    end
+    out[#out + 1] = { f = 1, value = clamp_bend(ctl[#ctl].value) }
+    return out
+end
+
+local function flat(ctl, i) return ctl[i].value == ctl[i + 1].value end
+function M.move_handle(ctl, i, f, value)
+    local n = #ctl
+    if value < 0 then value = 0 elseif value > 16383 then value = 16383 end
+    if i > 1 and i < n then
+        local lo, hi = ctl[i - 1].f + 0.002, ctl[i + 1].f - 0.002
+        if f < lo then f = lo elseif f > hi then f = hi end
+        ctl[i].f = f
+    end
+    local before_l, before_r = i > 1 and flat(ctl, i - 1), i < n and flat(ctl, i)
+    ctl[i].value = value
+    if i > 1 and before_l ~= flat(ctl, i - 1) then ctl[i - 1].shape = nil end
+    if i < n and before_r ~= flat(ctl, i) then ctl[i].shape = nil end
+end
+
+-- adds a handle on the curve at f; returns its index, or nil (too close to a neighbour, or already at the maximum)
+function M.add_handle(ctl, f, smooth)
+    if #ctl >= M.CTL_MAX then return nil end
+    for i = 1, #ctl - 1 do
+        if f > ctl[i].f + 0.01 and f < ctl[i + 1].f - 0.01 then
+            local v = clamp_bend(M.ctl_value(ctl, f, smooth))
+            ctl[i].shape = nil
+            table.insert(ctl, i + 1, { f = f, value = v })
+            return i + 1
+        end
+    end
+    return nil
+end
+
+function M.delete_handle(ctl, i)
+    if i <= 1 or i >= #ctl then return false end
+    table.remove(ctl, i)
+    ctl[i - 1].shape = nil
+    return true
+end
+
+-- the bow of segment i (between handle i and i+1), added to its curve with the shape of a half sine: bow = pitch-bend units at the middle,
+-- positive = up. Rising/falling segments cannot leave the range between their two end values.
+function M.set_shape(ctl, i, base_shape, up_units)
+    ctl[i].shape = (base_shape or 0) + up_units
+end
+
+function M.copy_ctl(ctl)
+    local c = {}
+    for i, h in ipairs(ctl) do c[i] = { f = h.f, value = h.value, shape = h.shape } end
+    return c
+end
+
 return M

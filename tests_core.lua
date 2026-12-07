@@ -93,5 +93,49 @@ check(cp and cp[1].ppq == 100 and cp[1].value == 9000 and cp[#cp].ppq == 199 and
 check(C.curve_points({ { ppq = 0, value = 8192 } }, 100, 200) == nil and C.curve_points({}, 100, 200) == nil, "neutral note = no curve")
 check(C.curve_points({ { ppq = 0, value = 9000 } }, 100, 200) ~= nil, "a held bend from before the note shows")
 
+-- handles
+local curve = {}
+for i = 0, 100 do curve[#curve + 1] = { ppq = 1000 + i * 10, value = 8192 + i * 40 } end   -- a straight ramp over 1000 ticks
+local ctl = C.ctl_from_curve(curve, 1000, 2000)
+check(#ctl == 2 and ctl[1].f == 0 and ctl[2].f == 1, "a straight ramp needs two handles")
+local wobbly = {}
+for i = 0, 400 do wobbly[#wobbly + 1] = { ppq = 1000 + i * 2.5, value = 8192 + math.floor(2000 * math.sin(i / 20)) } end
+local wc = C.ctl_from_curve(wobbly, 1000, 2000, 20)
+check(#wc <= 20 and #wc >= 6 and wc[1].f == 0 and wc[#wc].f == 1, "dense curve thinned to the limit")
+local c3 = { { f = 0, value = 8192 }, { f = 0.5, value = 10000 }, { f = 1, value = 9000 } }
+local smp = C.ctl_sample(c3, true, 16)
+local mx, mn = 0, 99999
+for _, b in ipairs(smp) do mx = math.max(mx, b.value); mn = math.min(mn, b.value) end
+check(mx <= 10000 and mn >= 8192, "smooth curve does not overshoot its handles")
+check(smp[1].value == 8192 and smp[#smp].value == 9000 and #smp == 33, "smooth sampling: ends and count")
+check(#C.ctl_sample(c3, false) == 3, "straight segments need no extra samples")
+check(math.abs(C.ctl_value(c3, 0.25, false) - 9096) < 1, "straight value in the middle of a segment")
+local m1 = C.copy_ctl(c3)
+C.move_handle(m1, 2, 0.9999, 20000)
+check(m1[2].value == 16383 and m1[2].f < 1 and m1[2].f > 0.99, "handle is clamped between neighbours and to the range")
+C.move_handle(m1, 1, 0.3, 8000)
+check(m1[1].f == 0 and m1[1].value == 8000, "endpoint keeps its time")
+local a1 = C.copy_ctl(c3)
+check(C.add_handle(a1, 0.25, true) == 2 and #a1 == 4 and a1[2].f == 0.25, "add a handle on the curve")
+check(C.add_handle(a1, 0.002, true) == nil, "no handle too close to an end")
+check(C.delete_handle(a1, 2) and #a1 == 3 and not C.delete_handle(a1, 1) and not C.delete_handle(a1, 3), "delete interior only")
+local sh = { { f = 0, value = 8192 }, { f = 1, value = 9192 } }
+local straight_mid = C.ctl_value(sh, 0.5, false)
+C.set_shape(sh, 1, 0, 300)
+check(C.ctl_value(sh, 0.5, false) == straight_mid + 300 - (straight_mid + 300 > 9192 and straight_mid + 300 - 9192 or 0), "bow lifts the middle (clamped to the end values)")
+C.set_shape(sh, 1, 0, 3000)
+check(C.ctl_value(sh, 0.5, true) == 9192, "a rising segment cannot leave its end values")
+C.set_shape(sh, 1, 0, -3000)
+check(C.ctl_value(sh, 0.5, true) == 8192, "nor downwards")
+local fl = { { f = 0, value = 8192 }, { f = 1, value = 8192 } }
+C.set_shape(fl, 1, 0, 400)
+check(C.ctl_value(fl, 0.5, true) == 8592, "a flat segment bows up")
+local mv = { { f = 0, value = 8192, shape = 400 }, { f = 1, value = 8192 } }
+C.move_handle(mv, 2, 1, 9000)
+check(mv[1].shape == nil, "moving a handle clears a flat bow")
+local big = {}
+for i = 0, 40 do big[#big + 1] = { f = i / 40, value = 8192 + i } end
+check(C.add_handle(big, 0.9999, true) == nil, "no handle past the end")
+
 print(string.format("RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)
