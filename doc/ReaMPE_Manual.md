@@ -101,6 +101,13 @@ Click a note to give it vibrato, or drag:
 - **Up and down** sets the depth, from 0 to 200 cents (2 cents per pixel).
 - **Right and left** sets the rate, from 2 to 10 Hz.
 
+**Hold Alt when you press** (and keep the other keys as usual) and the drag sets the other two values instead:
+
+- **Right and left** moves the start of the vibrato later or earlier. The distance is a share of the note's width: dragging across the whole note shifts the start by the whole note.
+- **Up and down** lengthens or shortens the ramp-in (1% of the note per 2 pixels).
+
+While you drag, two white vertical lines on the note mark where the vibrato starts and where it reaches full depth, joined by a slanted line. The status line shows all four values. Alt counts only when you press: you cannot switch in the middle of a drag. This needs the Win or Shift+Win gesture, not Ctrl+Alt, because Alt is already part of that one. What you dragged stays in the sliders.
+
 A yellow preview follows the drag. The four sliders also set the values: **Depth (cents)**, **Rate (Hz)**, **Start (% of note)** and **Ramp-in (% of note)**. The defaults are 35 cents, 5.5 Hz, a start at 15% of the note and a ramp-in over 35%. The vibrato fades out over the last part of the note.
 
 Vibrato is added on top of the curve that the note already has. Doing it again on the same note replaces the earlier vibrato and keeps the curve under it. The take remembers that curve (inside the take, saved with the project), so you can change the vibrato again after closing REAPER. The memory is used only while the note's bends are still exactly what ReaMPE wrote; after a native edit, an existing vibrato counts as the curve of the note.

@@ -615,5 +615,29 @@ for _, c in ipairs(W.ccs) do c.ppq = c.ppq + 2000 end
 step(10)
 check(REAMPE_TEST.written() == nil, "after the note and its bends are moved the old yellow line is gone")
 
+-- (15) Vibrato: Alt at the click makes right/left the start and up/down the ramp-in
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false } }
+want_tool = 3; step()
+local ALT = 16
+mouse(px(100), py(60), SHIFTWIN | ALT); step()
+for i = 1, 10 do mouse(px(100 + i * 20), py(60), SHIFTWIN | ALT); step() end          -- 100 px right = 0.208 of the 480 px note
+mouse(px(300), py(60), 0); step()
+local early, late = 0, 0
+for _, c in ipairs(ccs_on(1)) do
+    local d = math.abs((c.m2 | (c.m3 << 7)) - 8192)
+    if c.ppq < 300 and c.ppq > 0 and d > late then early = math.max(early, d) end
+    if c.ppq > 500 and c.ppq < 900 then late = math.max(late, d) end
+end
+check(early < 6 and late > 20, "Alt-drag right moved the start later: nothing before tick 300 (" .. early .. "), vibrato later (" .. late .. ")")
+-- without Alt the start stays where the slider has it (now the dragged value) and depth changes with up/down
+W.ccs = {}
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 10 do mouse(px(100), py(60) - i * 5, SHIFTWIN); step() end
+mouse(px(100), py(60) - 50, 0); step()
+local dmax = 0
+for _, c in ipairs(ccs_on(1)) do dmax = math.max(dmax, math.abs((c.m2 | (c.m3 << 7)) - 8192)) end
+check(dmax > 150, "without Alt up/down still sets the depth (max deviation " .. dmax .. ")")
+
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

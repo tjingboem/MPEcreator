@@ -795,6 +795,7 @@ local function dashed_rect(bm, x1, y1, x2, y2, col)
     local function seg(a, b, c, d) reaper.JS_LICE_Line(bm, a, b, c, d, col, 0.8, "COPY", false) end
     seg(x1, y1, x2, y1); seg(x1, y2, x2, y2); seg(x1, y1, x1, y2); seg(x2, y1, x2, y2)
 end
+local vib_mark = nil
 local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dots, hit)
     ensure_overlay(st)
     reaper.JS_LICE_Clear(ov.bm, 0)
@@ -863,6 +864,16 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             reaper.JS_LICE_FillRect(ov.bm, x - 5, y - 5, 11, 11, 0xFF000000, 1, "COPY")
             reaper.JS_LICE_FillRect(ov.bm, x - 4, y - 4, 9, 9, 0xFFFFFFFF, 1, "COPY")
         end
+    end
+    if vib_mark then          -- where the vibrato starts and where it reaches full depth (Vibrato tool, while dragging)
+        local n, rh = vib_mark.note, mapper.view.rowHeight
+        local cy = mapper.y(n.pitch)
+        local xs = math.floor(mapper.x(n.s + vib_mark.start * (n.e - n.s)))
+        local xr = math.floor(mapper.x(n.s + math.min(1, vib_mark.start + vib_mark.ramp) * (n.e - n.s)))
+        local top, bot = math.floor(cy - 2 * rh), math.floor(cy + 2 * rh)
+        reaper.JS_LICE_Line(ov.bm, xs, bot, xs, top, 0xFFFFFFFF, 1, "COPY", false)
+        reaper.JS_LICE_Line(ov.bm, xr, bot, xr, top, 0xFFFFFFFF, 1, "COPY", false)
+        reaper.JS_LICE_Line(ov.bm, xs, math.floor(cy), xr, math.floor(cy - 2 * rh), 0xFFFFFFFF, 0.8, "COPY", true)
     end
     reaper.JS_Composite(st.roll, 0, 0, st.w, st.h, ov.bm, 0, 0, st.w, st.h, true)
     reaper.JS_Window_InvalidateRect(st.roll, 0, 0, st.w, st.h, false)
@@ -1079,7 +1090,7 @@ local function frame()
     local want = (S.mod == 3) and (1 | 8 | 32) or (S.mod == 2) and (1 | 32) or (1 | 4 | 16)
     local mask = 1 | 4 | 16 | 8 | 32
     if S.mod ~= 1 then mask = mask & ~4 end                 -- with Win / Shift+Win, Ctrl may be added: it ignores the time selection
-    if (S.tool == 4 or S.tool == 1) and S.mod ~= 1 then mask = mask & ~16 end  -- Smooth: Alt-click deletes a handle; Freehand: Alt held while drawing = smooth that stretch
+    if (S.tool == 4 or S.tool == 1 or S.tool == 3) and S.mod ~= 1 then mask = mask & ~16 end  -- Smooth: Alt-click deletes a handle; Freehand: Alt held while drawing = smooth that stretch; Vibrato: Alt at the click = start/ramp
     local live_bypass = S.mod ~= 1 and (state & 4) ~= 0
     if stroke and stroke.bypass ~= nil then S.bypass = stroke.bypass else S.bypass = live_bypass end
     local gesture = (state & mask) == want
@@ -1095,7 +1106,7 @@ local function frame()
             local sx, sy = snap_point(mapper, rx, ry)
             stroke = { pts = { { x = sx, y = sy, alt = (state & 16) ~= 0 } }, note = note, st = st, tool = S.tool, x0 = rx, y0 = ry,
                        vib = { depth = S.vib.depth, rate = S.vib.rate, start = S.vib.start, ramp = S.vib.ramp } }
-            if S.tool == 3 then stroke.base = vibrato_baseline(st.take, note) end
+            if S.tool == 3 then stroke.base = vibrato_baseline(st.take, note); stroke.vib_alt = S.mod ~= 1 and (state & 16) ~= 0 end
             S.status = string.format("note %d (pitch %d, channel %d)", note.idx, note.pitch, note.ch + 1)
         else
             S.status = "no note under the cursor and none selected"
@@ -1120,10 +1131,18 @@ local function frame()
             end
         elseif stroke.tool == 3 then
             -- up/down = depth (2 cents per pixel), right/left = rate (0.03 Hz per pixel)
-            stroke.vib.depth = math.max(0, math.min(200, S.vib.depth + (stroke.y0 - ryy) * 2))
-            stroke.vib.rate = math.max(2, math.min(10, S.vib.rate + (rxx - stroke.x0) * 0.03))
             local n = stroke.note
-            local key = stroke.vib.depth .. ":" .. stroke.vib.rate
+            if stroke.vib_alt then
+                -- Alt at the click: right/left = start (a fraction of the note's width), up/down = ramp-in (1 % per 2 pixels)
+                local wpx = math.max(10, mapper.x(n.e) - mapper.x(n.s))
+                stroke.vib.start = math.max(0, math.min(0.9, S.vib.start + (rxx - stroke.x0) / wpx))
+                stroke.vib.ramp = math.max(0, math.min(1, S.vib.ramp + (stroke.y0 - ryy) * 0.005))
+            else
+                stroke.vib.depth = math.max(0, math.min(200, S.vib.depth + (stroke.y0 - ryy) * 2))
+                stroke.vib.rate = math.max(2, math.min(10, S.vib.rate + (rxx - stroke.x0) * 0.03))
+            end
+            vib_mark = { note = n, start = stroke.vib.start, ramp = stroke.vib.ramp }
+            local key = stroke.vib.depth .. ":" .. stroke.vib.rate .. ":" .. stroke.vib.start .. ":" .. stroke.vib.ramp
             local tnow = reaper.time_precise()
             if stroke.pkey ~= key and (not stroke.pt or tnow - stroke.pt > 0.08) then      -- at most ~12 recalculations a second
                 stroke.pkey, stroke.pt = key, tnow
@@ -1131,7 +1150,8 @@ local function frame()
                 S.t_prev = (reaper.time_precise() - tnow) * 1000
             end
             preview = stroke.pre
-            S.status = string.format("vibrato: depth %.0f cents, rate %.1f Hz", stroke.vib.depth, stroke.vib.rate)
+            S.status = string.format("vibrato: depth %.0f cents, rate %.1f Hz, start %.0f%%, ramp %.0f%%%s", stroke.vib.depth, stroke.vib.rate,
+                stroke.vib.start * 100, stroke.vib.ramp * 100, stroke.vib_alt and "  (Alt: start/ramp)" or "")
         end
     elseif stroke and not gesture and stroke.tool == 4 then
         smooth_release(st, mapper)
@@ -1186,7 +1206,7 @@ local function frame()
             if stroke.tool == 3 then
                 local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
                 pers_set(st.take, "vib", vib_key(st.take, n), { base = stroke.base, hash = hashstr(C.serialize(note_bends(st.take, moved, ch))) })
-                S.vib.depth, S.vib.rate = stroke.vib.depth, stroke.vib.rate      -- the window shows what you dragged
+                S.vib.depth, S.vib.rate, S.vib.start, S.vib.ramp = stroke.vib.depth, stroke.vib.rate, stroke.vib.start, stroke.vib.ramp      -- the window shows what you dragged
             end
             local what = ({ "wrote %d bends", "flat: %d bends", "vibrato: %d bends" })[stroke.tool]
             S.status = string.format(what .. "; note channel %d -> %d%s", #events, n.ch + 1, ch + 1, ch ~= n.ch and " (moved: overlap)" or "")
@@ -1205,6 +1225,7 @@ local function frame()
             if inside then show = pick_note(st.take, mapper, rx, ry) end
         end
         if stroke then written = nil end
+        if not (stroke and stroke.tool == 3) then vib_mark = nil end
         refresh_cache(st.take)
         if written and written.hash ~= cache.hash then written = nil end      -- the MIDI changed since (a note moved by hand): the old yellow line goes
         S.rng = nil
@@ -1258,7 +1279,7 @@ local function gui()
         if S.tool == 2 then reaper.ImGui_Text(ctx, "Reset to Flat: click a note to remove its bends and its release tail."
             .. "\nShift+Ctrl+Win: drag across a stretch to make only that stretch flat.") end
         if S.tool == 3 then
-            reaper.ImGui_Text(ctx, "Vibrato: click a note; drag up/down = depth, right/left = rate.")
+            reaper.ImGui_Text(ctx, "Vibrato: click a note; drag up/down = depth, right/left = rate.\nHold Alt at the click: right/left = start, up/down = ramp-in.")
             local _, d = reaper.ImGui_SliderDouble(ctx, "Depth (cents)", S.vib.depth, 0, 200, "%.0f"); S.vib.depth = d
             local _, r = reaper.ImGui_SliderDouble(ctx, "Rate (Hz)", S.vib.rate, 2, 10, "%.1f"); S.vib.rate = r
             local _, st_ = reaper.ImGui_SliderDouble(ctx, "Start (% of note)", S.vib.start * 100, 0, 90, "%.0f"); S.vib.start = st_ / 100
