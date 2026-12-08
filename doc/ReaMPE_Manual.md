@@ -96,21 +96,19 @@ With "Only inside the time selection" ticked and a time selection that touches t
 
 ### Vibrato
 
-Click a note to give it vibrato, or drag:
+Vibrato is a **sine wave at the Rate** you set, multiplied by a **depth envelope**: the envelope says how deep the vibrato is, moment by moment. The Depth slider (0 to 600 cents, default 35) is the default depth. The envelope can be flat, drawn by you, or (later) taken from ReaCat.
 
-- **Up and down** sets the depth, from 0 to 200 cents (2 cents per pixel).
-- **Right and left** sets the rate, from 2 to 10 Hz.
+**Choose a stretch.** Press Shift+Ctrl+Win and drag across a stretch of the selected note: the white box then covers only that stretch (it may go past the end of the note, into the release, up to the next note on the channel). A Shift+Ctrl+Win click without a drag gives the box of the whole note back. Nothing is written. Without a chosen stretch, vibrato covers the whole note.
 
-**Hold Alt when you press** (and keep the other keys as usual) and the drag sets the other two values instead:
+**Make the vibrato.**
 
-- **Right and left** moves the start of the vibrato later or earlier. The distance is a share of the note's width: dragging across the whole note shifts the start by the whole note.
-- **Up and down** lengthens or shortens the ramp-in (1% of the note per 2 pixels).
+- **Click** (Shift+Win): a vibrato with a flat envelope, at the Depth slider, over the box (if you chose a stretch) or the whole note. Doing it again replaces it.
+- **Drag** (Shift+Win): the line you draw is the **upper edge of the vibrato**. Press on the note, then draw: the height of the line above (or below) the note's own pitch line is the depth at that moment, on the same scale as the pitch curves, where one piano-roll row is 100 cents. Draw it high for strong vibrato, low for a weak one, and let it fall to the pitch line to end it. The vibrato is made only where your line is: with a chosen stretch, inside it; without one, between the left and right ends of your line. The depth is 0 outside your line, and the old curve stays there. The Depth slider is not used for a drawn envelope. A green line shows what you draw and a yellow preview follows it.
+- **Weaker** (Shift+Alt+Win click): the vibrato in the chosen stretch, or in the whole note, becomes weaker by one step (the **Weaker step** slider, default 40%: divided by 1.4). Click again for another step. The vibrato is found by taking one cycle's average off the curve, with the **Rate** slider as the cycle length, so set Rate to the rate of the vibrato you want to change.
 
-While you drag, two white vertical lines on the note mark where the vibrato starts and where it reaches full depth, joined by a slanted line. The status line shows all four values. Alt counts only when you press: you cannot switch in the middle of a drag. This needs the Win or Shift+Win gesture, not Ctrl+Alt, because Alt is already part of that one. What you dragged stays in the sliders.
+The last half cycle of every vibrato falls to zero depth, so the pitch ends on the curve under it and nothing odd is held after the note ends. The edges of a selection blend in over a few ticks.
 
-A yellow preview follows the drag. The four sliders also set the values: **Depth (cents)**, **Rate (Hz)**, **Start (% of note)** and **Ramp-in (% of note)**. The defaults are 35 cents, 5.5 Hz, a start at 15% of the note and a ramp-in over 35%. The vibrato fades out over the last part of the note.
-
-Vibrato is added on top of the curve that the note already has. Doing it again on the same note replaces the earlier vibrato and keeps the curve under it. The take remembers that curve (inside the take, saved with the project), so you can change the vibrato again after closing REAPER. The memory is used only while the note's bends are still exactly what ReaMPE wrote; after a native edit, an existing vibrato counts as the curve of the note.
+Vibrato is added on top of the curve that the note already has. Making vibrato again over the same stretch replaces the earlier vibrato and keeps the curve under it. The take remembers that curve (inside the take, saved with the project), so you can change the vibrato again after closing REAPER. The memory is used only while the note's bends are still exactly what ReaMPE wrote; after a native edit, an existing vibrato counts as the curve of the note.
 
 ### Smooth
 
@@ -179,6 +177,34 @@ The neutral bend just before a note starts (its reset) stays behind when you mov
 ## The faint preview
 
 Every note in the take with a bend that is not neutral shows a thin grey curve. Muted notes are dimmer. It follows scrolling and zooming and reads the take again only when the MIDI changes. Untick **Show all curves** to turn it off.
+
+## The box
+
+Select one note, and a **white box** appears around its curve. The box shows what the tools work on and lets you scale it.
+
+- **When it shows.** Only when exactly one note is selected (REAPER selects the note you press on) and ReaMPE is on. With several notes selected there is no box. **Win+Alt click** on the piano roll shows or hides it, and the window has the same tick ("Show the box of the selected note"). The window button "Back to the default box" forgets a box you made smaller.
+- **How big it is.** It runs from the start of the note to the end of its release tail. It is as high as the highest amplitude of the curve around the note's pitch line, and at least two rows high, so a note without a curve also has a box.
+- **Scaling.** Drag an edge (the small squares mark them). The **left and right edges** change the time: the content is stretched or squeezed, and the right edge may go past the end of the note, up to the next note on the channel. The **top and bottom edges** change the height: all the content gets bigger or smaller by the same factor, around the pitch line. A yellow preview follows the drag and the status line shows the factors. When you let go, the new curve is written (one undo step). Wider content overwrites what is under the new box, on purpose; the edges blend in. Where the old box was and the new one is not, the pitch goes back to neutral.
+- **A box without a curve** can be resized too. Nothing is written, the box just has that size.
+- **A smaller box.** Shift+Ctrl+Win drag in the Vibrato tool makes the box cover only that stretch.
+- **Dots: warping the content.** Press (Shift+Win) on the top or bottom line, away from the small square in the middle of the edge, and a **dot** is added there; keep the button down and drag it. The square in the middle of an edge scales the whole box; the rest of the line adds dots. (A double-click does not work: REAPER does its own thing with it and inserts a note.) Dragging a dot **up or down** sets how strong the content is at that moment (the top edge scales what lies above the pitch line, the bottom edge what lies below it, separately); the straight line between the dots is the scale over time, and the ends stay at 1. Dragging a dot **sideways** moves that moment in time: the content before and after it is stretched or squeezed, so it is a time warp. **Shift+Alt+Win click** on a dot removes it. The yellow preview shows the result, and the dots are cyan squares.
+- **Waiting, then apply.** As soon as a dot exists, nothing is written until you **Apply**: the box edit waits, and you can go on dragging dots and edges. The **Apply** button above the box applies it (one undo step). **Cancel** drops it. The status line reminds you. The edit also goes away if you select another note or the note's MIDI changes natively. After Apply the box is straight again on the new content.
+- **Flat.** **Flat** makes the content of the box flat: the box of the whole note does the same as Reset to Flat (with the release tail), a smaller box is made flat only inside.
+- **Buttons above the box.** In the top left corner of the roll, fixed, ReaMPE draws **Flat**, and while an edit waits also **Apply** and **Cancel**. Press them with the base gesture (Shift+Win and click), like everything else in the roll.
+- **Other ways.** The window has the same three commands as buttons, and the small scripts `ReaMPE_ApplyBox.lua`, `ReaMPE_CancelBox.lua` and `ReaMPE_FlatBox.lua` can be put in the MIDI Editor section of the Action List with a shortcut of your choice.
+- A lead-in before the note start is not part of the box yet.
+
+## The same keys in every tool
+
+Two keys have the same meaning in all four tools. **Ctrl** decides where it works: without it, the whole note; with it, only the stretch you drag across. **Alt** decides which way: without it, you add or set something; with it, the opposite (smoother, weaker, a handle removed). Shift+Win is always the base.
+
+| | Shift+Win | Shift+Ctrl+Win | Shift+Alt+Win | Shift+Ctrl+Alt+Win |
+|---|---|---|---|---|
+| | whole note | only the stretch | whole note, opposite | only the stretch, opposite |
+| **Freehand** | draw the curve | draw: only that stretch is replaced | draw: the line is smoothed (by the slider) | draw: only that stretch, smoothed |
+| **Reset to Flat** | click: all bends and the release tail removed | drag across: only that stretch flat | the same as plain | the same as with Ctrl |
+| **Vibrato** | click: flat vibrato over the box or the note; drag: draw the depth envelope | drag across: make the box cover only that stretch; a click clears it | click: weaker vibrato over the box or the note | (the same as with Ctrl) |
+| **Smooth** | click: handles; drag a handle or a segment; drag away to draw; double-click adds a handle | draw: only that stretch is replaced | click on a handle: delete it | the same as with Ctrl |
 
 ## The modifier keys
 

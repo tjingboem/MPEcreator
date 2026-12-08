@@ -246,6 +246,109 @@ function M.vibrato_events(note_s, note_e, baseline, set, conv)
     return out
 end
 
+-- Vibrato with a free envelope: a sine at `rate` Hz over [lo, hi] (ppq) on top of `base` (events of the curve under it, may be empty). env = nil:
+-- a flat depth of `depth` cents. Otherwise env = { {ppq, cents}, ... } sorted by ppq: the depth (peak, in cents) over time, linear in between and 0
+-- outside the first and last point. The depth falls to 0 over the last half cycle, so the pitch ends on the curve under it (nothing odd holds
+-- after note-off). Returns events {ppq, value} on whole ticks, at most about 4096.
+function M.vibrato_envelope(base, lo, hi, env, depth, rate, conv)
+    lo, hi = math.ceil(lo), math.floor(hi)
+    local t0, t1 = conv.ppq_to_time(lo), conv.ppq_to_time(hi)
+    local dur = t1 - t0
+    if dur <= 0 then return {} end
+    rate = math.max(rate, 0.1)
+    local dt = 1 / (rate * 16)
+    if dur / dt > 4096 then dt = dur / 4096 end
+    local half_cycle = 0.5 / rate
+    local function cents_at(ppq)
+        if not env then return depth end
+        local n = #env
+        if n == 0 or ppq < env[1].ppq or ppq > env[n].ppq then return 0 end
+        local a, b = 1, n
+        while a < b do
+            local mid = (a + b + 1) // 2
+            if env[mid].ppq <= ppq then a = mid else b = mid - 1 end
+        end
+        local p, q = env[a], env[a + 1]
+        if not q or q.ppq == p.ppq then return p.cents end
+        return p.cents + (q.cents - p.cents) * (ppq - p.ppq) / (q.ppq - p.ppq)
+    end
+    local out = {}
+    local t = 0
+    while true do
+        local ppq_f = conv.time_to_ppq(t0 + t)
+        local tick = math.max(lo, math.min(hi, math.floor(ppq_f + 0.5)))
+        local c = math.max(0, math.min(600, cents_at(ppq_f)))
+        local taper = math.min(1, (dur - t) / half_cycle)
+        local semis = c / 100 * taper * math.sin(2 * math.pi * rate * t)
+        local v = math.floor(M.value_at(base, tick) + semis / M.RANGE * 8192 + 0.5)
+        v = math.max(0, math.min(16383, v))
+        local m = #out
+        if m > 0 and out[m].ppq == tick then out[m].value = v else out[m + 1] = { ppq = tick, value = v } end
+        if t >= dur then break end
+        t = math.min(t + dt, dur)
+    end
+    return out
+end
+
+-- Vibrato stronger / weaker over a stretch [lo, hi] (ppq). The wobble is what remains of the curve after its own average over one cycle of
+-- `set.rate` is taken off. mode "less": wobble / (1 + step). mode "more": wobble * (1 + step) (at most 600 cents); where there is hardly any
+-- wobble yet, a new vibrato of set.depth is added instead, its ramp-in and fade-out measured inside the stretch.
+-- Returns events {ppq, value} over the stretch.
+function M.vibrato_scale(existing, lo, hi, mode, set, conv, step)
+
+    lo, hi = math.ceil(lo), math.floor(hi)                       -- whole ticks
+    local t0, t1 = conv.ppq_to_time(lo), conv.ppq_to_time(hi)
+    local dur = t1 - t0
+    if dur <= 0 then return {} end
+    local rate = math.max(set.rate, 0.1)
+    local dt = 1 / (rate * 16)
+    if dur / dt > 4096 then dt = dur / 4096 end
+    local n = math.max(1, math.floor(dur / dt + 0.5))
+    local W = math.max(1, math.floor(1 / rate / dt + 0.5))      -- samples in one cycle
+    local half = W // 2
+    local vals = {}
+    for i = -half, n + half do vals[i + half + 1] = M.value_at(existing, conv.time_to_ppq(t0 + i * dt)) end
+    local pre = { 0 }                                           -- prefix sums
+    for i = 1, #vals do pre[i + 1] = pre[i] + vals[i] end
+    local avg, wob, amp = {}, {}, 0
+    for i = 0, n do
+        local a, b = i + 1, i + W                                -- window of W samples centred on i (index shift: sample i is vals[i + half + 1])
+        local lo_i, hi_i = math.max(1, a), math.min(#vals, b)
+        avg[i] = (pre[hi_i + 1] - pre[lo_i]) / (hi_i - lo_i + 1)
+        wob[i] = vals[i + half + 1] - avg[i]
+        amp = math.max(amp, math.abs(wob[i]))
+    end
+    local du = set.depth / 100 / M.RANGE * 8192
+    local cap = 6 * 8192 / M.RANGE
+    local add = mode == "more" and amp < 0.25 * du
+    local k = mode == "less" and 1 / (1 + step) or 1 + step
+    local function env(f)
+        local e
+        if f < set.start then e = 0
+        elseif set.ramp <= 0 or f >= set.start + set.ramp then e = 1
+        else e = (f - set.start) / set.ramp end
+        if f > 0.95 then e = e * math.max(0, (1 - f) / 0.05) end
+        return e
+    end
+    local out = {}
+    for i = 0, n do
+        local t = i * dt
+        local v
+        if add then
+            v = vals[i + half + 1] + du * env(i / n) * math.sin(2 * math.pi * rate * t)
+        else
+            local w = wob[i] * k
+            if mode == "more" and math.abs(w) > cap then w = (w < 0 and -cap or cap) end
+            v = avg[i] + w
+        end
+        v = math.max(0, math.min(16383, math.floor(v + 0.5)))
+        local tick = math.max(lo, math.min(hi, math.floor(conv.time_to_ppq(t0 + t) + 0.5)))
+        local m = #out
+        if m > 0 and out[m].ppq == tick then out[m].value = v else out[m + 1] = { ppq = tick, value = v } end
+    end
+    return out
+end
+
 function M.serialize(events)
     local t = {}
     for i, e in ipairs(events) do t[i] = e.ppq .. ":" .. e.value end

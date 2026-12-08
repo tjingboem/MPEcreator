@@ -10,8 +10,10 @@ local CHUNK = "<ITEM\nCFGEDIT 1 1 0 1 0 0 1 1 1 0 1 0.25 0 0 0 0 0 0 0 1\nCFGEDI
 R.atexit = function() end
 W.ts = { 0, 0 }
 R.GetSet_LoopTimeRange = function() return W.ts[1], W.ts[2] end
-R.GetExtState = function() return "" end
-R.SetExtState = function() end
+local EXT = {}
+R.GetExtState = function(sec, k) return EXT[sec .. "/" .. k] or "" end
+R.SetExtState = function(sec, k, v) EXT[sec .. "/" .. k] = v end
+R.DeleteExtState = function(sec, k) EXT[sec .. "/" .. k] = nil end
 R.defer = function(f) W.deferred = f end
 R.MB = function() end
 R.CountTakes = function() return 1 end
@@ -38,6 +40,9 @@ R.MIDI_InsertCC = function(_, sel, mut, ppq, msg, ch, m2, m3) W.ccs[#W.ccs + 1] 
 R.MIDI_SetCCShape = function(_, i, shape) W.ccs[i + 1].shape = shape end
 R.MIDI_Sort = function() table.sort(W.ccs, function(a, b) return a.ppq < b.ppq end) end
 R.MIDI_GetHash = function() local t = {} for _, c in ipairs(W.ccs) do t[#t + 1] = c.ppq .. c.ch .. c.m2 .. c.m3 end for _, n in ipairs(W.notes) do t[#t + 1] = "n" .. n.s .. "-" .. n.e .. "-" .. n.ch .. "-" .. n.pitch end return true, table.concat(t, ",") end
+local KEYS = {}
+R.JS_VKeys_GetState = function() local b = {} for i = 1, 255 do b[i] = string.char(KEYS[i] and 1 or 0) end return table.concat(b) end
+R.JS_VKeys_Intercept = function() end
 local STREAM_BULK = os.getenv("NOBULK") == nil
 R.MIDI_GetAllEvts = function()
     if not STREAM_BULK then return false, "" end
@@ -80,6 +85,7 @@ local want_snap = true
 R.ImGui_Checkbox = function(_, label, v) if label:find("time selection") then return true, want_limit end if label:find("Snap to") then return true, want_snap end return false, v end
 R.ImGui_RadioButton = function() return false end
 R.ImGui_Button = function() return false end
+R.ImGui_TextDisabled = function() end
 local want_smooth = 0
 R.ImGui_SliderInt = function(_, label, v) if label:find("Smoothing") then return true, want_smooth end return false, v end
 R.ImGui_SliderDouble = function(_, _, v) return false, v end
@@ -98,6 +104,8 @@ R.ImGui_RadioButton = function(_, label, on)
     return false
 end
 R.ImGui_Begin = function() return true, true end
+R.ImGui_Button = function() return false end
+R.ImGui_CollapsingHeader = function() return false end
 chunkf()
 
 local pass, fail = 0, 0
@@ -146,7 +154,7 @@ mouse(px(300), py(60) - 20, 0); step()
 local c3 = ccs_on(1)
 local lo, hi = 16383, 0
 for _, c in ipairs(c3) do local v = c.m2 | (c.m3 << 7); lo = math.min(lo, v); hi = math.max(hi, v) end
-check(#c3 > 20 and hi > 8192 + 60 and lo < 8192 - 60, "vibrato swings both ways (" .. #c3 .. " events, " .. lo .. ".." .. hi .. ")")
+check(#c3 > 20 and hi > 8192 + 50 and lo < 8192 - 50, "vibrato swings both ways (" .. #c3 .. " events, " .. lo .. ".." .. hi .. ")")
 
 -- SMOOTH (a clean note)
 W.ccs = {}
@@ -615,29 +623,166 @@ for _, c in ipairs(W.ccs) do c.ppq = c.ppq + 2000 end
 step(10)
 check(REAMPE_TEST.written() == nil, "after the note and its bends are moved the old yellow line is gone")
 
--- (15) Vibrato: Alt at the click makes right/left the start and up/down the ramp-in
+-- (15) Vibrato: Shift+Alt+Win click makes the vibrato weaker over the whole note (Alt = the opposite)
 W.ccs = {}
-W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false } }
+W.notes = { { s = 0, e = 1500, ch = 1, pitch = 60, sel = false } }
 want_tool = 3; step()
 local ALT = 16
-mouse(px(100), py(60), SHIFTWIN | ALT); step()
-for i = 1, 10 do mouse(px(100 + i * 20), py(60), SHIFTWIN | ALT); step() end          -- 100 px right = 0.208 of the 480 px note
-mouse(px(300), py(60), 0); step()
-local early, late = 0, 0
-for _, c in ipairs(ccs_on(1)) do
-    local d = math.abs((c.m2 | (c.m3 << 7)) - 8192)
-    if c.ppq < 300 and c.ppq > 0 and d > late then early = math.max(early, d) end
-    if c.ppq > 500 and c.ppq < 900 then late = math.max(late, d) end
+mouse(px(100), py(60), SHIFTWIN); step(); mouse(px(100), py(60), 0); step()
+local function amp_all(a, b)
+    local mn, mx = math.huge, -math.huge
+    for _, c in ipairs(ccs_on(1)) do
+        if c.ppq >= a and c.ppq <= b then local v = c.m2 | (c.m3 << 7); mn = math.min(mn, v); mx = math.max(mx, v) end
+    end
+    return mx - mn
 end
-check(early < 6 and late > 20, "Alt-drag right moved the start later: nothing before tick 300 (" .. early .. "), vibrato later (" .. late .. ")")
--- without Alt the start stays where the slider has it (now the dragged value) and depth changes with up/down
+local w0 = amp_all(400, 1100)
+mouse(px(100), py(60), SHIFTWIN | ALT); step(); mouse(px(100), py(60), 0); step()
+local w1 = amp_all(400, 1100)
+check(w0 > 40 and w1 < w0 * 0.85, "Alt-click makes the vibrato weaker over the whole note (" .. w0 .. " -> " .. w1 .. ")")
+want_tool = 2; step()
+mouse(px(100), py(60), SHIFTWIN | ALT); step(); mouse(px(100), py(60), 0); step()
+check(amp_all(400, 1100) < 3, "Reset to Flat also works with Alt held")
+
+-- (16) Vibrato: Shift+Ctrl+Win selects a stretch (nothing is written); a drawn line is the depth envelope; a click is flat at the Depth
 W.ccs = {}
-mouse(px(100), py(60), SHIFTWIN); step()
-for i = 1, 10 do mouse(px(100), py(60) - i * 5, SHIFTWIN); step() end
-mouse(px(100), py(60) - 50, 0); step()
-local dmax = 0
-for _, c in ipairs(ccs_on(1)) do dmax = math.max(dmax, math.abs((c.m2 | (c.m3 << 7)) - 8192)) end
-check(dmax > 150, "without Alt up/down still sets the depth (max deviation " .. dmax .. ")")
+W.notes = { { s = 0, e = 1500, ch = 1, pitch = 60, sel = false } }
+want_tool = 3; step()
+local CTRL = 4
+local function amp_in(a, b)
+    local mn, mx = math.huge, -math.huge
+    for _, c in ipairs(ccs_on(1)) do
+        if c.ppq >= a and c.ppq <= b then local v = c.m2 | (c.m3 << 7); mn = math.min(mn, v); mx = math.max(mx, v) end
+    end
+    return mx - mn
+end
+mouse(px(300), py(60), SHIFTWIN | CTRL); step()
+for i = 1, 9 do mouse(px(300 + i * 100), py(60), SHIFTWIN | CTRL); step() end
+mouse(px(1200), py(60), 0); step()
+check(#ccs_on(1) == 0, "selecting a stretch writes nothing")
+mouse(px(100), py(60), SHIFTWIN); step(); mouse(px(100), py(60), 0); step()           -- a click: flat vibrato, only inside the selection (ticks 300-1200)
+check(amp_in(400, 1100) > 80 and amp_in(0, 250) < 3 and amp_in(1300, 1500) < 3, "a click with a selection makes vibrato only inside it (" .. amp_in(400, 1100) .. ", outside " .. amp_in(0, 250) .. "/" .. amp_in(1300, 1500) .. ")")
+-- Alt click: weaker inside the selection only
+local before_in = amp_in(400, 1100)
+mouse(px(100), py(60), SHIFTWIN | 16); step(); mouse(px(100), py(60), 0); step()
+check(amp_in(400, 1100) < before_in * 0.85, "Alt-click makes the selected vibrato weaker (" .. before_in .. " -> " .. amp_in(400, 1100) .. ")")
+-- a click with Ctrl and no drag clears the selection: the next click is a whole-note vibrato
+mouse(px(100), py(60), SHIFTWIN | CTRL); step(); mouse(px(100), py(60), 0); step()
+W.ccs = {}
+mouse(px(100), py(60), SHIFTWIN); step(); mouse(px(100), py(60), 0); step()
+check(amp_in(0, 250) > 40 and amp_in(1300, 1480) > 40, "after clearing the selection a click covers the whole note")
+-- draw the envelope: a line 24 px (2 rows = 200 cents) above the note's pitch line from tick 400 to 1000, no selection
+W.ccs = {}
+mouse(px(400), py(60), SHIFTWIN); step()                                  -- the press is on the note, then the line goes up
+mouse(px(400), py(60) - 24, SHIFTWIN); step()
+for i = 1, 6 do mouse(px(400 + i * 100), py(60) - 24, SHIFTWIN); step() end
+mouse(px(1000), py(60) - 24, 0); step()
+local per_cent = 8192 / 48 / 100
+check(amp_in(500, 900) / 2 > 150 * per_cent and amp_in(500, 900) / 2 < 250 * per_cent, "the drawn height sets the depth (" .. amp_in(500, 900) / 2 .. " vs " .. 200 * per_cent .. ")")
+check(amp_in(0, 300) < 3 and amp_in(1100, 1500) < 3, "nothing outside the drawn line")
+
+-- (17) the box of the selected note: default box, scaling its edges, Win+Alt click shows/hides it
+W.ccs = {}
+W.notes = { { s = 0, e = 600, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; step(3)
+local bx = REAMPE_TEST.box()
+check(bx and bx.lo == 0 and bx.hi >= 590 and bx.hi <= 600, "a selected note has a default box over the note")
+check(bx and bx.A >= 8192 / 48 - 1, "the default box is at least two rows high")
+-- no selection, no box
+W.notes[1].sel = false; step(8)
+check(REAMPE_TEST.box() == nil, "no box when no note is selected")
+W.notes[1].sel = true; step(8)
+-- draw a curve, then scale it with the box
+mouse(px(50), py(60), SHIFTWIN); step()
+for i = 1, 12 do mouse(px(50 + i * 40), py(60) - i * 4, SHIFTWIN); step() end
+mouse(px(530), py(60) - 48, 0); step(8)
+local function maxdev()
+    local m = 0
+    for _, c in ipairs(ccs_on(W.notes[1].ch)) do if c.ppq < 700 then m = math.max(m, math.abs((c.m2 | (c.m3 << 7)) - 8192)) end end
+    return m
+end
+local function lastbend()          -- the last bent event (the neutral jump after the release time does not count)
+    local m = 0
+    for _, c in ipairs(ccs_on(W.notes[1].ch)) do if math.abs((c.m2 | (c.m3 << 7)) - 8192) > 8 then m = math.max(m, c.ppq) end end
+    return m
+end
+bx = REAMPE_TEST.box()
+check(bx and bx.A > 100, "the box is as high as the curve (" .. tostring(bx and bx.A) .. ")")
+local dev0 = maxdev()
+local cy = py(60)
+local hpx = bx.A / 8192 * 48 * ROWH
+local xm = px((bx.lo + bx.hi) / 2)
+mouse(xm, cy - hpx, SHIFTWIN); step()                       -- the top edge
+mouse(xm, cy - hpx * 1.5, SHIFTWIN); step()
+mouse(xm, cy - hpx * 2, SHIFTWIN); step()
+mouse(xm, cy - hpx * 2, 0); step(8)
+local dev1 = maxdev()
+check(dev1 > dev0 * 1.8 and dev1 < dev0 * 2.2, "dragging the top edge up doubles the amplitude (" .. dev0 .. " -> " .. dev1 .. ")")
+-- the right edge: twice as wide in time
+bx = REAMPE_TEST.box()
+local lo0, hi0 = bx.lo, bx.hi
+mouse(px(hi0), cy, SHIFTWIN); step()
+mouse(px(hi0 * 1.5), cy, SHIFTWIN); step()
+mouse(px(hi0 * 2), cy, SHIFTWIN); step()
+mouse(px(hi0 * 2), cy, 0); step(3)
+check(lastbend() >= hi0 * 1.9, "dragging the right edge makes the curve twice as long (" .. hi0 .. " -> " .. lastbend() .. ")")
+-- Win+Alt click hides the box and shows it again
+mouse(px(300), py(70), 1 | 16 | 32); step(); mouse(px(300), py(70), 0); step(3)
+check(REAMPE_TEST.box() == nil, "Win+Alt click hides the box")
+mouse(px(300), py(70), 1 | 16 | 32); step(); mouse(px(300), py(70), 0); step(3)
+check(REAMPE_TEST.box() ~= nil, "and shows it again")
+
+-- (18) the Flat command (the action script behind Ctrl+Delete) makes the content of the box flat
+W.ccs = {}
+W.notes = { { s = 0, e = 900, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; step(8)
+mouse(px(50), py(60), SHIFTWIN); step()
+for i = 1, 16 do mouse(px(50 + i * 25), py(60) - i * 3, SHIFTWIN); step() end
+mouse(px(450), py(60) - 48, 0); step(8)
+check(maxdev() > 100, "setup: a curve on the selected note")
+reaper.SetExtState("ReaMPE", "cmd", "flat_box", false); step(8)
+check(maxdev() < 10, "the Flat command makes the box content flat (" .. maxdev() .. ")")
+check(reaper.GetExtState("ReaMPE", "cmd") == "", "the command is taken (cleared)")
+
+-- (19) dots on the box edges: a double-click adds one, dragging sets the amplitude there; Apply writes, Cancel drops
+W.ccs = {}
+W.notes = { { s = 0, e = 900, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; step(8)
+mouse(px(60), py(60), SHIFTWIN); step()
+for i = 1, 30 do mouse(px(60 + i * 27), py(60) - 36 * math.sin(i / 30 * 2 * math.pi * 3), SHIFTWIN); step() end
+mouse(px(870), py(60), 0); step(8)
+local function dev_between(a, b)
+    local m = 0
+    for _, c in ipairs(ccs_on(W.notes[1].ch)) do if c.ppq >= a and c.ppq <= b then m = math.max(m, math.abs((c.m2 | (c.m3 << 7)) - 8192)) end end
+    return m
+end
+local mid0, out0 = dev_between(300, 600), dev_between(0, 100)
+bx = REAMPE_TEST.box()
+check(bx and bx.A > 400, "setup: a wavy curve (box height " .. tostring(bx and bx.A) .. ")")
+local cy2 = py(60)
+local hpx2 = bx.A / 8192 * 48 * ROWH
+local xmid = px(450)
+local xdot = px(300)                                                 -- on the top line, away from the middle square
+mouse(xdot, cy2 - hpx2, SHIFTWIN); step()                              -- one press adds the dot and takes it
+mouse(xdot, cy2 - hpx2 * 1.8, SHIFTWIN); step()
+mouse(xdot, cy2 - hpx2 * 2.5, SHIFTWIN); step()
+mouse(xdot, cy2 - hpx2 * 2.5, 0); step(3)
+local P = REAMPE_TEST.pend()
+check(P and #P.dots == 1 and P.dots[1].side == "t" and math.abs(P.dots[1].k - 2.5) < 0.2, "a press on the top line adds a dot that can be dragged (k " .. tostring(P and P.dots[1] and P.dots[1].k) .. ")")
+check(dev_between(300, 600) == mid0, "nothing is written while the edit waits")
+reaper.SetExtState("ReaMPE", "cmd", "apply_box", false); step(8)
+local mid1, out1 = dev_between(300, 600), dev_between(0, 100)
+check(mid1 > mid0 * 1.5, "Apply: the part under the dot is stronger (" .. mid0 .. " -> " .. mid1 .. ")")
+check(out1 < out0 * 1.45, "...and the ends hardly change (" .. out0 .. " -> " .. out1 .. ")")
+check(REAMPE_TEST.pend() == nil, "the waiting edit is gone after Apply")
+-- Cancel
+bx = REAMPE_TEST.box()
+hpx2 = bx.A / 8192 * 48 * ROWH
+mouse(xdot, cy2 - hpx2, SHIFTWIN); step(); mouse(xdot, cy2 - hpx2 * 0.5, SHIFTWIN); step(); mouse(xdot, cy2 - hpx2 * 0.5, 0); step(3)
+check(REAMPE_TEST.pend() ~= nil, "a second edit is waiting")
+local before_cancel = dev_between(300, 600)
+reaper.SetExtState("ReaMPE", "cmd", "cancel_box", false); step(8)
+check(REAMPE_TEST.pend() == nil and dev_between(300, 600) == before_cancel, "Cancel drops the waiting edit and writes nothing")
 
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

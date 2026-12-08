@@ -212,5 +212,61 @@ check(C.tail_chain(tl2, 960, math.huge, gap) == 1000, "a gap of more than the al
 check(C.tail_chain({ { ppq = 100, value = 9000 } }, 960, math.huge, gap) == nil, "no events after note-off = no tail")
 check(C.tail_chain({ { ppq = 1000, value = 8192 }, { ppq = 1500, value = 9000 } }, 960, math.huge, gap) == 1500, "a neutral event that is not a jump (a gap before it) does not end the tail")
 
+-- vibrato stronger / weaker over a stretch
+do
+    local set = { depth = 35, rate = 5, start = 0, ramp = 0 }
+    local conv2 = { ppq_to_time = function(p) return p / 1920 end, time_to_ppq = function(t) return t * 1920 end }
+    local function amp(evs, a, b)
+        local mn, mx = math.huge, -math.huge
+        for _, e in ipairs(evs) do if e.ppq >= a and e.ppq <= b then mn = math.min(mn, e.value); mx = math.max(mx, e.value) end end
+        return mx - mn
+    end
+    local vib = C.vibrato_events(0, 7680, {}, set, conv2)          -- a 4 s note with a vibrato everywhere
+    local a0 = amp(vib, 1920, 5760)
+    local less = C.vibrato_scale(vib, 1920, 5760, "less", set, conv2, 0.4)
+    local more = C.vibrato_scale(vib, 1920, 5760, "more", set, conv2, 0.4)
+    check(amp(less, 1920, 5760) < a0 * 0.85, "weaker: the wobble in the stretch shrinks (" .. a0 .. " -> " .. amp(less, 1920, 5760) .. ")")
+    check(amp(more, 1920, 5760) > a0 * 1.2, "stronger: the wobble grows (" .. a0 .. " -> " .. amp(more, 1920, 5760) .. ")")
+    -- the slow curve underneath stays: a ramp with a vibrato on it
+    local ramp = {}
+    for _, e in ipairs(vib) do ramp[#ramp + 1] = { ppq = e.ppq, value = e.value + math.floor(e.ppq / 7680 * 800) } end
+    local less2 = C.vibrato_scale(ramp, 1920, 5760, "less", set, conv2, 3)      -- a lot weaker
+    local mid = C.value_at(less2, 3840)
+    check(math.abs(mid - (8192 + 400)) < 60, "the slow curve under the vibrato stays (" .. mid .. " vs " .. 8592 .. ")")
+    -- flat curve: stronger adds a vibrato of the set depth
+    local added = C.vibrato_scale({}, 0, 3840, "more", { depth = 50, rate = 5, start = 0, ramp = 0 }, conv2, 0.4)
+    local du = 50 / 100 / C.RANGE * 8192
+    check(math.abs(amp(added, 0, 3840) / 2 - du) < du * 0.15, "stronger on a flat stretch adds a vibrato of the set depth (" .. amp(added, 0, 3840) / 2 .. " vs " .. du .. ")")
+    local frac = C.vibrato_scale(vib, 1920.4, 5760.7, "less", set, conv2, 0.4)
+    local whole = true
+    for _, e in ipairs(frac) do if e.ppq ~= math.floor(e.ppq) then whole = false end end
+    check(whole and #frac > 10, "a stretch with fractional ends gives events on whole ticks")
+    local none = C.vibrato_scale({}, 0, 3840, "less", set, conv2, 0.4)
+    check(amp(none, 0, 3840) < 3, "weaker on a flat stretch changes nothing")
+end
+
+-- vibrato with an envelope
+do
+    local conv2 = { ppq_to_time = function(p) return p / 1920 end, time_to_ppq = function(t) return t * 1920 end }
+    local function amp(evs, a, b)
+        local mn, mx = math.huge, -math.huge
+        for _, e in ipairs(evs) do if e.ppq >= a and e.ppq <= b then mn = math.min(mn, e.value); mx = math.max(mx, e.value) end end
+        return mx - mn
+    end
+    local per_cent = 8192 / C.RANGE / 100
+    local flat = C.vibrato_envelope({}, 0, 3840, nil, 100, 5, conv2)
+    check(math.abs(amp(flat, 200, 3000) / 2 - 100 * per_cent) < 100 * per_cent * 0.1, "flat envelope: peak depth is the set depth (" .. amp(flat, 200, 3000) / 2 .. " vs " .. 100 * per_cent .. ")")
+    check(math.abs(flat[#flat].value - 8192) <= 2, "the pitch ends on the curve under the vibrato (" .. flat[#flat].value .. ")")
+    local env = { { ppq = 1000, cents = 0 }, { ppq = 2000, cents = 200 }, { ppq = 3000, cents = 0 } }
+    local shaped = C.vibrato_envelope({}, 0, 3840, env, 100, 5, conv2)
+    check(amp(shaped, 0, 900) < 3 and amp(shaped, 3100, 3800) < 3, "depth is 0 outside the drawn envelope")
+    check(amp(shaped, 1700, 2300) / 2 > 150 * per_cent and amp(shaped, 1000, 1300) < amp(shaped, 1700, 2300) * 0.5, "the envelope shapes the depth: big in the middle, small at its start")
+    local over = C.vibrato_envelope({ { ppq = 0, value = 9000 } }, 0, 3840, nil, 50, 5, conv2)
+    check(math.abs((over[10].value + over[11].value) / 2 - 9000) < 120, "vibrato lies on the curve under it")
+    local whole = true
+    for _, e in ipairs(C.vibrato_envelope({}, 100.4, 3000.7, nil, 50, 5, conv2)) do if e.ppq ~= math.floor(e.ppq) then whole = false end end
+    check(whole, "events are on whole ticks")
+end
+
 print(string.format("RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)
