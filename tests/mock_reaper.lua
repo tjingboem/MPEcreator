@@ -263,7 +263,7 @@ mouse(px(380), py(60) + 20, 0); step()
 check(math.abs(val_at_tick(700) - out_before) < 25 and math.abs(val_at_tick(60) - early_before) < 25, "freehand inside the range keeps the outside (" .. out_before .. "/" .. early_before .. " -> " .. val_at_tick(700) .. "/" .. val_at_tick(60) .. ")")
 W.ts = { 0, 0 }; want_limit = false; step()
 
--- Ctrl added (Shift+Ctrl+Win), NO time selection: only the stretch drawn over is replaced
+-- Shift+Ctrl+Win drag makes the box (nothing is written); a stroke drawn after that replaces only what is inside the box
 want_limit = false; want_tool = 1; step()
 W.ccs = {}
 mouse(px(100), py(60), SHIFTWIN); step()
@@ -271,15 +271,19 @@ for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
 mouse(px(900), py(60) - 60, 0); step()
 local o700, o60 = val_at_tick(700), val_at_tick(60)
 local CTRL = SHIFTWIN | 4
-mouse(px(200), py(60), CTRL); step()                           -- press on the note, then draw a dip between ticks 200 and 360
-for i = 1, 8 do mouse(px(200 + i * 20), py(60) + 40, CTRL); step() end
-mouse(px(360), py(60) + 40, 0); step()
-check(math.abs(val_at_tick(700) - o700) < 25 and math.abs(val_at_tick(60) - o60) < 25, "Ctrl-draw keeps the outside (" .. o700 .. "/" .. o60 .. " -> " .. val_at_tick(700) .. "/" .. val_at_tick(60) .. ")")
-check(val_at_tick(280) < 8192 - 400, "Ctrl-draw replaced the stretch drawn (" .. val_at_tick(280) .. ")")
--- a click with Ctrl (no stroke) draws nothing
+local nbox = #W.ccs
+mouse(px(200), py(60), CTRL); step()
+for i = 1, 8 do mouse(px(200 + i * 20), py(60), CTRL); step() end
+mouse(px(360), py(60), 0); step()
+check(#W.ccs == nbox, "Shift+Ctrl+Win drag only makes the box, nothing is written")
+mouse(px(150), py(60), SHIFTWIN); step()
+for i = 1, 9 do mouse(px(150 + i * 30), py(60) + 40, SHIFTWIN); step() end
+mouse(px(420), py(60) + 40, 0); step()
+check(math.abs(val_at_tick(700) - o700) < 25 and math.abs(val_at_tick(60) - o60) < 25, "drawing in a box keeps the outside (" .. o700 .. "/" .. o60 .. " -> " .. val_at_tick(700) .. "/" .. val_at_tick(60) .. ")")
+check(val_at_tick(280) < 8192 - 400, "...and replaces what is inside the box (" .. val_at_tick(280) .. ")")
 local nb2 = #W.ccs
 mouse(px(300), py(60), CTRL); step(); mouse(px(300), py(60), 0); step()
-check(#W.ccs == nb2, "a Ctrl click without drawing changes nothing")
+check(#W.ccs == nb2, "a Ctrl click without a drag changes nothing")
 
 -- fractional tick positions (a real time selection is rarely on a whole tick) must not break the status text
 want_limit = true; want_tool = 2; step()
@@ -469,12 +473,16 @@ for i = 1, 10 do mouse(px(500 + i * 80), py(60) - 24 + i * 3, SHIFTWIN); step() 
 mouse(px(1300), py(60) + 6, 0); step()
 local w1 = REAMPE_TEST.written()
 check(w1 and w1.events[1].ppq <= 520, "the yellow line starts at the lead-in after drawing (" .. tostring(w1 and w1.events[1].ppq) .. ")")
--- now correct a stretch inside the note with Ctrl: the lead-in is not touched but must still be in the yellow line
+-- now correct a stretch inside the note with a box: the lead-in is not touched but must still be in the yellow line
 mouse(px(900), py(60), SHIFTWIN | 4); step()
 for i = 1, 6 do mouse(px(900 + i * 20), py(60) - 10, SHIFTWIN | 4); step() end
 mouse(px(1020), py(60) - 10, 0); step()
+mouse(px(900), py(60), SHIFTWIN); step()
+for i = 1, 6 do mouse(px(900 + i * 20), py(60) - 10, SHIFTWIN); step() end
+mouse(px(1020), py(60) - 10, 0); step()
 local w2 = REAMPE_TEST.written()
-check(w2 and w2.events[1].ppq <= 520, "after a Ctrl correction the yellow line still starts at the lead-in (" .. tostring(w2 and w2.events[1].ppq) .. ")")
+mouse(px(950), py(60), SHIFTWIN | 4); step(); mouse(px(950), py(60), 0); step()          -- a Ctrl click: the default box again
+check(w2 and w2.events[1].ppq <= 520, "after a correction inside a box the yellow line still starts at the lead-in (" .. tostring(w2 and w2.events[1].ppq) .. ")")
 -- and a note without a lead-in does not get one
 W.ccs = {}
 W.notes = { { s = 700, e = 1400, ch = 1, pitch = 60, sel = false } }
@@ -497,12 +505,14 @@ want_tool = 2; step()
 mouse(px(300), py(60), SHIFTWIN | 4); step()
 for i = 1, 8 do mouse(px(300 + i * 12), py(60), SHIFTWIN | 4); step() end      -- across ticks 300..396
 mouse(px(396), py(60), 0); step()
-check(math.abs(value_of(350) - 8192) < 40, "Ctrl-drag in Reset to Flat flattens the stretch (" .. value_of(350) .. ")")
+mouse(px(350), py(60), SHIFTWIN); step(); mouse(px(350), py(60), 0); step()                   -- a click now flattens only the box
+check(math.abs(value_of(350) - 8192) < 40, "Reset to Flat with a box flattens the box (" .. value_of(350) .. ")")
 check(math.abs(value_of(700) - v700) < 30, "the rest of the curve stays (" .. v700 .. " -> " .. value_of(700) .. ")")
-mouse(px(500), py(60), SHIFTWIN | 4); step(); mouse(px(500), py(60), 0); step()
+mouse(px(500), py(60), SHIFTWIN | 4); step(); mouse(px(500), py(60), 0); step()                -- a Ctrl click: the default box again
+mouse(px(500), py(60), SHIFTWIN); step(); mouse(px(500), py(60), 0); step()                   -- now a click resets the whole note
 local bent = false
 for _, c in ipairs(ccs_on(1)) do if math.abs((c.m2 | (c.m3 << 7)) - 8192) > 8 then bent = true end end
-check(not bent, "a Ctrl click without a drag resets the whole note")
+check(not bent, "after clearing the box a click resets the whole note")
 
 -- (9) the yellow line follows the selection: a selected note with a curve shows it, an unselected one does not
 W.ccs = {}

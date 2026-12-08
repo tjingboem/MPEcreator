@@ -92,7 +92,7 @@ Click a note. This is a true reset: **all the pitch bends of the note are delete
 
 With "Only inside the time selection" ticked and a time selection that touches the note, only that range is made flat (neutral values are written inside it, blended into the rest); the rest of the note keeps its curve.
 
-**Flat for one stretch only.** Hold Shift+Ctrl+Win and drag across a stretch of the note: only that stretch becomes flat, blended into the rest, and no time selection is needed. The yellow line shows the result while you drag. A Ctrl click without dragging resets the whole note.
+**Flat for one stretch only.** Hold Shift+Ctrl+Win and drag across a stretch of the note: the white box then covers that stretch (nothing is written). A click on the note with Shift+Win now makes only the box flat, blended into the rest. A Shift+Ctrl+Win click without dragging gives the default box back, and the next click resets the whole note.
 
 ### Vibrato
 
@@ -138,9 +138,9 @@ Tick **Only inside the time selection** in the window and drag a time selection 
 - A time selection that does not touch the note refuses the edit, and the window says so.
 - With the box ticked, the whole note's bends are written again: outside the selection with the same values, but as straight lines.
 
-### Shift+Ctrl+Win: only where you draw
+### Shift+Ctrl+Win: make the box
 
-Add Ctrl to your gesture and draw. No time selection is needed: **only the stretch you draw over is replaced**, from the start of your stroke to its end, and the rest of the curve stays. This is for small corrections. It works for Freehand and for drawing in the Smooth tool. Vibrato and handle edits have no drawn stretch and change the whole note. Reset to Flat uses the stretch you drag across. A click without drawing changes nothing.
+Add Ctrl to your gesture and drag across a stretch of the note, in **any tool**: the white box takes that size (it may start before the note's end and run on into the release, up to the next note on the channel). Nothing is written. The box is then the region the tools work in: **Freehand** replaces only what is inside the box (a stroke drawn wider than the box is cut at its edges), **Reset to Flat** flattens only the box, **Vibrato** fills only the box. A Shift+Ctrl+Win click without a drag gives the default box back. No time selection is needed. This is for small corrections.
 
 ### Alt-smoothing
 
@@ -186,7 +186,7 @@ Select one note, and a **white box** appears around its curve. The box shows wha
 - **How big it is.** It runs from the start of the note to the end of its release tail. It is as high as the highest amplitude of the curve around the note's pitch line, and at least two rows high, so a note without a curve also has a box.
 - **Scaling.** Drag an edge (the small squares mark them). The **left and right edges** change the time: the content is stretched or squeezed, and the right edge may go past the end of the note, up to the next note on the channel. The **top and bottom edges** change the height: all the content gets bigger or smaller by the same factor, around the pitch line. A yellow preview follows the drag and the status line shows the factors. When you let go, the new curve is written (one undo step). Wider content overwrites what is under the new box, on purpose; the edges blend in. Where the old box was and the new one is not, the pitch goes back to neutral.
 - **A box without a curve** can be resized too. Nothing is written, the box just has that size.
-- **A smaller box.** Shift+Ctrl+Win drag in the Vibrato tool makes the box cover only that stretch.
+- **A smaller box.** Shift+Ctrl+Win drag in any tool makes the box cover only that stretch.
 - **Dots: warping the content.** Press (Shift+Win) on the top or bottom line, away from the small square in the middle of the edge, and a **dot** is added there; keep the button down and drag it. The square in the middle of an edge scales the whole box; the rest of the line adds dots. (A double-click does not work: REAPER does its own thing with it and inserts a note.) Dragging a dot **up or down** sets how strong the content is at that moment (the top edge scales what lies above the pitch line, the bottom edge what lies below it, separately); the straight line between the dots is the scale over time, and the ends stay at 1. Dragging a dot **sideways** moves that moment in time: the content before and after it is stretched or squeezed, so it is a time warp. **Shift+Alt+Win click** on a dot removes it. The yellow preview shows the result, and the dots are cyan squares.
 - **Waiting, then apply.** As soon as a dot exists, nothing is written until you **Apply**: the box edit waits, and you can go on dragging dots and edges. The **Apply** button above the box applies it (one undo step). **Cancel** drops it. The status line reminds you. The edit also goes away if you select another note or the note's MIDI changes natively. After Apply the box is straight again on the new content.
 - **Flat.** **Flat** makes the content of the box flat: the box of the whole note does the same as Reset to Flat (with the release tail), a smaller box is made flat only inside.
@@ -196,14 +196,14 @@ Select one note, and a **white box** appears around its curve. The box shows wha
 
 ## The same keys in every tool
 
-Two keys have the same meaning in all four tools. **Ctrl** decides where it works: without it, the whole note; with it, only the stretch you drag across. **Alt** decides which way: without it, you add or set something; with it, the opposite (smoother, weaker, a handle removed). Shift+Win is always the base.
+Two keys have the same meaning in all four tools. **Ctrl** makes the box: drag across a stretch of the note and the box takes that size; the tools then work only inside it. **Alt** decides which way: without it, you add or set something; with it, the opposite (smoother, weaker, a handle removed). Shift+Win is always the base.
 
 | | Shift+Win | Shift+Ctrl+Win | Shift+Alt+Win | Shift+Ctrl+Alt+Win |
 |---|---|---|---|---|
-| | whole note | only the stretch | whole note, opposite | only the stretch, opposite |
-| **Freehand** | draw the curve | draw: only that stretch is replaced | draw: the line is smoothed (by the slider) | draw: only that stretch, smoothed |
-| **Reset to Flat** | click: all bends and the release tail removed | drag across: only that stretch flat | the same as plain | the same as with Ctrl |
-| **Vibrato** | click: flat vibrato over the box or the note; drag: draw the depth envelope | drag across: make the box cover only that stretch; a click clears it | click: weaker vibrato over the box or the note | (the same as with Ctrl) |
+| | the tool's action | make the box | the opposite | the opposite, in the box |
+| **Freehand** | draw the curve | drag across: make the box; the next stroke replaces only what is inside it | draw: the line is smoothed (by the slider) | draw: smoothed, only inside the box |
+| **Reset to Flat** | click: all bends and the release tail removed | drag across: make the box; the next click flattens only the box | the same as plain | the same as with Ctrl |
+| **Vibrato** | click: flat vibrato over the box or the note; drag: draw the depth envelope | drag across: make the box; a click gives the default box back | click: weaker vibrato over the box or the note | (the same as with Ctrl) |
 | **Smooth** | click: handles; drag a handle or a segment; drag away to draw; double-click adds a handle | draw: only that stretch is replaced | click on a handle: delete it | the same as with Ctrl |
 
 ## The modifier keys
@@ -255,6 +255,6 @@ Every edit is one REAPER undo step: Ctrl+Z takes it back and Ctrl+Shift+Z brings
 | A note jumps to another channel | It overlapped another note, or it was on channel 1. See Channels. |
 | "refused: no free member channel" | The take has no member channel without notes or events. Remove some, or untick the member channels box. |
 | The curve is too big or too small in the sound | The pitch bend range in the window must match the instrument. |
-| The edit changes the whole note | Tick "Only inside the time selection" and set a selection, or draw with Shift+Ctrl+Win. |
+| The edit changes the whole note | Tick "Only inside the time selection" and set a selection, or make a box with Shift+Ctrl+Win. |
 | The time selection edit is refused | The selection does not touch the note. |
 | The window shows an error message | Copy it and report it. REAPER's ReaScript console shows more. |

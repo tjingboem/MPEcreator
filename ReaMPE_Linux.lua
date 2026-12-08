@@ -1479,7 +1479,7 @@ local function frame()
         end
     elseif gesture and stroke then
         local rxx = math.max(0, math.min(st.w, rx)); local ryy = math.max(0, math.min(st.h, ry))
-        if stroke.tool == 1 then
+        if stroke.tool == 1 and not S.bypass then
             local last = stroke.pts[#stroke.pts]
             local sx, sy = snap_point(mapper, rxx, ryy)
             if math.abs(last.x - sx) >= 1 or math.abs(last.y - sy) >= 1 then stroke.pts[#stroke.pts + 1] = { x = sx, y = sy, alt = (state & 16) ~= 0 } end
@@ -1528,16 +1528,8 @@ local function frame()
             S.status = string.format("box: time x%.2f, height x%.2f", (hi2 - lo2) / (b.hi - b.lo), ky)
         elseif stroke.tool == 4 then
             preview = smooth_drag(st, mapper, rxx, ryy)
-        elseif stroke.tool == 2 and S.bypass then
-            stroke.x1 = math.min(stroke.x1 or stroke.x0, rxx)
-            stroke.x2 = math.max(stroke.x2 or stroke.x0, rxx)
-            if stroke.x2 - stroke.x1 >= 6 then
-                local n = stroke.note
-                local flat = { { ppq = n.s, value = 8192 }, { ppq = math.max(n.s, math.ceil(n.e) - 1), value = 8192 } }
-                preview = { note = n, events = limited(st.take, n, flat, { mapper.ppq(stroke.x1), mapper.ppq(stroke.x2) }) or {} }
-            end
-        elseif stroke.tool == 3 and S.bypass then
-            -- Shift+Ctrl+Win: select a stretch of the note (white marker lines); nothing is written
+        elseif stroke.tool <= 3 and S.bypass then
+            -- Shift+Ctrl+Win (every tool): drag a box over a stretch of the note; nothing is written
             stroke.x1 = math.min(stroke.x1 or stroke.x0, rxx)
             stroke.x2 = math.max(stroke.x2 or stroke.x0, rxx)
             if stroke.x2 - stroke.x1 >= 6 then
@@ -1599,6 +1591,12 @@ local function frame()
     elseif stroke and not gesture then
         local n = stroke.note
         local events, lead
+        if S.bypass and stroke.tool <= 3 then
+            -- Shift+Ctrl+Win only makes the box: a drag set it, a click gives the default box back
+            if not (stroke.x1 and stroke.x2 - stroke.x1 >= 6) then boxes[bkey(st.take, n)] = nil; S.status = "box: back to the default (the whole note and its release)" end
+            stroke = nil
+            goto done
+        end
         if stroke.tool == 1 then
             events = freehand_events(stroke.pts, n, mapper, view)
         elseif stroke.tool == 2 then
@@ -1610,12 +1608,7 @@ local function frame()
         if stroke.tool == 3 then
             local x1, x2 = math.huge, -math.huge
             for _, p in ipairs(stroke.pts) do x1 = math.min(x1, p.x); x2 = math.max(x2, p.x) end
-            if S.bypass then
-                -- Shift+Ctrl+Win only selects: a drag set the markers, a click clears them
-                if not (stroke.x1 and stroke.x2 - stroke.x1 >= 6) then boxes[bkey(st.take, n)] = nil; S.status = "box: back to the whole note" end
-                stroke = nil
-                goto done
-            elseif stroke.weaker then
+            if stroke.weaker then
                 local range, sel = vib_target(st.take, n)
                 events = vib_scale_events(st.take, n, range, "less")
                 if sel then vrange, vforced = range, true end
@@ -1631,11 +1624,15 @@ local function frame()
                 vstore = true
             end
         end
-        local flat_drawn          -- Ctrl + a real drag in Reset to Flat: only the stretch dragged across is made flat
-        if stroke.tool == 2 and S.bypass and stroke.x1 and stroke.x2 - stroke.x1 >= 6 then
-            flat_drawn = { mapper.ppq(stroke.x1), mapper.ppq(stroke.x2) }
+        local cbox = boxes[bkey(st.take, n)]
+        cbox = cbox and cbox.lo and S.show_box and cbox or nil          -- the box the user made is the region of Freehand and Reset to Flat
+        if stroke.tool == 2 and cbox then
+            pend = nil
+            flat_box(st.take, { note = n, lo = cbox.lo, hi = cbox.hi })
+            stroke = nil
+            goto done
         end
-        if stroke.tool == 2 and not flat_drawn then
+        if stroke.tool == 2 then
             local rlo = time_range(st.take, n)         -- nil: the whole note; false: refused below; a number: only inside the time selection
             if rlo == nil then
                 local removed = reset_note(st.take, n)
@@ -1647,11 +1644,12 @@ local function frame()
             end
         end
         if #events > 0 then
-            local drawn = flat_drawn or vrange
+            local drawn = vrange
             if stroke.tool == 1 then
                 local x1, x2 = math.huge, -math.huge
                 for _, p in ipairs(stroke.pts) do x1 = math.min(x1, p.x); x2 = math.max(x2, p.x) end
                 drawn = { mapper.ppq(x1), mapper.ppq(x2) }
+                if cbox then drawn = { math.max(drawn[1], cbox.lo), math.min(drawn[2], cbox.hi) }; vforced = true end   -- only inside the box
             end
             local before = events
             events = limited(st.take, n, events, drawn, vforced)
@@ -1730,10 +1728,10 @@ local function gui()
         if reaper.ImGui_Button(ctx, "Flat") then reaper.SetExtState("ReaMPE", "cmd", "flat_box", false) end
         if reaper.ImGui_Button(ctx, "Back to the default box") then boxes = {} end
         if reaper.ImGui_CollapsingHeader(ctx, "Keys") then
-            reaper.ImGui_Text(ctx, "Shift+Win: draw / click (the tool's main action). Drag an edge of the white box: scale.\nShift+Ctrl+Win: only a stretch (Vibrato: makes the box smaller; a click = the whole note).\nShift+Alt+Win: the opposite (Freehand: smooth, Vibrato: weaker, Smooth: delete a handle).\nWin+Alt click: show or hide the box. Dots: press on the top or bottom line (not on the middle square) to add one and drag it; Shift+Alt+Win click removes it.\nApply, Cancel and Flat: the buttons at the top edge of the roll (Shift+Win click).")
-            if S.tool == 1 then reaper.ImGui_Text(ctx, "Freehand: Shift+Win drag draws. With Alt: smoothed.\nShift+Ctrl+Win drag: only the stretch you draw over is replaced.") end
-            if S.tool == 2 then reaper.ImGui_Text(ctx, "Reset to Flat: Shift+Win click = flat. Shift+Ctrl+Win drag across = flat only there.") end
-            if S.tool == 3 then reaper.ImGui_Text(ctx, "Vibrato: click = flat vibrato; drag = draw the depth envelope (height = depth).\nShift+Ctrl+Win drag = make the box smaller; Shift+Alt+Win click = weaker.") end
+            reaper.ImGui_Text(ctx, "Shift+Win: draw / click (the tool's main action). Drag an edge of the white box: scale.\nShift+Ctrl+Win drag (every tool): make the box over a stretch of the note (a click = the default box). Freehand and Reset to Flat then work only inside it.\nShift+Alt+Win: the opposite (Freehand: smooth, Vibrato: weaker, Smooth: delete a handle).\nWin+Alt click: show or hide the box. Dots: press on the top or bottom line (not on the middle square) to add one and drag it; Shift+Alt+Win click removes it.\nApply, Cancel and Flat: the buttons at the top edge of the roll (Shift+Win click).")
+            if S.tool == 1 then reaper.ImGui_Text(ctx, "Freehand: Shift+Win drag draws. With Alt: smoothed.\nWith a box (Shift+Ctrl+Win drag): only what is inside the box is replaced.") end
+            if S.tool == 2 then reaper.ImGui_Text(ctx, "Reset to Flat: Shift+Win click = flat. With a box (Shift+Ctrl+Win drag): flat only inside the box.") end
+            if S.tool == 3 then reaper.ImGui_Text(ctx, "Vibrato: click = flat vibrato; drag = draw the depth envelope (height = depth).\nShift+Ctrl+Win drag = make the box; Shift+Alt+Win click = weaker.") end
             if S.tool == 4 then reaper.ImGui_Text(ctx, "Smooth: click = handles; drag a handle or a segment; drag away = new curve.\nDouble-click adds a handle; Alt+click deletes one.") end
         end
         local _, sn = reaper.ImGui_Checkbox(ctx, "Snap to the corners of the notes", S.snap); S.snap = sn
@@ -1763,9 +1761,9 @@ local function gui()
             local _, sg = reaper.ImGui_Checkbox(ctx, "Straight segments (no smoothing)", S.straight); S.straight = sg
         end
         if S.tool == 2 then reaper.ImGui_Text(ctx, "Reset to Flat: click a note to remove its bends and its release tail."
-            .. "\nShift+Ctrl+Win: drag across a stretch to make only that stretch flat.") end
+            .. "\nWith a box (Shift+Ctrl+Win drag across a stretch): flat only inside the box.") end
         if S.tool == 3 then
-            reaper.ImGui_Text(ctx, "Vibrato = a sine at the Rate, with a depth envelope.\nShift+Ctrl+Win drag across a note: select a stretch (white lines); a click clears it.\nShift+Win drag: draw the envelope (height above the note's pitch line = depth); click: flat at the Depth.\nShift+Alt+Win click: weaker.")
+            reaper.ImGui_Text(ctx, "Vibrato = a sine at the Rate, with a depth envelope.\nShift+Ctrl+Win drag across a note: make the box; a click gives the default box back.\nShift+Win drag: draw the envelope (height above the note's pitch line = depth); click: flat at the Depth.\nShift+Alt+Win click: weaker.")
             local _, vs = reaper.ImGui_SliderDouble(ctx, "Weaker step (%)", S.vib_step * 100, 10, 100, "%.0f"); S.vib_step = vs / 100
             local _, d = reaper.ImGui_SliderDouble(ctx, "Depth (cents)", S.vib.depth, 0, 600, "%.0f"); S.vib.depth = d
             local _, r = reaper.ImGui_SliderDouble(ctx, "Rate (Hz)", S.vib.rate, 2, 10, "%.1f"); S.vib.rate = r
