@@ -36,7 +36,7 @@ When ReaMPE is on, it draws a thin layer over the piano roll. You see three kind
 
 - **A cyan box** on the note under the mouse. It shows where ReaMPE thinks the note is. The line through the middle is the neutral pitch: a curve on this line means no bend.
 - **A green line** while you drag: your raw stroke.
-- **A yellow line** after you let go: the curve as it was written to the note. It stays until your next stroke or until you press Clear curve.
+- **A yellow line** after you let go: the curve as it was written to the note. It stays until your next stroke or until you press Clear curve. It also shows for **every selected note** that has a bend, all the time: select a note (in REAPER, or by pressing on it with the gesture) and its curve, with the lead-in before the note and the release tail after it, shows in yellow, on top of the faint grey curves of the other notes.
 
 A faint **grey curve** also shows on every note that has a bend, so you can see all the curves in the take at once.
 
@@ -58,6 +58,7 @@ A curve is measured in piano roll rows from the middle of the note: **one row up
 - **The modifier.** Ctrl+Alt, Win key or Shift+Win. Shift+Win is the default. See The modifier keys.
 - **The tool.** Freehand, Reset to Flat, Vibrato or Smooth. The settings of the chosen tool appear below.
 - **Show all curves (faint).** The grey preview of every curve.
+- **Yellow line for the selected notes.** Shows the full curve of each selected note in yellow (up to 40 notes). Untick it if you only want the yellow line after an edit.
 - **Only inside the time selection.** See Editing part of a note.
 - **Never move notes to another channel.** Keeps every note on its own channel, whatever the take looks like. A take that already looks like MPE does this by itself. See Channels.
 - **MPE member channels only (2-16).** See Channels.

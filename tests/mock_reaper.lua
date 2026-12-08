@@ -29,6 +29,7 @@ R.time_precise = function() return W.now end
 R.MIDI_GetProjTimeFromPPQPos = function(_, p) return p / 1920 end
 R.MIDI_GetPPQPosFromProjTime = function(_, t) return t * 1920 end
 R.MIDI_CountEvts = function() return true, #W.notes, #W.ccs, 0 end
+R.MIDI_EnumSelNotes = function(_, i) for k = i + 2, #W.notes do if W.notes[k].sel then return k - 1 end end return -1 end
 R.MIDI_GetNote = function(_, i) local n = W.notes[i + 1]; if not n then return false end return true, n.sel, false, n.s, n.e, n.ch, n.pitch, 100 end
 R.MIDI_SetNote = function(_, i, sel, mut, s, e, ch, pitch) local n = W.notes[i + 1]; if ch then n.ch = ch end end
 R.MIDI_GetCC = function(_, i) local c = W.ccs[i + 1]; if not c then return false end return true, false, false, c.ppq, c.msg, c.ch, c.m2, c.m3 end
@@ -464,6 +465,22 @@ mouse(px(500), py(60), SHIFTWIN | 4); step(); mouse(px(500), py(60), 0); step()
 local bent = false
 for _, c in ipairs(ccs_on(1)) do if math.abs((c.m2 | (c.m3 << 7)) - 8192) > 8 then bent = true end end
 check(not bent, "a Ctrl click without a drag resets the whole note")
+
+-- (9) the yellow line follows the selection: a selected note with a curve shows it, an unselected one does not
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false }, { s = 1000, e = 1400, ch = 2, pitch = 64, sel = false } }
+want_tool = 1; step()
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
+mouse(px(900), py(60) - 60, 0); step()
+W.notes[1].sel = false; step(8)
+check(#REAMPE_TEST.sel() == 0, "an unselected note shows no yellow line")
+W.notes[1].sel = true; step(8)
+local sl = REAMPE_TEST.sel()
+check(#sl == 1 and sl[1].idx == 0 and #sl[1].events > 3, "a selected note with a curve shows its yellow line (" .. #sl .. ")")
+W.notes[2].sel = true; step(8)
+check(#REAMPE_TEST.sel() == 1, "a selected note without bends adds nothing")
+W.notes[1].sel = false; W.notes[2].sel = false; step(8)
 
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

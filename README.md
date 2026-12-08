@@ -23,6 +23,8 @@ Tick "Only inside the time selection" and drag a time selection in REAPER's rule
 
 ## Preview
 
+Selected notes with a bend show their full curve (lead-in, note, tail) in yellow, on top of the grey ones; the checkbox "Yellow line for the selected notes" turns it off.
+
 Every note in the active take with a non-neutral pitch bend shows a thin grey curve (muted notes dimmer). It follows scroll and zoom and re-reads the take only when its MIDI hash changes. Checkbox "Show all curves" turns it off.
 
 ## Channels, resets, timebase

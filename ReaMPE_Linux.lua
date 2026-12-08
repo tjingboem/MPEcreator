@@ -19,7 +19,7 @@ if not reaper.JS_Window_FindChildByID or not reaper.ImGui_CreateContext then
 end
 
 local ctx = reaper.ImGui_CreateContext("ReaMPE Linux")
-local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false, smooth_amt = 0, keep_channels = false, hold_on = true, hold_s = 2.0,
+local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false, smooth_amt = 0, keep_channels = false, hold_on = true, hold_s = 2.0, show_sel = true,
            vib = { depth = C.VIB_DEFAULT.depth, rate = C.VIB_DEFAULT.rate, start = C.VIB_DEFAULT.start, ramp = C.VIB_DEFAULT.ramp } }   -- tool 1 Freehand, 2 Flat, 3 Vibrato, 4 Smooth   -- mod 1 = Ctrl+Alt, 2 = Win, 3 = Shift+Win
 local saved_range = tonumber(reaper.GetExtState("ReaMPE", "range"))
 if saved_range and saved_range >= 1 and saved_range <= 96 then S.range = math.floor(saved_range) end
@@ -425,6 +425,36 @@ local function written_events(take, note, ch, first_ppq)
     return out
 end
 
+-- The yellow curves of the selected notes (at most 40), kept until the MIDI or the selection changes. `skip`: the note being edited right now.
+local sel_cache = { key = nil, take = nil, list = {} }
+local function selected_curves(take, skip)
+    refresh_cache(take)
+    local idxs, i = {}, -1
+    while #idxs < 40 do
+        i = reaper.MIDI_EnumSelNotes(take, i)
+        if not i or i < 0 then break end
+        idxs[#idxs + 1] = i
+    end
+    local key = tostring(cache.hash) .. "|" .. table.concat(idxs, ",")
+    if sel_cache.key ~= key or sel_cache.take ~= take then
+        local list = {}
+        for _, idx in ipairs(idxs) do
+            local n = note_info(take, idx)
+            if n then
+                local ev = written_events(take, n, n.ch, nil)
+                local bent = false
+                for _, e in ipairs(ev) do if math.abs(e.value - 8192) > 8 then bent = true break end end
+                if bent then list[#list + 1] = { note = n, events = ev, idx = idx } end
+            end
+        end
+        sel_cache = { key = key, take = take, list = list }
+    end
+    if not skip then return sel_cache.list end
+    local out = {}
+    for _, c in ipairs(sel_cache.list) do if c.idx ~= skip.idx then out[#out + 1] = c end end
+    return out
+end
+
 local function note_bends(take, note, ch)
     local out = {}
     local lo, hi = cc_lower_bound(take, note.s), cc_lower_bound(take, note.e)
@@ -478,7 +508,7 @@ local function dashed_rect(bm, x1, y1, x2, y2, col)
     local function seg(a, b, c, d) reaper.JS_LICE_Line(bm, a, b, c, d, col, 0.8, "COPY", false) end
     seg(x1, y1, x2, y1); seg(x1, y2, x2, y2); seg(x1, y1, x1, y2); seg(x2, y1, x2, y2)
 end
-local function draw(st, mapper, note, pts, curve, faint, handles)
+local function draw(st, mapper, note, pts, curve, faint, handles, selcurves)
     ensure_overlay(st)
     reaper.JS_LICE_Clear(ov.bm, 0)
     if faint then
@@ -519,15 +549,17 @@ local function draw(st, mapper, note, pts, curve, faint, handles)
     if pts and #pts > 1 then
         for i = 2, #pts do thick(ov.bm, pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, 0xFF40FF70) end
     end
-    if curve then
-        local base = mapper.y(curve.note.pitch)
+    local function yellow(c)
+        local base = mapper.y(c.note.pitch)
         local px, py
-        for _, e in ipairs(curve.events) do
+        for _, e in ipairs(c.events) do
             local x, y = mapper.x(e.ppq), C.y_from_value(e.value, base, mapper.view.rowHeight)
             if px then thick(ov.bm, px, py, x, y, 0xFFFFD040) end
             px, py = x, y
         end
     end
+    for _, c in ipairs(selcurves or {}) do yellow(c) end
+    if curve then yellow(curve) end
     if handles then
         for _, h in ipairs(handles.ctl) do
             local x, y = math.floor(mapper.x(handles.note.s + h.f * (handles.note.e - handles.note.s))), math.floor(C.y_from_value(h.value, mapper.y(handles.note.pitch), mapper.view.rowHeight))
@@ -835,12 +867,13 @@ local function frame()
         S.rng = nil
         if show and S.limit then local lo, hi = time_range(st.take, show); if lo then S.rng = { lo, hi } end end
         draw(st, mapper, show, stroke and (stroke.tool == 1 or stroke.kind == "draw") and stroke.pts or nil, preview or written, S.show and faint_curves(st.take, mapper, st.w) or nil,
-             S.tool == 4 and active and active.take == st.take and active or nil)
+             S.tool == 4 and active and active.take == st.take and active or nil,
+             S.show_sel and selected_curves(st.take, stroke and stroke.note) or nil)
     end
 end
 
 local function gui()
-    reaper.ImGui_SetNextWindowSize(ctx, 540, 760, reaper.ImGui_Cond_FirstUseEver())
+    reaper.ImGui_SetNextWindowSize(ctx, 540, 780, reaper.ImGui_Cond_FirstUseEver())
     local visible, open = reaper.ImGui_Begin(ctx, "ReaMPE Linux prototype", true)
     if visible then
         local _, en = reaper.ImGui_Checkbox(ctx, "On (modifier + left drag over a note)", S.enabled); S.enabled = en
@@ -851,6 +884,7 @@ local function gui()
         if reaper.ImGui_RadioButton(ctx, "Shift+Win", S.mod == 3) then S.mod = 3 end
         reaper.ImGui_Text(ctx, string.format("mouse/key state: %d (1 left, 4 ctrl, 8 shift, 16 alt, 32 win)", S.keys or 0))
         local _, sh = reaper.ImGui_Checkbox(ctx, "Show all curves (faint)", S.show); S.show = sh
+        local _, ss = reaper.ImGui_Checkbox(ctx, "Yellow line for the selected notes", S.show_sel); S.show_sel = ss
         local _, lm = reaper.ImGui_Checkbox(ctx, "Only inside the time selection", S.limit); S.limit = lm
         local _, kc = reaper.ImGui_Checkbox(ctx, "Never move notes to another channel", S.keep_channels); S.keep_channels = kc
         reaper.ImGui_Text(ctx, cache.mpe_like and "This take already looks like MPE: notes keep their channels." or "")
@@ -909,5 +943,5 @@ local function main()
     if open then reaper.defer(main) else remove_overlay() end
 end
 reaper.atexit(remove_overlay)
-if REAMPE_TEST then REAMPE_TEST.written = function() return written end end   -- for tests/mock_reaper.lua only
+if REAMPE_TEST then REAMPE_TEST.written = function() return written end; REAMPE_TEST.sel = function() return sel_cache.list end end   -- for tests/mock_reaper.lua only
 main()
