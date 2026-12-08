@@ -53,6 +53,7 @@ local want_smooth = 0
 R.ImGui_SliderInt = function(_, label, v) if label:find("Smoothing") then return true, want_smooth end return false, v end
 R.ImGui_SliderDouble = function(_, _, v) return false, v end
 
+REAMPE_TEST = {}
 local dir = ""
 local chunkf = assert(loadfile("ReaMPE_Linux.lua"))
 -- expose the script's S table by wrapping package.loaded's core require: the script keeps S local, so we steer it by the window functions
@@ -60,7 +61,7 @@ local chunkf = assert(loadfile("ReaMPE_Linux.lua"))
 local want_tool, want_mod = 1, 3
 R.ImGui_RadioButton = function(_, label, on)
     if label == "Freehand" and want_tool == 1 and not on then return true end
-    if label == "Flat" and want_tool == 2 and not on then return true end
+    if label == "Reset to Flat" and want_tool == 2 and not on then return true end
     if label == "Vibrato" and want_tool == 3 and not on then return true end
     if label == "Smooth" and want_tool == 4 and not on then return true end
     return false
@@ -102,9 +103,9 @@ want_tool = 2; step()
 mouse(px(300), py(60), SHIFTWIN); step()
 mouse(px(300), py(60), 0); step()
 local c2 = ccs_on(1)
-local flat = #c2 > 0
+local flat = true
 for _, c in ipairs(c2) do if c.ppq < 960 and (c.m2 | (c.m3 << 7)) ~= 8192 then flat = false end end
-check(flat, "flat leaves only neutral bends")
+check(flat or #c2 == 0, "reset leaves no bent events")
 
 -- VIBRATO
 want_tool = 3; step()
@@ -395,6 +396,55 @@ for _, c in ipairs(ccs_on(1)) do
 end
 check(pre_event, "bends were written before note-on (pre-roll)")
 check(lead_event, "neutral just before the pre-roll starts")
+
+-- (6) Reset to Flat is a true reset: the note's bends and its tail are removed, the next note's own bends stay
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false }, { s = 2000, e = 2400, ch = 1, pitch = 64, sel = false } }
+want_tool = 1; step()
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
+for i = 1, 8 do mouse(px(900 + i * 40), py(60) - 60 - i * 3, SHIFTWIN); step() end      -- with a tail to tick 1220
+mouse(px(1220), py(60) - 84, 0); step()
+table.insert(W.ccs, { ppq = 2100, msg = 0xE0, ch = 1, m2 = 0, m3 = 90 })       -- and one of its own bends
+table.sort(W.ccs, function(a, b) return a.ppq < b.ppq end)
+local before_n = #ccs_on(1)
+want_tool = 2; step()
+mouse(px(300), py(60), SHIFTWIN); step(); mouse(px(300), py(60), 0); step()
+local left = ccs_on(1)
+local kept_next = 0
+for _, c in ipairs(left) do if c.ppq >= 1999 then kept_next = kept_next + 1 end end
+local own = 0
+for _, c in ipairs(left) do if c.ppq < 1999 then own = own + 1 end end
+check(own <= 1, "reset removed the note's bends and the tail (left before the next note: " .. own .. ")")
+check(kept_next == 2, "the next note's own events stay (" .. kept_next .. ")")
+check(#left < before_n, "fewer events than before (" .. before_n .. " -> " .. #left .. ")")
+want_tool = 1; step()
+
+-- (7) the lead-in of a note is found again after an edit that did not touch it (it passes close to neutral on the way)
+W.ccs = {}
+W.notes = { { s = 700, e = 1400, ch = 1, pitch = 60, sel = false } }
+want_tool = 1; want_smooth = 0; want_limit = false; step()
+mouse(px(800), py(60), SHIFTWIN); step()
+for i = 1, 6 do mouse(px(800 - i * 50), py(60) - i * 4, SHIFTWIN); step() end          -- left to tick 500, rising
+for i = 1, 10 do mouse(px(500 + i * 80), py(60) - 24 + i * 3, SHIFTWIN); step() end    -- back down through neutral
+mouse(px(1300), py(60) + 6, 0); step()
+local w1 = REAMPE_TEST.written()
+check(w1 and w1.events[1].ppq <= 520, "the yellow line starts at the lead-in after drawing (" .. tostring(w1 and w1.events[1].ppq) .. ")")
+-- now correct a stretch inside the note with Ctrl: the lead-in is not touched but must still be in the yellow line
+mouse(px(900), py(60), SHIFTWIN | 4); step()
+for i = 1, 6 do mouse(px(900 + i * 20), py(60) - 10, SHIFTWIN | 4); step() end
+mouse(px(1020), py(60) - 10, 0); step()
+local w2 = REAMPE_TEST.written()
+check(w2 and w2.events[1].ppq <= 520, "after a Ctrl correction the yellow line still starts at the lead-in (" .. tostring(w2 and w2.events[1].ppq) .. ")")
+-- and a note without a lead-in does not get one
+W.ccs = {}
+W.notes = { { s = 700, e = 1400, ch = 1, pitch = 60, sel = false } }
+step()
+mouse(px(800), py(60), SHIFTWIN); step()
+for i = 1, 8 do mouse(px(800 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
+mouse(px(1120), py(60) - 24, 0); step()
+local w3 = REAMPE_TEST.written()
+check(w3 and w3.events[1].ppq >= 690, "a note without a lead-in shows none (" .. tostring(w3 and w3.events[1].ppq) .. ")")
 
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

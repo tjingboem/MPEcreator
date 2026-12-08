@@ -9,7 +9,7 @@ Every note gets its own pitch bend, because ReaMPE puts each note on its own MID
 ReaMPE is a script for REAPER on **Linux**. It was written and tried on Linux with KDE. It has these tools:
 
 - **Freehand**: draw the curve with the mouse, with an optional smoothing.
-- **Flat**: remove the bend of a note.
+- **Reset to Flat**: remove all the bends of a note, with its release tail.
 - **Vibrato**: add a natural vibrato to a note.
 - **Smooth**: a curve with handles, which you move, bend, add and delete.
 
@@ -56,7 +56,7 @@ A curve is measured in piano roll rows from the middle of the note: **one row up
 
 - **On.** Switches ReaMPE on and off. When it is off the layer is removed and the MIDI editor works as before.
 - **The modifier.** Ctrl+Alt, Win key or Shift+Win. Shift+Win is the default. See The modifier keys.
-- **The tool.** Freehand, Flat, Vibrato or Smooth. The settings of the chosen tool appear below.
+- **The tool.** Freehand, Reset to Flat, Vibrato or Smooth. The settings of the chosen tool appear below.
 - **Show all curves (faint).** The grey preview of every curve.
 - **Only inside the time selection.** See Editing part of a note.
 - **Never move notes to another channel.** Keeps every note on its own channel, whatever the take looks like. A take that already looks like MPE does this by itself. See Channels.
@@ -84,9 +84,11 @@ The **Smoothing (%)** slider smooths your stroke. While you draw, the green line
 
 **Alt while drawing.** Hold Alt during a part of the stroke and only that part is smoothed, by the slider (or 50% if the slider is at 0). The rest stays as you drew it, and the smoothed part is blended into the raw parts without a jump. You can press and release Alt several times in one stroke. This needs the Shift+Win or the Win choice, because Alt is part of Ctrl+Alt.
 
-### Flat
+### Reset to Flat
 
-Click a note. Its bend is removed and the note plays at its own pitch, as a flat line. A click is enough, and a small drag also works.
+Click a note. This is a true reset: **all the pitch bends of the note are deleted**, on its channel, and so is **the release tail** after it (as far as the next note on that channel, at most 4 seconds after the note ends). One neutral bend is put just before the note starts, so the note starts at its own pitch and the channel is clean. Bends of other notes, and the next note's own reset, stay. A click is enough, and a small drag also works. Undo brings everything back in one step.
+
+With "Only inside the time selection" ticked and a time selection that touches the note, only that range is made flat (neutral values are written inside it, blended into the rest); the rest of the note keeps its curve.
 
 ### Vibrato
 
@@ -129,7 +131,7 @@ Tick **Only inside the time selection** in the window and drag a time selection 
 
 ### Shift+Ctrl+Win: only where you draw
 
-Add Ctrl to your gesture and draw. No time selection is needed: **only the stretch you draw over is replaced**, from the start of your stroke to its end, and the rest of the curve stays. This is for small corrections. It works for Freehand and for drawing in the Smooth tool. Flat, Vibrato and handle edits have no drawn stretch and change the whole note. A click without drawing changes nothing.
+Add Ctrl to your gesture and draw. No time selection is needed: **only the stretch you draw over is replaced**, from the start of your stroke to its end, and the rest of the curve stays. This is for small corrections. It works for Freehand and for drawing in the Smooth tool. Reset to Flat, Vibrato and handle edits have no drawn stretch and change the whole note. A click without drawing changes nothing.
 
 ### Alt-smoothing
 
@@ -184,6 +186,7 @@ Every edit is one REAPER undo step: Ctrl+Z takes it back and Ctrl+Shift+Z brings
 - The window forgets everything except the pitch bend range when you close it.
 - A dense curve, such as a played-in bend, is simplified when you edit it with Smooth and commit.
 - Handles that were not drawn with ReaMPE are built from the MIDI and are an approximation.
+- The yellow line shows the whole curve of the note as it is stored: the lead-in before the note, the note itself and the release tail. When you correct a part with a time selection or Shift+Ctrl+Win, the lead-in and the tail stay as they are.
 - A curve before the note start or after its end belongs to that note: it is replaced when you draw the note again. ReaMPE stops it at the previous and the next note on the same channel.
 - Looking at a note changes nothing. A note is only rewritten when you press on it with the gesture.
 

@@ -229,6 +229,34 @@ local function choose_channel(take, note)
     return nil
 end
 
+-- The start (a ppq) of the lead-in of a note, or nil. A lead-in before the note (drawn from before note-on) belongs to the note: it starts with a
+-- neutral bend one tick before its first point. Collect the bends before the note start on this channel (after the previous note on it), then
+-- walk back from the note over the curve points up to that neutral bend. A neutral bend with a gap after it ends something earlier (the previous
+-- note's tail): stop there.
+local function find_leadin(take, note, ch)
+    local lower = 0
+    for _, n in ipairs(cache.notes) do
+        if n.ch == ch and n.e <= note.s and n.e + 1 > lower then lower = n.e + 1 end
+    end
+    local pre = {}
+    local k0, k1 = cc_lower_bound(take, lower), cc_lower_bound(take, note.s)
+    for k = k0, k1 - 1 do
+        local ok, _, _, ppq, cmsg, cch, m2, m3 = reaper.MIDI_GetCC(take, k)
+        if ok and cmsg == 0xE0 and cch == ch then pre[#pre + 1] = { ppq = ppq, value = m2 | (m3 << 7) } end
+    end
+    local start
+    local function neutral(e) return math.abs(e.value - 8192) <= 8 end
+    for i = #pre, 1, -1 do
+        local e, nx = pre[i], pre[i + 1]
+        if neutral(e) then
+            if nx and not neutral(nx) and nx.ppq - e.ppq <= 1 then start = e.ppq end   -- the lead-in's own neutral start
+            break
+        end
+        start = e.ppq
+    end
+    return start
+end
+
 local function write_curve(take, note, events, label, lead)
     local t0 = reaper.time_precise()
     local ch = choose_channel(take, note)
@@ -272,6 +300,7 @@ local function write_curve(take, note, events, label, lead)
     end
     local first = events[1] and events[1].ppq or note.s
     local pre = first < note.s
+    local find_leadin_cached = not lead and find_leadin(take, note, ch) ~= nil     -- an existing lead-in stays: no reset cutting it off
     -- Before the line you drew the pitch is neutral, and jumps to its first value (like the jump back to neutral after its end).
     local lead_at
     if lead and events[1] and math.abs(events[1].value - 8192) > 8 and first - 1 >= math.max(0, lower - 1) and first - 1 ~= note.s - 1 then lead_at = first - 1 end
@@ -281,11 +310,14 @@ local function write_curve(take, note, events, label, lead)
         local cap = reaper.MIDI_GetPPQPosFromProjTime(take, reaper.MIDI_GetProjTimeFromPPQPos(take, note.e) + 4)
         del_end = math.min(lim, math.max(cap, ext))
     end
+    -- Where the old curve is deleted from: a new lead-in replaces the old one from its own start; a whole-note line (lead) starts clean at the neutral
+    -- bend before note-on; an edit of a part (time selection, Ctrl) leaves what is before the note start alone, so an existing lead-in stays intact.
+    local del_from = pre and (first - 1) or (lead and note.s - 1 or note.s)
     local lo, hi = cc_lower_bound(take, math.min(note.s, first) - 1), cc_lower_bound(take, del_end + 1)
     for i = hi - 1, lo, -1 do
         local ok, _, _, ppq, cmsg, cch, m2, m3 = reaper.MIDI_GetCC(take, i)
         if ok and cmsg == 0xE0 and cch == ch then
-            if ppq >= math.min(note.s, first - 1) and (ppq < note.e or has_tail) then reaper.MIDI_DeleteCC(take, i)
+            if ppq >= del_from and (ppq < note.e or has_tail) then reaper.MIDI_DeleteCC(take, i)
             elseif ppq == note.e and (m2 | (m3 << 7)) == 8192 and not next_note_follows then reaper.MIDI_DeleteCC(take, i)
             elseif ppq == note.s - 1 then has_reset = true end
         end
@@ -308,7 +340,7 @@ local function write_curve(take, note, events, label, lead)
         if not has then next_reset = nxt.s - 1 end
     end
     -- a neutral bend just before note-on, so what an earlier note left behind does not leak in; nothing at note-off (a longer note holds its last pitch)
-    if note.s > 0 and not has_reset and not pre then bend(note.s - 1, 8192) end
+    if note.s > 0 and not has_reset and not pre and (lead or not find_leadin_cached) then bend(note.s - 1, 8192) end
     if lead_at then bend(lead_at, 8192) end
     -- Back to neutral, ready for whatever comes next on this channel: right after the end of a tail you drew; for a curve that ends inside the
     -- note, after the release time of the window (an older tail after the note is left alone). Skipped when the curve already ends neutral,
@@ -346,6 +378,53 @@ local function write_curve(take, note, events, label, lead)
 end
 
 -- the pitch bends now inside the note on a channel (not the reset just before it, nor the one at note-off)
+-- Reset to Flat for a whole note: every pitch bend of the note on its channel is removed, the release tail after it too (up to the next note
+-- on the channel, at most 4 s), and one neutral bend goes just before note-on so the note starts at its own pitch.
+local function reset_note(take, note)
+    local t0 = reaper.time_precise()
+    refresh_cache(take)
+    local ch = note.ch
+    local lim = math.huge
+    for _, n in ipairs(cache.notes) do
+        if n.ch == ch and n.s > note.e and n.s - 2 < lim then lim = n.s - 2 end
+    end
+    local cap = reaper.MIDI_GetPPQPosFromProjTime(take, reaper.MIDI_GetProjTimeFromPPQPos(take, note.e) + 4)
+    local stop = math.min(lim, cap)
+    reaper.Undo_BeginBlock2(0)
+    reaper.MIDI_Sort(take)
+    local removed = 0
+    local lo, hi = cc_lower_bound(take, note.s - 1), cc_lower_bound(take, stop + 1)
+    for i = hi - 1, lo, -1 do
+        local ok, _, _, ppq, cmsg, cch = reaper.MIDI_GetCC(take, i)
+        if ok and cmsg == 0xE0 and cch == ch then reaper.MIDI_DeleteCC(take, i); removed = removed + 1 end
+    end
+    if note.s > 0 then reaper.MIDI_InsertCC(take, false, false, note.s - 1, 0xE0, ch, 8192 & 0x7F, 8192 >> 7, false) end
+    reaper.MIDI_Sort(take)
+    reaper.Undo_EndBlock2(0, "ReaMPE: reset to flat on one note", -1)
+    S.t_write = (reaper.time_precise() - t0) * 1000
+    return removed
+end
+
+-- The curve of a note as it now stands in the take, for the yellow line: its bends from the first one (a lead-in before the note, or the note start)
+-- through the release tail, up to the next note on the channel (at most 4 s after note-off).
+local function written_events(take, note, ch, first_ppq)
+    local lim = math.huge
+    for _, n in ipairs(cache.notes) do
+        if n.ch == ch and n.s > note.e and n.s - 2 < lim then lim = n.s - 2 end
+    end
+    local cap = reaper.MIDI_GetPPQPosFromProjTime(take, reaper.MIDI_GetProjTimeFromPPQPos(take, note.e) + 4)
+    local pre_start = find_leadin(take, note, ch) or note.s
+    local start = math.min(note.s, first_ppq or note.s, pre_start)
+    local stop = math.min(lim, cap)
+    local out = {}
+    local lo, hi = cc_lower_bound(take, start), cc_lower_bound(take, stop + 1)
+    for i = lo, hi - 1 do
+        local ok, _, _, ppq, cmsg, cch, m2, m3 = reaper.MIDI_GetCC(take, i)
+        if ok and cmsg == 0xE0 and cch == ch then out[#out + 1] = { ppq = ppq, value = m2 | (m3 << 7) } end
+    end
+    return out
+end
+
 local function note_bends(take, note, ch)
     local out = {}
     local lo, hi = cc_lower_bound(take, note.s), cc_lower_bound(take, note.e)
@@ -498,7 +577,7 @@ local function commit_ctl(take)
     if not events then S.status = S.lim_note or "nothing to change here"; return end
     local ch = write_curve(take, n, events, "smooth curve")
     if not ch then S.status = "refused: no free member channel (2-16) left in this take"; return end
-    written = { note = n, events = events, t = reaper.time_precise() }
+    written = { note = n, events = written_events(take, n, ch, events[1] and events[1].ppq), t = reaper.time_precise() }
     local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
     CTLMEM[ctl_key(take, n)] = { ctl = C.copy_ctl(active.ctl), last = C.serialize(note_bends(take, moved, ch)) }
     local old = n.ch
@@ -686,6 +765,17 @@ local function frame()
         else
             events = C.vibrato_events(n.s, n.e, stroke.base, stroke.vib, conv_for(st.take))
         end
+        if stroke.tool == 2 then
+            local rlo = time_range(st.take, n)         -- nil: the whole note; false: refused below; a number: only inside the time selection
+            if rlo == nil then
+                local removed = reset_note(st.take, n)
+                written = nil
+                S.status = string.format("reset to flat: %d bends removed (the note's own, with its release tail)", removed)
+                S.lim_note = ""
+                stroke = nil
+                goto done
+            end
+        end
         if #events > 0 then
             local drawn
             if stroke.tool == 1 then
@@ -707,7 +797,7 @@ local function frame()
                 stroke = nil
                 goto done
             end
-            written = { note = n, events = events, t = reaper.time_precise() }
+            written = { note = n, events = written_events(st.take, n, ch, events[1] and events[1].ppq), t = reaper.time_precise() }
             if stroke.tool == 3 then
                 local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
                 VIB[vib_key(st.take, n)] = { base = stroke.base, last = C.serialize(note_bends(st.take, moved, ch)) }
@@ -756,7 +846,7 @@ local function gui()
         reaper.ImGui_Separator(ctx)
         if reaper.ImGui_RadioButton(ctx, "Freehand", S.tool == 1) then S.tool = 1 end
         reaper.ImGui_SameLine(ctx)
-        if reaper.ImGui_RadioButton(ctx, "Flat", S.tool == 2) then S.tool = 2 end
+        if reaper.ImGui_RadioButton(ctx, "Reset to Flat", S.tool == 2) then S.tool = 2 end
         reaper.ImGui_SameLine(ctx)
         if reaper.ImGui_RadioButton(ctx, "Vibrato", S.tool == 3) then S.tool = 3 end
         reaper.ImGui_SameLine(ctx)
@@ -771,7 +861,7 @@ local function gui()
             reaper.ImGui_Text(ctx, "Alt-click a handle to delete it; drag elsewhere to draw a new curve.")
             local _, sg = reaper.ImGui_Checkbox(ctx, "Straight segments (no smoothing)", S.straight); S.straight = sg
         end
-        if S.tool == 2 then reaper.ImGui_Text(ctx, "Flat: click a note to remove its bend.") end
+        if S.tool == 2 then reaper.ImGui_Text(ctx, "Reset to Flat: click a note to remove its bends and its release tail.") end
         if S.tool == 3 then
             reaper.ImGui_Text(ctx, "Vibrato: click a note; drag up/down = depth, right/left = rate.")
             local _, d = reaper.ImGui_SliderDouble(ctx, "Depth (cents)", S.vib.depth, 0, 200, "%.0f"); S.vib.depth = d
@@ -806,4 +896,5 @@ local function main()
     if open then reaper.defer(main) else remove_overlay() end
 end
 reaper.atexit(remove_overlay)
+if REAMPE_TEST then REAMPE_TEST.written = function() return written end end   -- for tests/mock_reaper.lua only
 main()
