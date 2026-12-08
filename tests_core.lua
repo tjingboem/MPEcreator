@@ -202,5 +202,15 @@ check(pb[1].f < 0, "a stroke can start before the note (f " .. pb[1].f .. ")")
 local pev = C.bends_to_events(pb, 1000, 2000, 10, 40, true)
 check(pev[1].ppq < 1000, "events can be written before note-on (" .. pev[1].ppq .. ")")
 
+-- tails
+local gap = 1920 * 2
+local tl = { { ppq = 100, value = 9000 }, { ppq = 900, value = 9000 }, { ppq = 1000, value = 9300 }, { ppq = 4000, value = 9500 }, { ppq = 7000, value = 9700 }, { ppq = 9000, value = 9700 }, { ppq = 9001, value = 8192 } }
+check(C.tail_chain(tl, 960, math.huge, gap) == 9001, "a tail longer than 4 s (chain of events) is followed to its neutral jump")
+check(C.tail_chain(tl, 960, 6000, gap) == 4000, "the tail stops at the limit (the next note's reset)")
+local tl2 = { { ppq = 1000, value = 9300 }, { ppq = 9000, value = 9500 } }
+check(C.tail_chain(tl2, 960, math.huge, gap) == 1000, "a gap of more than the allowed time ends the tail")
+check(C.tail_chain({ { ppq = 100, value = 9000 } }, 960, math.huge, gap) == nil, "no events after note-off = no tail")
+check(C.tail_chain({ { ppq = 1000, value = 8192 }, { ppq = 1500, value = 9000 } }, 960, math.huge, gap) == 1500, "a neutral event that is not a jump (a gap before it) does not end the tail")
+
 print(string.format("RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

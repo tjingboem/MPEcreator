@@ -47,7 +47,8 @@ R.ImGui_Begin = function() return false, true end
 R.ImGui_Cond_FirstUseEver = function() return 0 end
 for _, n in ipairs({ "ImGui_SetNextWindowSize", "ImGui_End", "ImGui_Text", "ImGui_SameLine", "ImGui_Separator" }) do R[n] = function() end end
 local want_limit = false
-R.ImGui_Checkbox = function(_, label, v) if label:find("time selection") then return true, want_limit end return false, v end
+local want_snap = true
+R.ImGui_Checkbox = function(_, label, v) if label:find("time selection") then return true, want_limit end if label:find("Snap to") then return true, want_snap end return false, v end
 R.ImGui_RadioButton = function() return false end
 R.ImGui_Button = function() return false end
 local want_smooth = 0
@@ -365,7 +366,7 @@ for _, c in ipairs(ccs_on(1)) do
     if v ~= 8192 then last_bent = c end
     if v == 8192 and c.ppq > 960 then neutral_after = c end
 end
-check(last_bent and neutral_after and neutral_after.ppq == last_bent.ppq + 1, "tail: neutral one tick after its end (" .. tostring(last_bent and last_bent.ppq) .. " -> " .. tostring(neutral_after and neutral_after.ppq) .. ")")
+check(last_bent and neutral_after and neutral_after.ppq == last_bent.ppq + 3840, "tail: neutral after the release time (2 s) past its end (" .. tostring(last_bent and last_bent.ppq) .. " -> " .. tostring(neutral_after and neutral_after.ppq) .. ")")
 
 -- (5) before the line starts the pitch is neutral: a stroke that starts in the middle of the note
 W.ccs = {}
@@ -481,6 +482,58 @@ check(#sl == 1 and sl[1].idx == 0 and #sl[1].events > 3, "a selected note with a
 W.notes[2].sel = true; step(8)
 check(#REAMPE_TEST.sel() == 1, "a selected note without bends adds nothing")
 W.notes[1].sel = false; W.notes[2].sel = false; step(8)
+
+-- (10) snapping: the end of a line lands exactly on the corner of another note (its start, at its pitch), even if it is several notes away
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false }, { s = 1100, e = 1300, ch = 2, pitch = 64, sel = false }, { s = 1450, e = 1550, ch = 3, pitch = 67, sel = false } }
+want_tool = 1; want_snap = true; want_smooth = 0; want_limit = false; step()
+local function draw_to(tx, ty_pitch, off)       -- a stroke on note 1 that ends `off` pixels away from the corner (tx, pitch)
+    W.ccs = {}
+    mouse(px(100), py(60), SHIFTWIN); step()
+    for i = 1, 20 do
+        local f = i / 20
+        mouse(px(100 + f * (tx - 100)), py(60) + f * (py(ty_pitch) - py(60)) + (i == 20 and off or 0), SHIFTWIN); step()
+    end
+    mouse(px(tx), py(ty_pitch) + off, 0); step()
+end
+local function bend_before(ppq)
+    local ev = {}
+    for _, c in ipairs(ccs_on(1)) do ev[#ev + 1] = { ppq = c.ppq, value = c.m2 | (c.m3 << 7) } end
+    local best
+    for _, e in ipairs(ev) do if e.ppq <= ppq and (not best or e.ppq > best.ppq) and e.value ~= 8192 then best = e end end
+    return best and best.value
+end
+local want4 = 8192 + 4 / 48 * 8192
+draw_to(1100, 64, 6)
+local v1 = bend_before(1100)
+check(v1 and math.abs(v1 - want4) < 20, "the end snaps onto the pitch of the next note even when drawn 6 px off (" .. tostring(v1) .. " vs " .. math.floor(want4) .. ")")
+local want7 = 8192 + 7 / 48 * 8192
+draw_to(1450, 67, -6)
+local v2 = bend_before(1450)
+check(v2 and math.abs(v2 - want7) < 20, "...and onto a note that is two notes away (" .. tostring(v2) .. " vs " .. math.floor(want7) .. ")")
+want_snap = false; step()
+draw_to(1100, 64, 6)
+local v3 = bend_before(1100)
+check(v3 and math.abs(v3 - want4) > 40, "without snapping the end stays where it was drawn (" .. tostring(v3) .. ")")
+want_snap = true; step()
+draw_to(1100, 64, 25)
+local v4 = bend_before(1100)
+check(v4 and math.abs(v4 - want4) > 100, "far from a corner (25 px) nothing snaps (" .. tostring(v4) .. ")")
+
+-- (11) a release tail longer than 4 seconds is followed to its end (Reset to Flat removes all of it)
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false }, { s = 30000, e = 30400, ch = 1, pitch = 64, sel = false } }
+for k = 0, 9 do table.insert(W.ccs, { ppq = 1000 + k * 1000, msg = 0xE0, ch = 1, m2 = 0, m3 = 70 + k }) end   -- tail to tick 10000 (about 5 s)
+table.insert(W.ccs, { ppq = 10001, msg = 0xE0, ch = 1, m2 = 0, m3 = 64 })
+table.sort(W.ccs, function(a, b) return a.ppq < b.ppq end)
+local pre = 0
+for _, c in ipairs(ccs_on(1)) do if c.ppq > 4000 then pre = pre + 1 end end
+check(pre >= 5, "test setup: the long tail is on channel 1 (" .. pre .. ")")
+want_tool = 2; step()
+mouse(px(300), py(60), SHIFTWIN); step(); mouse(px(300), py(60), 0); step()
+local far = 0
+for _, c in ipairs(ccs_on(1)) do if c.ppq > 4000 and c.ppq < 29000 then far = far + 1 end end
+check(far == 0, "the whole long tail is removed (" .. far .. " events left beyond 4 s)")
 
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

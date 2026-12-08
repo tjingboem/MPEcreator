@@ -57,13 +57,14 @@ A curve is measured in piano roll rows from the middle of the note: **one row up
 - **On.** Switches ReaMPE on and off. When it is off the layer is removed and the MIDI editor works as before.
 - **The modifier.** Ctrl+Alt, Win key or Shift+Win. Shift+Win is the default. See The modifier keys.
 - **The tool.** Freehand, Reset to Flat, Vibrato or Smooth. The settings of the chosen tool appear below.
+- **Snap to the corners of the notes, Snap distance (px).** See Snapping to the corners of the notes.
 - **Show all curves (faint).** The grey preview of every curve.
 - **Yellow line for the selected notes.** Shows the full curve of each selected note in yellow (up to 40 notes). Untick it if you only want the yellow line after an edit.
 - **Only inside the time selection.** See Editing part of a note.
 - **Never move notes to another channel.** Keeps every note on its own channel, whatever the take looks like. A take that already looks like MPE does this by itself. See Channels.
 - **MPE member channels only (2-16).** See Channels.
 - **Offset X, Offset Y.** Move the layer so that the cyan box sits on the note. Offset Y is 62 by default, which fits the author's system. Offset X is 0.
-- **Back to neutral after the release.** When ticked (the default), the pitch jumps back to neutral after the sound has been released, so the next note on the channel starts clean. For a curve with a tail you drew past the note end, the jump comes one tick after your line ends. For a curve that ends inside the note, the last value holds for the **Release time (s)** slider (0.2 to 8 seconds, default 2) after the note ends, and then the pitch returns to neutral. If a curve ends neutral, or an older tail already follows the note, nothing is added. The jump is never placed past the next note's own reset.
+- **Back to neutral after the release.** When ticked (the default), the pitch jumps back to neutral after the sound has been released, so the next note on the channel starts clean. The last value holds for the **Release time (s)** slider (0.2 to 8 seconds, default 2): counted from the note end for a curve that ends inside the note, and from the end of your line for a tail you drew past the note end (so a note that is still sounding its release does not flip to 0 when the next note starts). Then the pitch returns to neutral. If you untick the box, the jump comes one tick after a drawn tail. If a curve ends neutral, or an older tail already follows the note, nothing is added. The jump is never placed past the next note's own reset.
 - **Pitch bend range (semitones).** From 1 to 96, default 48. It is remembered between runs.
 - **Min ticks.** How many ticks must pass between two written points of a Freehand stroke. A lower number keeps more detail and writes more events.
 - **Clear curve.** Removes the yellow line.
@@ -87,7 +88,7 @@ The **Smoothing (%)** slider smooths your stroke. While you draw, the green line
 
 ### Reset to Flat
 
-Click a note. This is a true reset: **all the pitch bends of the note are deleted**, on its channel, and so is **the release tail** after it (as far as the next note on that channel, at most 4 seconds after the note ends). One neutral bend is put just before the note starts, so the note starts at its own pitch and the channel is clean. Bends of other notes, and the next note's own reset, stay. A click is enough, and a small drag also works. Undo brings everything back in one step.
+Click a note. This is a true reset: **all the pitch bends of the note are deleted**, on its channel, and so is **the release tail** after it (as far as the chain of its bends goes: it ends at the neutral jump, after a pause of more than 2 seconds, or at the next note on that channel). One neutral bend is put just before the note starts, so the note starts at its own pitch and the channel is clean. Bends of other notes, and the next note's own reset, stay. A click is enough, and a small drag also works. Undo brings everything back in one step.
 
 With "Only inside the time selection" ticked and a time selection that touches the note, only that range is made flat (neutral values are written inside it, blended into the rest); the rest of the note keeps its curve.
 
@@ -139,6 +140,17 @@ Add Ctrl to your gesture and draw. No time selection is needed: **only the stret
 ### Alt-smoothing
 
 Smooths one stretch of a stroke while you draw it (see Freehand).
+
+## Snapping to the corners of the notes
+
+Every note in the take offers two **corners**: its start and its end, each at the pitch of that note. Near the mouse the corners show as small cyan dots. A point of your line that comes within the **snap distance** of a corner (10 pixels by default) jumps onto it, and a white ring shows which corner it landed on.
+
+This lets one note flow into another. Draw a line that ends on the start corner of the next note, or of a note several notes further on, and the curve ends exactly on that note's pitch at the moment that note starts. The corner of the note you are working on is also a target: at its start and end it is the neutral pitch, so a line can return to neutral exactly there.
+
+- **Where it works.** In Freehand, for every point of the stroke; in Smooth, for a stroke drawn away from the curve and for a handle you drag.
+- **Only the corners near the mouse count.** A note 5 notes away is a target as soon as the mouse is close to its corner. Notes far from the mouse do not pull on the line.
+- **The window** has a checkbox "Snap to the corners of the notes" and a slider "Snap distance (px)", from 1 to 30. With the checkbox off nothing snaps. A smaller distance gives you more freedom close to the notes.
+- Vibrato and Reset to Flat do not use snapping.
 
 ## Channels and resets
 
@@ -200,6 +212,7 @@ Every edit is one REAPER undo step: Ctrl+Z takes it back and Ctrl+Shift+Z brings
 |---|---|
 | The REAPER window moves when I drag | Your window manager takes Win+drag. Change its modifier key (see The modifier keys). |
 | Nothing happens | The window must say On, the MIDI editor must be open, and the mouse must start over a note (or a note must be selected). |
+| My line jumps to unexpected places | Snapping pulls points to the corners of notes. Lower the snap distance or untick the snap checkbox. |
 | The cyan box is off the note | Move Offset X and Offset Y until it fits. |
 | The wrong note is changed | A selected note is used when the mouse is not over a note. Click on the note you want. |
 | A note jumps to another channel | It overlapped another note, or it was on channel 1. See Channels. |

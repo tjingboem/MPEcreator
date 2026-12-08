@@ -469,4 +469,22 @@ function M.limit_events(existing, new_events, note_s, note_e, lo, hi, edge, tail
     return out
 end
 
+-- ---- release tails ----
+-- The release tail of a note: the chain of pitch bends that follow note-off on its channel. events = the channel's bends sorted by ppq. The chain
+-- goes on while the next event is at most `gap` ticks after the previous one, stops after a neutral jump (a neutral bend right after a bent one),
+-- and never passes `lim`. Returns the ppq of the last event of the tail, or nil when there is none.
+function M.tail_chain(events, note_e, lim, gap)
+    local prev, last, prev_neutral = note_e, nil, true
+    for _, e in ipairs(events) do
+        if e.ppq >= note_e then
+            if e.ppq > lim or e.ppq - prev > gap then break end
+            local neutral = math.abs(e.value - 8192) <= 8
+            last = e.ppq
+            if neutral and not prev_neutral and e.ppq - prev <= 1 then break end      -- the jump back to neutral ends the tail
+            prev, prev_neutral = e.ppq, neutral
+        end
+    end
+    return last
+end
+
 return M
