@@ -90,6 +90,8 @@ Click a note. This is a true reset: **all the pitch bends of the note are delete
 
 With "Only inside the time selection" ticked and a time selection that touches the note, only that range is made flat (neutral values are written inside it, blended into the rest); the rest of the note keeps its curve.
 
+**Flat for one stretch only.** Hold Shift+Ctrl+Win and drag across a stretch of the note: only that stretch becomes flat, blended into the rest, and no time selection is needed. The yellow line shows the result while you drag. A Ctrl click without dragging resets the whole note.
+
 ### Vibrato
 
 Click a note to give it vibrato, or drag:
@@ -131,7 +133,7 @@ Tick **Only inside the time selection** in the window and drag a time selection 
 
 ### Shift+Ctrl+Win: only where you draw
 
-Add Ctrl to your gesture and draw. No time selection is needed: **only the stretch you draw over is replaced**, from the start of your stroke to its end, and the rest of the curve stays. This is for small corrections. It works for Freehand and for drawing in the Smooth tool. Reset to Flat, Vibrato and handle edits have no drawn stretch and change the whole note. A click without drawing changes nothing.
+Add Ctrl to your gesture and draw. No time selection is needed: **only the stretch you draw over is replaced**, from the start of your stroke to its end, and the rest of the curve stays. This is for small corrections. It works for Freehand and for drawing in the Smooth tool. Vibrato and handle edits have no drawn stretch and change the whole note. Reset to Flat uses the stretch you drag across. A click without drawing changes nothing.
 
 ### Alt-smoothing
 

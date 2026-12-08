@@ -446,5 +446,24 @@ mouse(px(1120), py(60) - 24, 0); step()
 local w3 = REAMPE_TEST.written()
 check(w3 and w3.events[1].ppq >= 690, "a note without a lead-in shows none (" .. tostring(w3 and w3.events[1].ppq) .. ")")
 
+-- (8) Reset to Flat with Ctrl + a drag: only that stretch becomes flat; a Ctrl click resets the whole note
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false } }
+want_tool = 1; want_limit = false; want_smooth = 0; step()
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 22 do mouse(px(100 + i * 35), py(60) - 40 - (i % 5) * 4, SHIFTWIN); step() end   -- a bent curve over most of the note
+mouse(px(900), py(60) - 40, 0); step()
+local v700, v400_before = value_of(700), value_of(400)
+want_tool = 2; step()
+mouse(px(300), py(60), SHIFTWIN | 4); step()
+for i = 1, 8 do mouse(px(300 + i * 12), py(60), SHIFTWIN | 4); step() end      -- across ticks 300..396
+mouse(px(396), py(60), 0); step()
+check(math.abs(value_of(350) - 8192) < 40, "Ctrl-drag in Reset to Flat flattens the stretch (" .. value_of(350) .. ")")
+check(math.abs(value_of(700) - v700) < 30, "the rest of the curve stays (" .. v700 .. " -> " .. value_of(700) .. ")")
+mouse(px(500), py(60), SHIFTWIN | 4); step(); mouse(px(500), py(60), 0); step()
+local bent = false
+for _, c in ipairs(ccs_on(1)) do if math.abs((c.m2 | (c.m3 << 7)) - 8192) > 8 then bent = true end end
+check(not bent, "a Ctrl click without a drag resets the whole note")
+
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

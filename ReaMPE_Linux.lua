@@ -739,6 +739,14 @@ local function frame()
             if (S.smooth_amt > 0 or stroke.pts[#stroke.pts].alt or stroke.used_alt) and #stroke.pts >= 4 then stroke.used_alt = stroke.used_alt or stroke.pts[#stroke.pts].alt; preview = { note = stroke.note, events = freehand_events(stroke.pts, stroke.note, mapper, view) } end
         elseif stroke.tool == 4 then
             preview = smooth_drag(st, mapper, rxx, ryy)
+        elseif stroke.tool == 2 and S.bypass then
+            stroke.x1 = math.min(stroke.x1 or stroke.x0, rxx)
+            stroke.x2 = math.max(stroke.x2 or stroke.x0, rxx)
+            if stroke.x2 - stroke.x1 >= 6 then
+                local n = stroke.note
+                local flat = { { ppq = n.s, value = 8192 }, { ppq = math.max(n.s, math.ceil(n.e) - 1), value = 8192 } }
+                preview = { note = n, events = limited(st.take, n, flat, { mapper.ppq(stroke.x1), mapper.ppq(stroke.x2) }) or {} }
+            end
         elseif stroke.tool == 3 then
             -- up/down = depth (2 cents per pixel), right/left = rate (0.03 Hz per pixel)
             stroke.vib.depth = math.max(0, math.min(200, S.vib.depth + (stroke.y0 - ryy) * 2))
@@ -765,7 +773,11 @@ local function frame()
         else
             events = C.vibrato_events(n.s, n.e, stroke.base, stroke.vib, conv_for(st.take))
         end
-        if stroke.tool == 2 then
+        local flat_drawn          -- Ctrl + a real drag in Reset to Flat: only the stretch dragged across is made flat
+        if stroke.tool == 2 and S.bypass and stroke.x1 and stroke.x2 - stroke.x1 >= 6 then
+            flat_drawn = { mapper.ppq(stroke.x1), mapper.ppq(stroke.x2) }
+        end
+        if stroke.tool == 2 and not flat_drawn then
             local rlo = time_range(st.take, n)         -- nil: the whole note; false: refused below; a number: only inside the time selection
             if rlo == nil then
                 local removed = reset_note(st.take, n)
@@ -777,7 +789,7 @@ local function frame()
             end
         end
         if #events > 0 then
-            local drawn
+            local drawn = flat_drawn
             if stroke.tool == 1 then
                 local x1, x2 = math.huge, -math.huge
                 for _, p in ipairs(stroke.pts) do x1 = math.min(x1, p.x); x2 = math.max(x2, p.x) end
@@ -861,7 +873,8 @@ local function gui()
             reaper.ImGui_Text(ctx, "Alt-click a handle to delete it; drag elsewhere to draw a new curve.")
             local _, sg = reaper.ImGui_Checkbox(ctx, "Straight segments (no smoothing)", S.straight); S.straight = sg
         end
-        if S.tool == 2 then reaper.ImGui_Text(ctx, "Reset to Flat: click a note to remove its bends and its release tail.") end
+        if S.tool == 2 then reaper.ImGui_Text(ctx, "Reset to Flat: click a note to remove its bends and its release tail."
+            .. "\nShift+Ctrl+Win: drag across a stretch to make only that stretch flat.") end
         if S.tool == 3 then
             reaper.ImGui_Text(ctx, "Vibrato: click a note; drag up/down = depth, right/left = rate.")
             local _, d = reaper.ImGui_SliderDouble(ctx, "Depth (cents)", S.vib.depth, 0, 200, "%.0f"); S.vib.depth = d
