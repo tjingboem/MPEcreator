@@ -64,6 +64,9 @@ R.MIDI_SetAllEvts = function(_, buf)
     W.ccs = ccs
     return true
 end
+local TAKE_EXT = {}
+R.GetSetMediaItemTakeInfo_String = function(_, k, v, set) if set then TAKE_EXT[k] = v; return true, v end return true, TAKE_EXT[k] or '' end
+R.GetPlayState = function() return 0 end
 R.Undo_BeginBlock2 = function() end
 R.Undo_EndBlock2 = function() W.undo = W.undo + 1 end
 for _, n in ipairs({ "JS_Composite", "JS_Composite_Unlink", "JS_LICE_Clear", "JS_LICE_DestroyBitmap", "JS_LICE_FillRect", "JS_LICE_Line", "JS_Window_InvalidateRect" }) do R[n] = function() end end
@@ -561,6 +564,23 @@ local far = 0
 for _, c in ipairs(ccs_on(1)) do if c.ppq > 4000 and c.ppq < 29000 then far = far + 1 end end
 check(far == 0, "the whole long tail is removed (" .. far .. " events left beyond 4 s)")
 
+
+-- (12) start resets follow their notes when a note is moved natively
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false }, { s = 2000, e = 2400, ch = 1, pitch = 64, sel = false } }
+want_tool = 1; step()
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
+mouse(px(900), py(60) - 60, 0); step()
+step(10)
+local function neutral_at(ppq) for _, c in ipairs(ccs_on(1)) do if c.ppq == ppq and (c.m2 | (c.m3 << 7)) == 8192 then return true end end return false end
+check(neutral_at(1999), "the next note has its reset before the move")
+W.notes[2].s, W.notes[2].e = 3000, 3400            -- moved natively; the reset stays behind
+step(10)
+check(neutral_at(2999) and not neutral_at(1999), "the reset moved with the note (2999: " .. tostring(neutral_at(2999)) .. ", 1999: " .. tostring(neutral_at(1999)) .. ")")
+W.notes[2] = nil                                     -- the note is deleted: its reset goes
+step(10)
+check(not neutral_at(2999), "the reset of a deleted note is removed")
 
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

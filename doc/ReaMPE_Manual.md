@@ -165,6 +165,10 @@ An MPE instrument gives each note its own pitch bend, so each sounding note need
 - The bends are written as straight-line events, so the pitch lane shows lines and not steps.
 - **The pitch holds after the note ends.** The last bend of a note stays in force after note-off, so the release of the sound does not flip back to neutral. If an older version, or another tool, left a neutral bend exactly at note-off, it is removed when you edit the note, unless another note on the channel starts right after it (that is the reset of that note). The next note on the channel gets a neutral reset one tick before it starts, if it has no bend of its own there, so it does not start with the pitch that the earlier note left behind. The last event of a curve holds its value (it is not a line towards the next event), so the pitch does not glide.
 
+### Moving notes by hand
+
+The neutral bend just before a note starts (its reset) stays behind when you move the note with REAPER's own tools. While the script runs and the MIDI editor is open, it follows: **when a note on a channel the script has written to is moved, its reset is moved with it**, and the reset of a deleted note is removed. This happens a moment after you let go of the mouse, and not during playback. It is one undo step of its own. The script remembers the channels, the resets and the note starts inside the take (in its own data, not in the MIDI). The pitch curve of the note itself is not moved: move it with the note by selecting its pitch bend events as well, or draw it again. Copied notes do not get a reset.
+
 ## The faint preview
 
 Every note in the take with a bend that is not neutral shows a thin grey curve. Muted notes are dimmer. It follows scrolling and zooming and reads the take again only when the MIDI changes. Untick **Show all curves** to turn it off.

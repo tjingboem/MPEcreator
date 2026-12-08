@@ -214,6 +214,7 @@ end
 -- Member-channels mode (default): the note keeps its channel if that is a member channel (2-16) with no overlapping note; otherwise it gets a
 -- member channel that has no notes and no channel events anywhere in this take. nil = none left (the edit is refused).
 -- With members_only off: the note's own channel unless an overlapping note uses it, else the first channel free at that time.
+local mark_managed
 local function choose_channel(take, note)
     refresh_cache(take)            -- notes and channels of all events, read once per change of the take
     local busy, used = {}, {}
@@ -301,7 +302,7 @@ local function write_stream(take, st, keep, adds, ch)
         else
             while ai <= na and adds[ai][1] <= e.ppq do
                 local v = adds[ai][2]
-                out[#out + 1] = { ppq = adds[ai][1], flags = 0, msg = string.char(0xE0 | ch, v & 0x7F, v >> 7) }
+                out[#out + 1] = { ppq = adds[ai][1], flags = 0, msg = string.char(0xE0 | (adds[ai][3] or ch), v & 0x7F, v >> 7) }
                 ai = ai + 1
             end
             out[#out + 1] = e
@@ -309,7 +310,7 @@ local function write_stream(take, st, keep, adds, ch)
     end
     while ai <= na do
         local v = adds[ai][2]
-        out[#out + 1] = { ppq = adds[ai][1], flags = 0, msg = string.char(0xE0 | ch, v & 0x7F, v >> 7) }
+        out[#out + 1] = { ppq = adds[ai][1], flags = 0, msg = string.char(0xE0 | (adds[ai][3] or ch), v & 0x7F, v >> 7) }
         ai = ai + 1
     end
     local _, notes0, cc0, tx0 = reaper.MIDI_CountEvts(take)
@@ -322,10 +323,122 @@ local function write_stream(take, st, keep, adds, ch)
     return true
 end
 
+-- ---------- start resets follow their notes ----------
+-- The neutral bend one tick before a note start is a "reset". When a note is moved natively the reset stays behind, and the note starts with
+-- the pitch the channel was left at. The take remembers (in its own P_EXT data, not in the MIDI) which channels this script has written, which
+-- resets stood there and where the notes started; a reset whose note start is gone, while a note start appeared on that channel, is moved
+-- along with it. A reset whose note was deleted is removed.
+local EXT = "P_EXT:ReaMPE_resets"
+local function load_reg(take)
+    local _, str = reaper.GetSetMediaItemTakeInfo_String(take, EXT, "", false)
+    local reg = { m = {}, r = {}, s = {} }
+    for key, list in (str or ""):gmatch("(%a)=([^;]*)") do
+        if key == "m" then for c in list:gmatch("%d+") do reg.m[tonumber(c)] = true end
+        elseif reg[key] then for c, p in list:gmatch("(%d+):(%d+)") do reg[key][c .. ":" .. p] = true end end
+    end
+    return reg
+end
+local function save_reg(take, reg)
+    local function join(t) local l = {} for k in pairs(t) do l[#l + 1] = k end table.sort(l) return table.concat(l, ",") end
+    local m = {}
+    for c in pairs(reg.m) do m[#m + 1] = c end
+    table.sort(m)
+    reaper.GetSetMediaItemTakeInfo_String(take, EXT, "m=" .. table.concat(m, ",") .. ";r=" .. join(reg.r) .. ";s=" .. join(reg.s), true)
+end
+mark_managed = function(take, ch)
+    local reg = load_reg(take)
+    if reg.m[ch] then return end
+    reg.m[ch] = true
+    save_reg(take, reg)
+end
+local reconciled_hash, reconcile_t = nil, 0
+local function reconcile_resets(take)
+    local now = reaper.time_precise()
+    if now - reconcile_t < 0.25 then return end
+    reconcile_t = now
+    if reaper.GetPlayState() ~= 0 then return end
+    local reg = load_reg(take)
+    if next(reg.m) == nil then return end
+    local _, h = reaper.MIDI_GetHash(take, false, "")
+    if h == reconciled_hash then return end
+    local st = read_stream(take)
+    if not st then return end
+    -- the notes' starts and the neutral bends on the managed channels
+    local starts, bend_at, neutral_at = {}, {}, {}      -- starts[ch][s], bend_at["ch:ppq"] = true, neutral_at["ch:ppq"] = event index
+    for i, e in ipairs(st.evs) do
+        local m = e.msg
+        if #m == 3 then
+            local status, ch = m:byte(1) & 0xF0, m:byte(1) & 0x0F
+            if reg.m[ch] then
+                if status == 0x90 and m:byte(3) > 0 then
+                    starts[ch] = starts[ch] or {}
+                    starts[ch][e.ppq] = true
+                elseif status == 0xE0 then
+                    bend_at[ch .. ":" .. e.ppq] = true
+                    if math.abs((m:byte(2) | (m:byte(3) << 7)) - 8192) <= 8 then neutral_at[ch .. ":" .. e.ppq] = i end
+                end
+            end
+        end
+    end
+    local cur_r, cur_s = {}, {}
+    for ch, set in pairs(starts) do
+        for s_ in pairs(set) do
+            cur_s[ch .. ":" .. s_] = true
+            if s_ > 0 and neutral_at[ch .. ":" .. (s_ - 1)] then cur_r[ch .. ":" .. (s_ - 1)] = true end
+        end
+    end
+    -- orphans: a remembered reset that is still there but whose note start is gone
+    local orphans = {}
+    for key in pairs(reg.r) do
+        local c, p = key:match("(%d+):(%d+)")
+        c, p = tonumber(c), tonumber(p)
+        if neutral_at[key] and not cur_r[key] and not (starts[c] and starts[c][p + 1]) then orphans[#orphans + 1] = { ch = c, ppq = p, key = key } end
+    end
+    -- targets: note starts that are new since the last look and have no bend at their start
+    local targets = {}
+    for ch, set in pairs(starts) do
+        for s_ in pairs(set) do
+            if s_ > 0 and not reg.s[ch .. ":" .. s_] and not bend_at[ch .. ":" .. (s_ - 1)] and not bend_at[ch .. ":" .. s_] and next(reg.s) ~= nil then
+                targets[#targets + 1] = { ch = ch, s = s_ }
+            end
+        end
+    end
+    local keep, adds = {}, {}
+    table.sort(orphans, function(a, b) return a.ppq < b.ppq end)
+    for _, o in ipairs(orphans) do
+        keep[neutral_at[o.key]] = false
+        local best, bi
+        for i, t in ipairs(targets) do
+            if t.ch == o.ch and (not best or math.abs(t.s - o.ppq - 1) < math.abs(best.s - o.ppq - 1)) then best, bi = t, i end
+        end
+        cur_r[o.key] = nil
+        if best then
+            table.remove(targets, bi)
+            adds[#adds + 1] = { best.s - 1, 8192, best.ch }
+            cur_r[best.ch .. ":" .. (best.s - 1)] = true
+        end
+    end
+    if #orphans > 0 then
+        reaper.Undo_BeginBlock2(0)
+        if write_stream(take, st, keep, adds, 0) then
+            reaper.Undo_EndBlock2(0, "ReaMPE: resets follow their notes", -1)
+        else
+            reaper.Undo_EndBlock2(0, "ReaMPE: nothing written", -1)
+            cur_r, cur_s = reg.r, reg.s
+        end
+        reaper.MIDI_Sort(take)
+    end
+    reg.r, reg.s = cur_r, cur_s
+    save_reg(take, reg)
+    local _, h2 = reaper.MIDI_GetHash(take, false, "")
+    reconciled_hash = h2
+end
+
 local function write_curve(take, note, events, label, lead)
     local t0 = reaper.time_precise()
     local ch = choose_channel(take, note)
     if not ch then return nil end
+    mark_managed(take, ch)
     reaper.Undo_BeginBlock2(0)
     reaper.MIDI_Sort(take)
     if ch ~= note.ch then reaper.MIDI_SetNote(take, note.idx, nil, nil, nil, nil, ch, nil, nil, true) end
@@ -486,6 +599,7 @@ local function reset_note(take, note)
     local t0 = reaper.time_precise()
     refresh_cache(take)
     local ch = note.ch
+    mark_managed(take, ch)
     local lim = math.huge
     for _, n in ipairs(cache.notes) do
         if n.ch == ch and n.s > note.e and n.s - 2 < lim then lim = n.s - 2 end
@@ -887,6 +1001,7 @@ end
 -- ---------- the loop ----------
 local function frame()
     local st = editor_state()
+    if st and not stroke and (reaper.JS_Mouse_GetState(1) & 1) == 0 then reconcile_resets(st.take) end
     if not (S.enabled and st) then
         if ov.bm then remove_overlay() end
         stroke = nil
