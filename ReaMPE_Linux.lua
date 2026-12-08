@@ -262,6 +262,66 @@ local function find_leadin(take, note, ch)
     return start
 end
 
+-- ---------- bulk editing of the take's MIDI ----------
+-- Single calls (MIDI_InsertCC / MIDI_DeleteCC) cost milliseconds each in a take with thousands of events; a vibrato of 2800 bends took 30 s.
+-- So the take's whole event stream is read once, changed in Lua and written back once (checked afterwards; restored if the counts differ).
+local function read_stream(take)
+    if not reaper.MIDI_GetAllEvts or not reaper.MIDI_SetAllEvts then return nil end
+    local ok, buf = reaper.MIDI_GetAllEvts(take, "")
+    if not ok or not buf then return nil end
+    local evs, pos, ppq, n = {}, 1, 0, #buf
+    while pos <= n - 8 do
+        local off, flags, msg
+        off, flags, msg, pos = string.unpack("<i4Bs4", buf, pos)
+        ppq = ppq + off
+        evs[#evs + 1] = { ppq = ppq, flags = flags, msg = msg }
+    end
+    if pos ~= n + 1 then return nil end
+    return { evs = evs, buf = buf }
+end
+local function stream_to_buf(evs)
+    local out, prev = {}, 0
+    for i, e in ipairs(evs) do
+        out[i] = string.pack("<i4Bs4", e.ppq - prev, e.flags, e.msg)
+        prev = e.ppq
+    end
+    return table.concat(out)
+end
+local function is_bend(e, ch)
+    local m = e.msg
+    return #m == 3 and m:byte(1) == (0xE0 | ch)
+end
+-- keep[i] == false deletes event i; adds = { {ppq, value}, ... } are put in (before an existing event at the same tick)
+local function write_stream(take, st, keep, adds, ch)
+    table.sort(adds, function(a, b) return a[1] < b[1] end)
+    local out, ai, na = {}, 1, #adds
+    local deleted = 0
+    for i, e in ipairs(st.evs) do
+        if keep[i] == false then deleted = deleted + 1
+        else
+            while ai <= na and adds[ai][1] <= e.ppq do
+                local v = adds[ai][2]
+                out[#out + 1] = { ppq = adds[ai][1], flags = 0, msg = string.char(0xE0 | ch, v & 0x7F, v >> 7) }
+                ai = ai + 1
+            end
+            out[#out + 1] = e
+        end
+    end
+    while ai <= na do
+        local v = adds[ai][2]
+        out[#out + 1] = { ppq = adds[ai][1], flags = 0, msg = string.char(0xE0 | ch, v & 0x7F, v >> 7) }
+        ai = ai + 1
+    end
+    local _, notes0, cc0, tx0 = reaper.MIDI_CountEvts(take)
+    reaper.MIDI_SetAllEvts(take, stream_to_buf(out))
+    local _, notes1, cc1, tx1 = reaper.MIDI_CountEvts(take)
+    if notes1 ~= notes0 or tx1 ~= tx0 or cc1 ~= cc0 - deleted + #adds then
+        reaper.MIDI_SetAllEvts(take, st.buf)          -- not what was meant: put the old stream back
+        return false
+    end
+    return true
+end
+
 local function write_curve(take, note, events, label, lead)
     local t0 = reaper.time_precise()
     local ch = choose_channel(take, note)
@@ -318,16 +378,36 @@ local function write_curve(take, note, events, label, lead)
     -- Where the old curve is deleted from: a new lead-in replaces the old one from its own start; a whole-note line (lead) starts clean at the neutral
     -- bend before note-on; an edit of a part (time selection, Ctrl) leaves what is before the note start alone, so an existing lead-in stays intact.
     local del_from = pre and (first - 1) or (lead and note.s - 1 or note.s)
-    local lo, hi = cc_lower_bound(take, math.min(note.s, first) - 1), cc_lower_bound(take, del_end + 1)
-    for i = hi - 1, lo, -1 do
-        local ok, _, _, ppq, cmsg, cch, m2, m3 = reaper.MIDI_GetCC(take, i)
-        if ok and cmsg == 0xE0 and cch == ch then
-            if ppq >= del_from and (ppq < note.e or has_tail) then reaper.MIDI_DeleteCC(take, i)
-            elseif ppq == note.e and (m2 | (m3 << 7)) == 8192 and not next_note_follows then reaper.MIDI_DeleteCC(take, i)
-            elseif ppq == note.s - 1 then has_reset = true end
+    local tp = reaper.time_precise()
+    local lo_ppq, hi_ppq = math.min(note.s, first) - 1, del_end
+    local stream = read_stream(take)
+    local keep = {}
+    if stream then
+        for i, e in ipairs(stream.evs) do
+            if e.ppq >= lo_ppq and e.ppq <= hi_ppq and is_bend(e, ch) then
+                local ppq = e.ppq
+                local v = e.msg:byte(2) | (e.msg:byte(3) << 7)
+                if ppq >= del_from and (ppq < note.e or has_tail) then keep[i] = false
+                elseif ppq == note.e and v == 8192 and not next_note_follows then keep[i] = false
+                elseif ppq == note.s - 1 then has_reset = true end
+            end
+        end
+    else
+        local lo, hi = cc_lower_bound(take, lo_ppq), cc_lower_bound(take, hi_ppq + 1)
+        for i = hi - 1, lo, -1 do
+            local ok, _, _, ppq, cmsg, cch, m2, m3 = reaper.MIDI_GetCC(take, i)
+            if ok and cmsg == 0xE0 and cch == ch then
+                if ppq >= del_from and (ppq < note.e or has_tail) then reaper.MIDI_DeleteCC(take, i)
+                elseif ppq == note.e and (m2 | (m3 << 7)) == 8192 and not next_note_follows then reaper.MIDI_DeleteCC(take, i)
+                elseif ppq == note.s - 1 then has_reset = true end
+            end
         end
     end
-    local function bend(ppq, v) reaper.MIDI_InsertCC(take, false, false, ppq, 0xE0, ch, v & 0x7F, v >> 7, true) end
+    local adds = {}
+    S.t_del = (reaper.time_precise() - tp) * 1000; tp = reaper.time_precise()
+    local function bend(ppq, v)
+        if stream then adds[#adds + 1] = { ppq, v } else reaper.MIDI_InsertCC(take, false, false, ppq, 0xE0, ch, v & 0x7F, v >> 7, true) end
+    end
     -- The last value now holds after note-off, so the next note on this channel gets its neutral reset (unless it already has a bend of its own
     -- at its start), or it would start with this note's pitch. (Checked before the new events go in: the list is still sorted.)
     local nxt
@@ -358,18 +438,32 @@ local function write_curve(take, note, events, label, lead)
             jump = math.floor(reaper.MIDI_GetPPQPosFromProjTime(take, reaper.MIDI_GetProjTimeFromPPQPos(take, ext) + S.hold_s) + 0.5)
         elseif S.hold_on then
             jump = math.floor(reaper.MIDI_GetPPQPosFromProjTime(take, reaper.MIDI_GetProjTimeFromPPQPos(take, note.e) + S.hold_s) + 0.5)
-            local a, b = cc_lower_bound(take, note.e + 1), cc_lower_bound(take, jump + 1)
-            for i = a, b - 1 do
-                local ok, _, _, _, cmsg, cch = reaper.MIDI_GetCC(take, i)
-                if ok and cmsg == 0xE0 and cch == ch then jump = nil break end
+            if stream then          -- bends that stay after the old tail has been taken out
+                for i, e in ipairs(stream.evs) do
+                    if keep[i] ~= false and e.ppq > note.e and e.ppq <= jump and is_bend(e, ch) then jump = nil break end
+                end
+            else
+                local a, b = cc_lower_bound(take, note.e + 1), cc_lower_bound(take, jump + 1)
+                for i = a, b - 1 do
+                    local ok, _, _, _, cmsg, cch = reaper.MIDI_GetCC(take, i)
+                    if ok and cmsg == 0xE0 and cch == ch then jump = nil break end
+                end
             end
         end
         if jump and (jump > lim or jump <= (events[#events].ppq or 0)) then jump = nil end
     end
+    S.t_ins0 = (reaper.time_precise() - tp) * 1000; tp = reaper.time_precise()
     for _, e in ipairs(events) do bend(e.ppq, e.value) end
     if jump then bend(jump, 8192) end
     if next_reset then bend(next_reset, 8192) end
+    if stream and not write_stream(take, stream, keep, adds, ch) then
+        reaper.Undo_EndBlock2(0, "ReaMPE: nothing written", -1)
+        S.status = "the take's MIDI did not come back as expected; the old MIDI was restored"
+        return nil
+    end
+    S.t_ins = (reaper.time_precise() - tp) * 1000; tp = reaper.time_precise()
     reaper.MIDI_Sort(take)
+    S.t_sort = (reaper.time_precise() - tp) * 1000; tp = reaper.time_precise()
     -- joined by straight lines (REAPER's default shape is square = steps)
     lo, hi = cc_lower_bound(take, math.min(note.s, first)), cc_lower_bound(take, has_tail and ext + 1 or note.e)
     local last_ppq = events[#events] and events[#events].ppq or math.huge
@@ -379,6 +473,7 @@ local function write_curve(take, note, events, label, lead)
         if ok and cmsg == 0xE0 and cch == ch then reaper.MIDI_SetCCShape(take, i, ppq >= last_ppq and 0 or 1, 0, true) end
     end
     reaper.MIDI_Sort(take)
+    S.t_shape = (reaper.time_precise() - tp) * 1000
     reaper.Undo_EndBlock2(0, "ReaMPE: " .. (label or "pitch curve") .. " on one note", -1)
     S.t_write = (reaper.time_precise() - t0) * 1000
     return ch
@@ -399,12 +494,25 @@ local function reset_note(take, note)
     reaper.Undo_BeginBlock2(0)
     reaper.MIDI_Sort(take)
     local removed = 0
-    local lo, hi = cc_lower_bound(take, note.s - 1), cc_lower_bound(take, stop + 1)
-    for i = hi - 1, lo, -1 do
-        local ok, _, _, ppq, cmsg, cch = reaper.MIDI_GetCC(take, i)
-        if ok and cmsg == 0xE0 and cch == ch then reaper.MIDI_DeleteCC(take, i); removed = removed + 1 end
+    local stream = read_stream(take)
+    local done = false
+    if stream then
+        local keep, adds = {}, {}
+        for i, e in ipairs(stream.evs) do
+            if e.ppq >= note.s - 1 and e.ppq <= stop and is_bend(e, ch) then keep[i] = false; removed = removed + 1 end
+        end
+        if note.s > 0 then adds[1] = { note.s - 1, 8192 } end
+        done = write_stream(take, stream, keep, adds, ch)
+        if not done then removed = 0 end
     end
-    if note.s > 0 then reaper.MIDI_InsertCC(take, false, false, note.s - 1, 0xE0, ch, 8192 & 0x7F, 8192 >> 7, false) end
+    if not done then
+        local lo, hi = cc_lower_bound(take, note.s - 1), cc_lower_bound(take, stop + 1)
+        for i = hi - 1, lo, -1 do
+            local ok, _, _, ppq, cmsg, cch = reaper.MIDI_GetCC(take, i)
+            if ok and cmsg == 0xE0 and cch == ch then reaper.MIDI_DeleteCC(take, i); removed = removed + 1 end
+        end
+        if note.s > 0 then reaper.MIDI_InsertCC(take, false, false, note.s - 1, 0xE0, ch, 8192 & 0x7F, 8192 >> 7, false) end
+    end
     reaper.MIDI_Sort(take)
     reaper.Undo_EndBlock2(0, "ReaMPE: reset to flat on one note", -1)
     S.t_write = (reaper.time_precise() - t0) * 1000
@@ -843,9 +951,11 @@ local function frame()
             stroke.vib.rate = math.max(2, math.min(10, S.vib.rate + (rxx - stroke.x0) * 0.03))
             local n = stroke.note
             local key = stroke.vib.depth .. ":" .. stroke.vib.rate
-            if stroke.pkey ~= key then
-                stroke.pkey = key
+            local tnow = reaper.time_precise()
+            if stroke.pkey ~= key and (not stroke.pt or tnow - stroke.pt > 0.08) then      -- at most ~12 recalculations a second
+                stroke.pkey, stroke.pt = key, tnow
                 stroke.pre = { note = n, events = limited(st.take, n, C.vibrato_events(n.s, n.e, stroke.base, stroke.vib, conv_for(st.take))) or {} }
+                S.t_prev = (reaper.time_precise() - tnow) * 1000
             end
             preview = stroke.pre
             S.status = string.format("vibrato: depth %.0f cents, rate %.1f Hz", stroke.vib.depth, stroke.vib.rate)
@@ -991,7 +1101,7 @@ local function gui()
         local _, mt = reaper.ImGui_SliderInt(ctx, "Min ticks", S.min_ticks, 1, 60); S.min_ticks = mt
         if reaper.ImGui_Button(ctx, "Clear curve") then written = nil end
         reaper.ImGui_Text(ctx, string.format("editor time base: %s (%s)", tostring(S.tb), S.tb and (C.beats({ timebase = S.tb }) and "beats" or "seconds") or "?"))
-        reaper.ImGui_Text(ctx, string.format("last write %.0f ms; preview refresh %.0f ms (%d CC events in the take)", S.t_write or 0, S.t_cache or 0, S.n_events or 0))
+        reaper.ImGui_Text(ctx, string.format("last write %.0f ms; preview refresh %.0f ms; vibrato preview %.0f ms (%d CC events in the take)\nwrite parts: delete %.0f, find reset %.0f, insert %.0f, sort %.0f, shapes %.0f ms", S.t_write or 0, S.t_cache or 0, S.t_prev or 0, S.n_events or 0, S.t_del or 0, S.t_ins0 or 0, S.t_ins or 0, S.t_sort or 0, S.t_shape or 0))
         reaper.ImGui_Text(ctx, "Shift+Ctrl+Win: draw, and only the stretch you draw over is replaced.")
         reaper.ImGui_Text(ctx, S.lim_note or "")
         reaper.ImGui_Text(ctx, S.status)

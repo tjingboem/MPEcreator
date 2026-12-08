@@ -38,6 +38,32 @@ R.MIDI_InsertCC = function(_, sel, mut, ppq, msg, ch, m2, m3) W.ccs[#W.ccs + 1] 
 R.MIDI_SetCCShape = function(_, i, shape) W.ccs[i + 1].shape = shape end
 R.MIDI_Sort = function() table.sort(W.ccs, function(a, b) return a.ppq < b.ppq end) end
 R.MIDI_GetHash = function() local t = {} for _, c in ipairs(W.ccs) do t[#t + 1] = c.ppq .. c.ch .. c.m2 .. c.m3 end for _, n in ipairs(W.notes) do t[#t + 1] = "n" .. n.s .. "-" .. n.e .. "-" .. n.ch .. "-" .. n.pitch end return true, table.concat(t, ",") end
+local STREAM_BULK = os.getenv("NOBULK") == nil
+R.MIDI_GetAllEvts = function()
+    if not STREAM_BULK then return false, "" end
+    local evs = {}
+    for _, c in ipairs(W.ccs) do evs[#evs + 1] = { ppq = c.ppq, flags = c.flags or 0, msg = string.char(c.msg | c.ch, c.m2, c.m3), k = 1 } end
+    for _, n in ipairs(W.notes) do
+        evs[#evs + 1] = { ppq = n.s, flags = 0, msg = string.char(0x90 | n.ch, n.pitch, 100), k = 2 }
+        evs[#evs + 1] = { ppq = n.e, flags = 0, msg = string.char(0x80 | n.ch, n.pitch, 0), k = 0 }
+    end
+    table.sort(evs, function(x, y) if x.ppq ~= y.ppq then return x.ppq < y.ppq end return x.k < y.k end)
+    local out, prev = {}, 0
+    for i, e in ipairs(evs) do out[i] = string.pack("<i4Bs4", e.ppq - prev, e.flags, e.msg); prev = e.ppq end
+    return true, table.concat(out)
+end
+R.MIDI_SetAllEvts = function(_, buf)
+    local pos, ppq, ccs = 1, 0, {}
+    while pos <= #buf - 8 do
+        local off, flags, msg
+        off, flags, msg, pos = string.unpack("<i4Bs4", buf, pos)
+        ppq = ppq + off
+        local st = msg:byte(1) & 0xF0
+        if st == 0xB0 or st == 0xE0 then ccs[#ccs + 1] = { ppq = ppq, msg = st, ch = msg:byte(1) & 0x0F, m2 = msg:byte(2), m3 = msg:byte(3), flags = flags } end
+    end
+    W.ccs = ccs
+    return true
+end
 R.Undo_BeginBlock2 = function() end
 R.Undo_EndBlock2 = function() W.undo = W.undo + 1 end
 for _, n in ipairs({ "JS_Composite", "JS_Composite_Unlink", "JS_LICE_Clear", "JS_LICE_DestroyBitmap", "JS_LICE_FillRect", "JS_LICE_Line", "JS_Window_InvalidateRect" }) do R[n] = function() end end
@@ -534,6 +560,7 @@ mouse(px(300), py(60), SHIFTWIN); step(); mouse(px(300), py(60), 0); step()
 local far = 0
 for _, c in ipairs(ccs_on(1)) do if c.ppq > 4000 and c.ppq < 29000 then far = far + 1 end end
 check(far == 0, "the whole long tail is removed (" .. far .. " events left beyond 4 s)")
+
 
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)
