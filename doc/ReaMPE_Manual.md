@@ -168,13 +168,13 @@ ReaMPE listens for a mouse button together with modifier keys. Choose one in the
 
 On KDE the window manager moves a window when you hold a modifier and drag. If the REAPER window moves, change the "Modifier key" in System Settings, Window Management, Window Behavior, Window Actions to a key you do not use here.
 
-REAPER also has its own actions on some key combinations in the MIDI editor. If a note gets selected, moved or changed when you press, REAPER is acting on the same keys. Open Preferences, Editing Behavior, Mouse Modifiers and set the combinations you use (Win, Shift+Win, Ctrl+Win and Shift+Ctrl+Win) to "No action" in these contexts, for both the left **drag** and the left **click**:
+REAPER also has its own actions on some key combinations in the MIDI editor. If a note is moved, made longer or shorter, or changed when you press, REAPER is acting on the same keys. Open Preferences, Editing Behavior, Mouse Modifiers and set the combinations you use (Win, Shift+Win, Ctrl+Win and Shift+Ctrl+Win) to "No action" in these contexts, for both the left **drag** and the left **click**:
 
 - MIDI note
 - MIDI note edge
 - MIDI piano roll
 
-The click rows matter: a click on a note otherwise selects it. Even with all of them set, a note can still get selected on the press. This does no harm to the curve; if it bothers you, select the note you want to keep before you draw.
+The click rows matter: without them a click can change the note. What you will still see is that **the note you press on becomes selected**. This is useful: it shows which note you are working on. The note itself does not change, only its selection. If the note is also moved, resized or changed, a combination is still bound in REAPER: check the rows above.
 
 ## Undo
 
@@ -190,6 +190,7 @@ Every edit is one REAPER undo step: Ctrl+Z takes it back and Ctrl+Shift+Z brings
 - Handles that were not drawn with ReaMPE are built from the MIDI and are an approximation.
 - The yellow line shows the whole curve of the note as it is stored: the lead-in before the note, the note itself and the release tail. When you correct a part with a time selection or Shift+Ctrl+Win, the lead-in and the tail stay as they are.
 - A curve before the note start or after its end belongs to that note: it is replaced when you draw the note again. ReaMPE stops it at the previous and the next note on the same channel.
+- The note you press on is selected, and stays selected afterwards, so you see which note you work on. A selected note is also the one ReaMPE uses when the mouse is not over a note.
 - Looking at a note changes nothing. A note is only rewritten when you press on it with the gesture.
 
 ## If something goes wrong
