@@ -139,13 +139,13 @@ end
 
 -- A stroke (points {x, y} in pixels) -> { {f, value}, ... } with f from 0 to 1 over the note. Going back over earlier time repaints that
 -- stretch with the newest stroke. The first and last value extend to the note's ends.
-function M.stroke_to_bends(points, x_left, x_right, baseline_y, row_height, smoothing, alt_only)
+function M.stroke_to_bends(points, x_left, x_right, baseline_y, row_height, smoothing, alt_only, tail)
     local out = {}
     if x_right <= x_left or #points == 0 then return out end
     local prev
     for _, p in ipairs(points) do
         local f = (p.x - x_left) / (x_right - x_left)
-        if f < 0 then f = 0 elseif f > 1 then f = 1 end
+        if f < 0 then f = 0 elseif f > 1 and not tail then f = 1 end      -- tail: the stroke may go on after the note ends
         local value = M.value_from_y(p.y, baseline_y, row_height)
         if prev then
             local lo, hi = math.min(prev, f), math.max(prev, f)
@@ -173,13 +173,13 @@ end
 
 -- bends -> MIDI events { {ppq, value} } on whole ticks inside the note; samples on the same tick are merged (the later wins, the note end
 -- always wins on the last tick before note-off); thinned so a long stroke does not make thousands of events.
-function M.bends_to_events(bends, note_start, note_end, min_ticks, min_delta)
+function M.bends_to_events(bends, note_start, note_end, min_ticks, min_delta, tail)
     min_ticks, min_delta = min_ticks or 10, min_delta or 40
     local last_tick = math.max(note_start, math.ceil(note_end) - 1)
     local merged = {}
     for _, b in ipairs(bends) do
         local tick = math.floor(note_start + b.f * (note_end - note_start) + 0.5)
-        if tick < note_start then tick = note_start elseif tick > last_tick then tick = last_tick end
+        if tick < note_start then tick = note_start elseif tick > last_tick and (not tail or b.f <= 1) then tick = last_tick end
         local n = #merged
         if n > 0 and merged[n].ppq == tick then merged[n].value = b.value else merged[n + 1] = { ppq = tick, value = b.value } end
     end
@@ -442,8 +442,9 @@ end
 -- existing: the channel's bends (sorted, may be empty); new_events: the full-note curve a tool made. Returns events over the whole note in
 -- which only [lo, hi) follows the new curve (blended in over `edge` ticks at both ends, so there is no jump), and the rest is the existing
 -- curve (sampled at its own events). Values are always read by linear interpolation.
-function M.limit_events(existing, new_events, note_s, note_e, lo, hi, edge)
+function M.limit_events(existing, new_events, note_s, note_e, lo, hi, edge, tail)
     local last = math.max(note_s, math.ceil(note_e) - 1)
+    if tail and tail > last then last = math.floor(tail) end
     lo, hi = math.max(note_s, math.floor(lo)), math.min(last + 1, math.floor(hi))
     edge = math.max(1, math.min(edge or 60, (hi - lo) // 3))
     local at = { [note_s] = true, [last] = true, [lo] = true, [math.max(note_s, hi - 1)] = true, [math.min(last, lo + edge)] = true, [math.max(note_s, hi - edge)] = true }

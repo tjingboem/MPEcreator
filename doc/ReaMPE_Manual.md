@@ -28,7 +28,7 @@ ReaMPE does not set up the instrument. It only writes the MIDI.
 
 The idea comes from **reaper-mpe**, a REAPER extension for Windows and macOS that draws per-note pitch curves in the MIDI editor. It cannot be built for Linux. ReaMPE is a new script in Lua, written for Linux, using the same idea and the same numbers for how the editor is laid out. None of the code of reaper-mpe is used. That project has no licence file, so ask its author before you pass ReaMPE on.
 
-ReaMPE has things that reaper-mpe does not have: the smoothing slider and Alt-smoothing, drawing inside a time selection or only where you draw, a pitch bend range setting and a faint preview of all curves.
+ReaMPE has things that reaper-mpe does not have: the smoothing slider and Alt-smoothing, drawing inside a time selection or only where you draw, drawing past the end of the note for the release, an automatic return to neutral, a pitch bend range setting, and a faint preview of all curves.
 
 ## The idea in one minute
 
@@ -59,8 +59,10 @@ A curve is measured in piano roll rows from the middle of the note: **one row up
 - **The tool.** Freehand, Flat, Vibrato or Smooth. The settings of the chosen tool appear below.
 - **Show all curves (faint).** The grey preview of every curve.
 - **Only inside the time selection.** See Editing part of a note.
+- **Never move notes to another channel.** Keeps every note on its own channel, whatever the take looks like. A take that already looks like MPE does this by itself. See Channels.
 - **MPE member channels only (2-16).** See Channels.
 - **Offset X, Offset Y.** Move the layer so that the cyan box sits on the note. Offset Y is 62 by default, which fits the author's system. Offset X is 0.
+- **Back to neutral after the release.** When ticked (the default), the pitch jumps back to neutral after the sound has been released, so the next note on the channel starts clean. For a curve with a tail you drew past the note end, the jump comes one tick after your line ends. For a curve that ends inside the note, the last value holds for the **Release time (s)** slider (0.2 to 8 seconds, default 2) after the note ends, and then the pitch returns to neutral. If a curve ends neutral, or an older tail already follows the note, nothing is added. The jump is never placed past the next note's own reset.
 - **Pitch bend range (semitones).** From 1 to 96, default 48. It is remembered between runs.
 - **Min ticks.** How many ticks must pass between two written points of a Freehand stroke. A lower number keeps more detail and writes more events.
 - **Clear curve.** Removes the yellow line.
@@ -73,6 +75,8 @@ None of these settings except the pitch bend range is remembered when you close 
 ### Freehand
 
 Press on a note and drag. The first and the last value of your stroke are extended to the start and the end of the note, so a stroke over part of a note still gives the whole note a curve. If you move backwards over earlier time, that part is repainted with the newest stroke.
+
+**Past the end of the note.** You can draw on after the note ends. The bends are written there too, so the release of the sound follows your line. The curve stops two ticks before the next note on the same channel, which gets its own neutral reset one tick before its start. The last value holds until then. In the preview, the grey curve and the yellow line show this tail as well. The tail belongs to Freehand; the other tools stay inside the note.
 
 The **Smoothing (%)** slider smooths your stroke. While you draw, the green line is your raw stroke and a yellow line shows the smoothed result; the smoothed one is written. The slider starts at 0, which writes the stroke as you drew it.
 
@@ -133,12 +137,14 @@ Smooths one stretch of a stroke while you draw it (see Freehand).
 
 An MPE instrument gives each note its own pitch bend, so each sounding note needs its own channel. ReaMPE takes care of it.
 
-- With **MPE member channels only (2-16)** ticked (the default), a note keeps its channel if it is a member channel with no overlapping note on it. Otherwise it moves to a member channel with no notes and no channel events anywhere in the take. If none is left, the edit is refused and the window says so.
+- **A score that is already MPE keeps its channels.** If the take has notes on at least two channels, some of them sound together, and on no channel two notes overlap, ReaMPE treats it as MPE: every note stays on its own channel, whatever its number, and the bends are written there. The window says so ("This take already looks like MPE"). The tick **Never move notes to another channel** forces this for any take.
+- Otherwise, with **MPE member channels only (2-16)** ticked (the default), a note keeps its channel if it is a member channel with no overlapping note on it. Otherwise it moves to a member channel with no notes and no channel events anywhere in the take. If none is left, the edit is refused and the window says so.
 - A note on channel 1 therefore moves to a member channel when you edit it, because a bend on the manager channel would bend every note.
 - Without the tick, a note keeps its own channel unless an overlapping note uses it, and then it moves to a free one. Use this for instruments that are not set up as MPE.
 - Bends already on the old channel stay there.
 - A **neutral pitch bend** is written one tick before the note starts, if none is there, so that what an earlier note left on the channel does not leak into the new note. Nothing is written at the end of the note: a note that is made longer holds its last pitch.
 - The bends are written as straight-line events, so the pitch lane shows lines and not steps.
+- **The pitch holds after the note ends.** The last bend of a note stays in force after note-off, so the release of the sound does not flip back to neutral. If an older version, or another tool, left a neutral bend exactly at note-off, it is removed when you edit the note, unless another note on the channel starts right after it (that is the reset of that note). The next note on the channel gets a neutral reset one tick before it starts, if it has no bend of its own there, so it does not start with the pitch that the earlier note left behind. The last event of a curve holds its value (it is not a line towards the next event), so the pitch does not glide.
 
 ## The faint preview
 

@@ -36,7 +36,7 @@ R.MIDI_DeleteCC = function(_, i) table.remove(W.ccs, i + 1) end
 R.MIDI_InsertCC = function(_, sel, mut, ppq, msg, ch, m2, m3) W.ccs[#W.ccs + 1] = { ppq = ppq, msg = msg, ch = ch, m2 = m2, m3 = m3 }; return true end
 R.MIDI_SetCCShape = function(_, i, shape) W.ccs[i + 1].shape = shape end
 R.MIDI_Sort = function() table.sort(W.ccs, function(a, b) return a.ppq < b.ppq end) end
-R.MIDI_GetHash = function() local t = {} for _, c in ipairs(W.ccs) do t[#t + 1] = c.ppq .. c.ch .. c.m2 .. c.m3 end return true, table.concat(t, ",") .. #W.notes end
+R.MIDI_GetHash = function() local t = {} for _, c in ipairs(W.ccs) do t[#t + 1] = c.ppq .. c.ch .. c.m2 .. c.m3 end for _, n in ipairs(W.notes) do t[#t + 1] = "n" .. n.s .. "-" .. n.e .. "-" .. n.ch .. "-" .. n.pitch end return true, table.concat(t, ",") end
 R.Undo_BeginBlock2 = function() end
 R.Undo_EndBlock2 = function() W.undo = W.undo + 1 end
 for _, n in ipairs({ "JS_Composite", "JS_Composite_Unlink", "JS_LICE_Clear", "JS_LICE_DestroyBitmap", "JS_LICE_FillRect", "JS_LICE_Line", "JS_Window_InvalidateRect" }) do R[n] = function() end end
@@ -89,9 +89,11 @@ mouse(px(900), py(60) - 60, 0); step()
 local c1 = ccs_on(1)       -- the note moved off channel 0 (member channels only)
 check(#c1 >= 3, "freehand wrote bends on a member channel (got " .. #c1 .. ")")
 check(W.notes[1].ch == 1, "the note moved to member channel 2 (index 1), got " .. tostring(W.notes[1].ch))
-check(c1[#c1].m2 | (c1[#c1].m3 << 7) > 8192, "the curve rises")
+local last_in = c1[1]
+for _, c in ipairs(c1) do if c.ppq < 960 then last_in = c end end
+check(last_in.m2 | (last_in.m3 << 7) > 8192, "the curve rises")
 local shape_ok = true
-for _, c in ipairs(c1) do if c.ppq >= 0 and c.shape ~= 1 and c.ppq < 960 then shape_ok = false end end
+for _, c in ipairs(c1) do if c.ppq >= 0 and c.shape ~= 1 and c.ppq < last_in.ppq then shape_ok = false end end
 check(shape_ok, "events are linear-shaped")
 check(W.undo == 1, "one undo block")
 
@@ -274,6 +276,94 @@ local function range_between(t1, t2)
 end
 check(range_between(430, 590) < 400 and range_between(600, 860) > 600, "Alt smooths only the stretch drawn with Alt (" .. range_between(430, 590) .. " vs " .. range_between(600, 860) .. ")")
 want_smooth = 0; step()
+
+-- (1) the pitch holds after note-off: an old neutral bend left exactly at note-off is removed when the note is edited
+want_limit = false; want_smooth = 0; want_tool = 1; step()
+W.ccs = { { ppq = 960, msg = 0xE0, ch = 1, m2 = 8192 & 0x7F, m3 = 8192 >> 7 } }
+W.notes[1].ch = 1
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 10 do mouse(px(100 + i * 60), py(60) - i * 4, SHIFTWIN); step() end
+mouse(px(700), py(60) - 40, 0); step()
+local at_end = false
+for _, c in ipairs(ccs_on(1)) do if c.ppq == 960 then at_end = true end end
+check(not at_end, "the neutral bend at note-off was removed, the pitch holds")
+-- ... but not when another note on the channel starts right after (that is its reset)
+W.ccs = { { ppq = 960, msg = 0xE0, ch = 1, m2 = 0, m3 = 64 } }
+W.notes[2] = { s = 961, e = 1100, ch = 1, pitch = 62, sel = false }
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 10 do mouse(px(100 + i * 60), py(60) - i * 4, SHIFTWIN); step() end
+mouse(px(700), py(60) - 40, 0); step()
+at_end = false
+for _, c in ipairs(ccs_on(1)) do if c.ppq == 960 then at_end = true end end
+check(at_end, "the next note's reset right after note-off stays")
+W.notes[2] = { s = 1000, e = 1500, ch = 0, pitch = 64, sel = false }
+
+-- (2) an MPE score keeps its channels: three overlapping notes on three channels, even one on channel 1 (index 0)
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 0, pitch = 60, sel = false }, { s = 0, e = 960, ch = 1, pitch = 64, sel = false }, { s = 0, e = 960, ch = 2, pitch = 67, sel = false } }
+step()
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 10 do mouse(px(100 + i * 60), py(60) - i * 4, SHIFTWIN); step() end
+mouse(px(700), py(60) - 40, 0); step()
+check(W.notes[1].ch == 0 and W.notes[2].ch == 1 and W.notes[3].ch == 2, "notes of an MPE score keep their channels")
+check(#ccs_on(0) > 3, "the bends went to the note's own channel (index 0)")
+-- a take that is NOT MPE (a chord on one channel) still gets its notes spread
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false }, { s = 0, e = 960, ch = 1, pitch = 64, sel = false } }
+step()
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 10 do mouse(px(100 + i * 60), py(60) - i * 4, SHIFTWIN); step() end
+mouse(px(700), py(60) - 40, 0); step()
+check(W.notes[1].ch ~= W.notes[2].ch, "a chord on one channel is still spread over member channels")
+
+-- (3) a Freehand stroke that goes on after the note ends writes bends past note-off; they stop before the next note on that channel
+want_limit = false; want_smooth = 0; want_tool = 1; step()
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false }, { s = 1300, e = 1500, ch = 1, pitch = 64, sel = false } }
+step()
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end      -- to tick 900
+for i = 1, 12 do mouse(px(900 + i * 40), py(60) - 60 - i * 3, SHIFTWIN); step() end   -- on to tick 1380: past note-off (960) and past the next note (1300)
+mouse(px(1380), py(60) - 96, 0); step()
+local after, beyond = false, false
+for _, c in ipairs(ccs_on(1)) do
+    if c.ppq > 960 then after = true end
+    if c.ppq > 1298 and c.ppq < 1299 + 5 and c.ppq ~= 1299 then beyond = true end
+end
+check(after, "bends were written after note-off (the tail)")
+local last_ppq = 0
+for _, c in ipairs(ccs_on(1)) do if c.ppq < 1299 and c.ppq > last_ppq then last_ppq = c.ppq end end
+check(last_ppq >= 1290 and last_ppq <= 1298, "the tail stops two ticks before the next note's reset (" .. last_ppq .. ")")
+local reset_ok = false
+for _, c in ipairs(ccs_on(1)) do if c.ppq == 1299 and (c.m2 | (c.m3 << 7)) == 8192 then reset_ok = true end end
+check(reset_ok, "the next note keeps its neutral reset one tick before note-on")
+
+-- (4) back to neutral: after a drawn tail, one tick after its end; for a curve ending inside the note, after the release time (2 s = 3840 ticks)
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false } }
+want_tool = 1; step()
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end      -- to tick 900, ends inside the note, bent up
+mouse(px(900), py(60) - 60, 0); step()
+local jump_at
+for _, c in ipairs(ccs_on(1)) do if c.ppq > 960 and (c.m2 | (c.m3 << 7)) == 8192 then jump_at = c.ppq end end
+check(jump_at and jump_at >= 960 + 3800 and jump_at <= 960 + 3900, "no tail: neutral after the release time (" .. tostring(jump_at) .. ")")
+local last_in_note
+for _, c in ipairs(ccs_on(1)) do if c.ppq < 960 then last_in_note = c end end
+check(last_in_note and last_in_note.shape == 0, "the last event of the curve holds its value (square shape)")
+check(ccs_on(1)[2].shape == 1 or ccs_on(1)[1].shape == 1, "earlier events are lines")
+W.ccs = {}
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
+for i = 1, 8 do mouse(px(900 + i * 40), py(60) - 60 - i * 3, SHIFTWIN); step() end   -- a tail to tick 1220
+mouse(px(1220), py(60) - 84, 0); step()
+local last_bent, neutral_after
+for _, c in ipairs(ccs_on(1)) do
+    local v = c.m2 | (c.m3 << 7)
+    if v ~= 8192 then last_bent = c end
+    if v == 8192 and c.ppq > 960 then neutral_after = c end
+end
+check(last_bent and neutral_after and neutral_after.ppq == last_bent.ppq + 1, "tail: neutral one tick after its end (" .. tostring(last_bent and last_bent.ppq) .. " -> " .. tostring(neutral_after and neutral_after.ppq) .. ")")
 
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

@@ -28,6 +28,10 @@ Every note in the active take with a non-neutral pitch bend shows a thin grey cu
 ## Channels, resets, timebase
 
 - **Channels:** with "MPE member channels only" on (default), a note keeps its channel if that is a member channel (2-16) with no overlapping note. Otherwise it moves to a member channel that has no notes and no channel events anywhere in the take. If none is left, the edit is refused (status line says so). Off = the old rule (own channel unless an overlapping note uses it).
+- **MPE scores:** a take that already looks like MPE (two or more channels, some notes sounding together, no overlap on one channel) keeps every note on its own channel; "Never move notes to another channel" forces it.
+- **Draw past the note end (Freehand):** the stroke may continue after note-off; the bends are written there (the release tail), up to two ticks before the next note on that channel, which gets a neutral reset one tick before its start.
+- **Back to neutral:** after a drawn tail, one tick after its end; for a curve that ends inside the note, after the Release time (default 2 s; checkbox "Back to neutral after the release"). The last event of every curve holds its value (square shape), earlier ones are lines.
+- **Hold after note-off:** a neutral bend sitting exactly at note-off is removed on editing (unless a note on that channel starts right after), so the release keeps the pitch.
 - **Resets:** a neutral pitch bend one tick before note-on (only if there is none there yet); nothing at note-off, so a longer note holds its last pitch.
 - **Timebase:** Beats and Seconds both work. Seconds mode follows reaper-mpe's mapping and is untested here: check that the grey box fits the note.
 

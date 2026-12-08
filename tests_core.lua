@@ -177,5 +177,18 @@ check(span(zm, 0.85, 1.0) > 800, "after it the stroke is raw again (span " .. sp
 local zn = C.stroke_to_bends(zp, 100, 300, 200, 12, 0.8, false)
 check(span(zn, 0.1, 0.35) < 400, "without alt_only the whole stroke is smoothed")
 
+-- a stroke that goes on after the note ends (tail)
+local tp = { { x = 100, y = 200 }, { x = 150, y = 190 }, { x = 200, y = 180 }, { x = 250, y = 150 }, { x = 300, y = 150 } }   -- the note is x 100..200
+local tb = C.stroke_to_bends(tp, 100, 200, 200, 12, nil, nil, true)
+check(tb[#tb].f == 2 and tb[#tb].value > tb[3].value, "with a tail the stroke keeps going past f = 1 (f " .. tb[#tb].f .. ")")
+local tev = C.bends_to_events(tb, 1000, 2000, 10, 40, true)
+check(tev[#tev].ppq == 3000 and tev[1].ppq == 1000, "events reach the tail (last tick " .. tev[#tev].ppq .. ")")
+local nb2 = C.stroke_to_bends(tp, 100, 200, 200, 12)
+check(nb2[#nb2].f == 1, "without a tail the stroke is cut at the note end")
+local nev = C.bends_to_events({ { f = 0, value = 8192 }, { f = 1, value = 9000 } }, 1000, 2000, 10, 40, true)
+check(nev[#nev].ppq == 1999, "a stroke that stops inside the note still ends before note-off")
+local lt = C.limit_events({}, tev, 1000, 2000, 1500, 2900, 60, 3000)
+check(lt[#lt].ppq == 3000, "limit_events can cover a tail (last " .. lt[#lt].ppq .. ")")
+
 print(string.format("RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)
