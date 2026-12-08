@@ -103,7 +103,7 @@ Click a note to give it vibrato, or drag:
 
 A yellow preview follows the drag. The four sliders also set the values: **Depth (cents)**, **Rate (Hz)**, **Start (% of note)** and **Ramp-in (% of note)**. The defaults are 35 cents, 5.5 Hz, a start at 15% of the note and a ramp-in over 35%. The vibrato fades out over the last part of the note.
 
-Vibrato is added on top of the curve that the note already has. Doing it again on the same note replaces the earlier vibrato and keeps the curve under it. ReaMPE remembers that curve only while it is running: after you close and start it again, an existing vibrato counts as the curve of the note.
+Vibrato is added on top of the curve that the note already has. Doing it again on the same note replaces the earlier vibrato and keeps the curve under it. The take remembers that curve (inside the take, saved with the project), so you can change the vibrato again after closing REAPER. The memory is used only while the note's bends are still exactly what ReaMPE wrote; after a native edit, an existing vibrato counts as the curve of the note.
 
 ### Smooth
 
@@ -118,7 +118,7 @@ Click a note to show its **handles**: white squares on the curve, at most 64. Th
 
 The curve between handles is smooth and never overshoots its handles. Each edit is written as ordinary pitch bend events, so the result plays without ReaMPE.
 
-Handles are remembered per note while ReaMPE runs and only while the note's bends are still what ReaMPE wrote. Otherwise they are built again from the MIDI. A very wavy curve then shows as fewer handles, and writing it again simplifies it.
+Handles, with their segment shapes (the bows), are remembered per note **inside the take**, saved with the project, so they are still there after closing REAPER. They are used only while the note's bends are still exactly what ReaMPE wrote, and they belong to a note by its start and pitch: if you move the note natively, or change its bends natively, they are built again from the MIDI. A very wavy curve then shows as fewer handles, and writing it again simplifies it.
 
 ## Editing part of a note
 

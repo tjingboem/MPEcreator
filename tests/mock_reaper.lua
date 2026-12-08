@@ -582,5 +582,25 @@ W.notes[2] = nil                                     -- the note is deleted: its
 step(10)
 check(not neutral_at(2999), "the reset of a deleted note is removed")
 
+-- (13) handles and segment shapes are kept in the take: they come back after the script's own memory is gone
+local rt = REAMPE_TEST.roundtrip({ { f = 0, value = 8192 }, { f = 0.5, value = 9000.5, shape = -300 }, { f = 1, value = 8192 } })
+check(rt and #rt == 3 and rt[2].shape == -300 and rt[1].shape == nil and math.abs(rt[2].value - 9000.5) < 0.01, "handles with a segment shape survive encoding")
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false } }
+want_tool = 4; step()
+for i = 0, 10 do mouse(px(40 + i * 80), py(60) - 40 * math.sin(i / 2), SHIFTWIN); step() end
+mouse(px(840), py(60), 0); step()
+local before = REAMPE_TEST.active()
+local ctl_before = {}
+for i, h in ipairs(before.ctl) do ctl_before[i] = { f = h.f, value = h.value, shape = h.shape } end
+check(#ctl_before >= 2 and (TAKE_EXT["P_EXT:ReaMPE_memory"] or ""):find("ctl~0:60~", 1, true), "the handles were stored in the take")
+REAMPE_TEST.forget()
+local after = REAMPE_TEST.activate(before.take, before.note)
+check(#after == #ctl_before and math.abs(after[2].f - ctl_before[2].f) < 1e-4 and math.abs(after[2].value - ctl_before[2].value) < 0.01 and math.abs((after[1].shape or 0) - (ctl_before[1].shape or 0)) < 0.01, "after the memory is cleared the same handles come back from the take (" .. #after .. " vs " .. #ctl_before .. ")")
+W.ccs[#W.ccs + 1] = { ppq = 500, msg = 0xE0, ch = W.notes[1].ch, m2 = 5, m3 = 100 }      -- a native edit: the stored handles no longer fit
+table.sort(W.ccs, function(a, b) return a.ppq < b.ppq end)
+local rebuilt = REAMPE_TEST.activate(before.take, before.note)
+check(#rebuilt ~= #ctl_before or math.abs(rebuilt[2].value - ctl_before[2].value) > 0.5 or (rebuilt[1].shape or 0) ~= (ctl_before[1].shape or 0), "after a native change the stored handles are ignored")
+
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

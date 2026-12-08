@@ -699,12 +699,71 @@ local function conv_for(take)
 end
 
 -- vibrato is added to the note's curve as it was BEFORE the last vibrato: remembered per note while the script runs
+-- ---------- what the take remembers (handles, segment shapes, the curve under a vibrato) ----------
+-- Kept in the take's own P_EXT data (saved with the project, not MIDI). An entry is valid only while the note's bends are still exactly what the
+-- script wrote: it stores a hash of them, and a native edit makes the hash differ, so the entry is then ignored. Key = note start:pitch.
+local PEXT = "P_EXT:ReaMPE_memory"
+local PERS = {}
+local function hashstr(str)
+    local h = 2166136261
+    for i = 1, #str do h = ((h ~ str:byte(i)) * 16777619) & 0xFFFFFFFF end
+    return string.format("%08x%d", h, #str)
+end
+local function enc_ctl(ctl)
+    local t = {}
+    for i, h in ipairs(ctl) do t[i] = string.format("%.6g,%.6g,%s", h.f, h.value, h.shape and string.format("%.6g", h.shape) or "") end
+    return table.concat(t, "/")
+end
+local function dec_ctl(str)
+    local ctl = {}
+    for f, v, sh in str:gmatch("([^,/]+),([^,/]+),([^/]*)") do ctl[#ctl + 1] = { f = tonumber(f), value = tonumber(v), shape = tonumber(sh) } end
+    return #ctl >= 2 and ctl or nil
+end
+local function enc_base(base)
+    local t = {}
+    for i, e in ipairs(base) do t[i] = string.format("%.0f:%d", e.ppq, e.value) end
+    return table.concat(t, "/")
+end
+local function dec_base(str)
+    local base = {}
+    for p_, v in str:gmatch("(%d+):(%d+)") do base[#base + 1] = { ppq = tonumber(p_), value = tonumber(v) } end
+    return base
+end
+local function pers_load(take)
+    local d = PERS[take]
+    if d then return d end
+    d = { ctl = {}, vib = {} }
+    local _, str = reaper.GetSetMediaItemTakeInfo_String(take, PEXT, "", false)
+    for rec in (str or ""):gmatch("[^%^]+") do
+        local kind, key, hash, payload = rec:match("^(%a+)~([^~]*)~([^~]*)~(.*)$")
+        if kind == "ctl" then
+            local ctl = dec_ctl(payload)
+            if ctl then d.ctl[key] = { hash = hash, ctl = ctl } end
+        elseif kind == "vib" then d.vib[key] = { hash = hash, base = dec_base(payload) } end
+    end
+    PERS[take] = d
+    return d
+end
+local function pers_save(take)
+    local d = PERS[take]
+    local alive
+    if cache.take == take then alive = {} for _, n in ipairs(cache.notes) do alive[n.s .. ":" .. n.pitch] = true end end
+    local recs = {}
+    for key, e in pairs(d.ctl) do if not alive or alive[key] then recs[#recs + 1] = "ctl~" .. key .. "~" .. e.hash .. "~" .. enc_ctl(e.ctl) end end
+    for key, e in pairs(d.vib) do if not alive or alive[key] then recs[#recs + 1] = "vib~" .. key .. "~" .. e.hash .. "~" .. enc_base(e.base) end end
+    table.sort(recs)
+    reaper.GetSetMediaItemTakeInfo_String(take, PEXT, table.concat(recs, "^"), true)
+end
+local function pers_set(take, kind, key, value)
+    pers_load(take)[kind][key] = value
+    pers_save(take)
+end
 local VIB = {}
-local function vib_key(take, note) return tostring(take) .. ":" .. note.s .. ":" .. note.pitch end
+local function vib_key(take, note) return note.s .. ":" .. note.pitch end
 local function vibrato_baseline(take, note)
     local cur = note_bends(take, note, note.ch)
-    local mem = VIB[vib_key(take, note)]
-    if mem and mem.last == C.serialize(cur) then return mem.base end
+    local mem = pers_load(take).vib[vib_key(take, note)]
+    if mem and mem.hash == hashstr(C.serialize(cur)) then return mem.base end
     return cur
 end
 
@@ -847,9 +906,8 @@ end
 
 -- ---------- Smooth tool: handles ----------
 local active = nil          -- { take, note, ctl }: the note whose handles are shown
-local CTLMEM = {}           -- handles remembered per note while the script runs (valid while the note's bends are still what we wrote)
 local last_press = nil
-local function ctl_key(take, note) return tostring(take) .. ":" .. note.s .. ":" .. note.pitch end
+local function ctl_key(take, note) return note.s .. ":" .. note.pitch end
 local function refind(take, note)
     local _, nn = reaper.MIDI_CountEvts(take)
     for i = 0, nn - 1 do
@@ -859,9 +917,9 @@ local function refind(take, note)
 end
 local function activate(take, note)
     refresh_cache(take)
-    local mem = CTLMEM[ctl_key(take, note)]
+    local mem = pers_load(take).ctl[ctl_key(take, note)]
     local ctl
-    if mem and mem.last == C.serialize(note_bends(take, note, note.ch)) then
+    if mem and mem.hash == hashstr(C.serialize(note_bends(take, note, note.ch))) then
         ctl = C.copy_ctl(mem.ctl)
     else
         ctl = C.ctl_from_curve(C.curve_points(cache.ev[note.ch] or {}, note.s, note.e, 0), note.s, note.e)
@@ -885,11 +943,11 @@ local function commit_ctl(take)
     if not ch then S.status = "refused: no free member channel (2-16) left in this take"; return end
     written = { note = n, events = written_events(take, n, ch, events[1] and events[1].ppq), t = reaper.time_precise() }
     local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
-    CTLMEM[ctl_key(take, n)] = { ctl = C.copy_ctl(active.ctl), last = C.serialize(note_bends(take, moved, ch)) }
+    pers_set(take, "ctl", ctl_key(take, n), { ctl = C.copy_ctl(active.ctl), hash = hashstr(C.serialize(note_bends(take, moved, ch))) })
     local old = n.ch
     n.ch = ch
     active.note = n
-    if time_range(take, n) or (S.bypass and active.drawn) then CTLMEM[ctl_key(take, n)] = nil; activate(take, n) end   -- only part was changed: rebuild the handles from the MIDI
+    if time_range(take, n) or (S.bypass and active.drawn) then pers_set(take, "ctl", ctl_key(take, n), nil); activate(take, n) end   -- only part was changed: rebuild the handles from the MIDI
     S.status = string.format("smooth: %d handles, %d bends; channel %d -> %d%s", #active.ctl, #events, old + 1, ch + 1, ch ~= old and " (moved)" or "")
 end
 
@@ -1127,7 +1185,7 @@ local function frame()
             written = { note = n, events = written_events(st.take, n, ch, events[1] and events[1].ppq), t = reaper.time_precise() }
             if stroke.tool == 3 then
                 local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
-                VIB[vib_key(st.take, n)] = { base = stroke.base, last = C.serialize(note_bends(st.take, moved, ch)) }
+                pers_set(st.take, "vib", vib_key(st.take, n), { base = stroke.base, hash = hashstr(C.serialize(note_bends(st.take, moved, ch))) })
                 S.vib.depth, S.vib.rate = stroke.vib.depth, stroke.vib.rate      -- the window shows what you dragged
             end
             local what = ({ "wrote %d bends", "flat: %d bends", "vibrato: %d bends" })[stroke.tool]
@@ -1231,5 +1289,7 @@ local function main()
     if open then reaper.defer(main) else remove_overlay() end
 end
 reaper.atexit(remove_overlay)
-if REAMPE_TEST then REAMPE_TEST.written = function() return written end; REAMPE_TEST.sel = function() return sel_cache.list end end   -- for tests/mock_reaper.lua only
+if REAMPE_TEST then REAMPE_TEST.written = function() return written end; REAMPE_TEST.sel = function() return sel_cache.list end
+    REAMPE_TEST.active = function() return active end; REAMPE_TEST.forget = function() PERS = {} end
+    REAMPE_TEST.roundtrip = function(ctl) return dec_ctl(enc_ctl(ctl)) end; REAMPE_TEST.activate = function(take, note) activate(take, note) return active.ctl end end   -- for tests/mock_reaper.lua only
 main()
