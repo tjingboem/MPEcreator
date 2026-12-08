@@ -190,5 +190,17 @@ check(nev[#nev].ppq == 1999, "a stroke that stops inside the note still ends bef
 local lt = C.limit_events({}, tev, 1000, 2000, 1500, 2900, 60, 3000)
 check(lt[#lt].ppq == 3000, "limit_events can cover a tail (last " .. lt[#lt].ppq .. ")")
 
+-- a stroke may start after / before the note start: no back-extension
+local sp = { { x = 150, y = 190 }, { x = 175, y = 185 }, { x = 190, y = 180 } }       -- the note is x 100..200, the stroke starts in the middle
+local sb2 = C.stroke_to_bends(sp, 100, 200, 200, 12, nil, nil, true)
+check(sb2[1].f == 0.5 and sb2[#sb2].f == 1, "with a tail the stroke starts where it was drawn (f " .. sb2[1].f .. ")")
+local sb3 = C.stroke_to_bends(sp, 100, 200, 200, 12)
+check(sb3[1].f == 0, "without it the first value is extended back to the note start")
+local pre = { { x = 80, y = 190 }, { x = 120, y = 185 }, { x = 190, y = 180 } }       -- starts before the note
+local pb = C.stroke_to_bends(pre, 100, 200, 200, 12, nil, nil, true)
+check(pb[1].f < 0, "a stroke can start before the note (f " .. pb[1].f .. ")")
+local pev = C.bends_to_events(pb, 1000, 2000, 10, 40, true)
+check(pev[1].ppq < 1000, "events can be written before note-on (" .. pev[1].ppq .. ")")
+
 print(string.format("RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

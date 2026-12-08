@@ -145,7 +145,7 @@ function M.stroke_to_bends(points, x_left, x_right, baseline_y, row_height, smoo
     local prev
     for _, p in ipairs(points) do
         local f = (p.x - x_left) / (x_right - x_left)
-        if f < 0 then f = 0 elseif f > 1 and not tail then f = 1 end      -- tail: the stroke may go on after the note ends
+        if not tail then if f < 0 then f = 0 elseif f > 1 then f = 1 end end      -- tail: the stroke may start before and go on after the note
         local value = M.value_from_y(p.y, baseline_y, row_height)
         if prev then
             local lo, hi = math.min(prev, f), math.max(prev, f)
@@ -166,7 +166,7 @@ function M.stroke_to_bends(points, x_left, x_right, baseline_y, row_height, smoo
         if alt_only then out = M.smooth_masked(out, smoothing) else out = M.smooth_bends(out, smoothing) end
     end
     if #out == 1 then out = { { f = 0, value = out[1].value }, { f = 1, value = out[1].value } } end
-    if out[1].f > 0 then table.insert(out, 1, { f = 0, value = out[1].value }) end
+    if out[1].f > 0 and not tail then table.insert(out, 1, { f = 0, value = out[1].value }) end      -- (with a tail the stroke starts where it was drawn)
     if out[#out].f < 1 then out[#out + 1] = { f = 1, value = out[#out].value } end
     return out
 end
@@ -179,7 +179,7 @@ function M.bends_to_events(bends, note_start, note_end, min_ticks, min_delta, ta
     local merged = {}
     for _, b in ipairs(bends) do
         local tick = math.floor(note_start + b.f * (note_end - note_start) + 0.5)
-        if tick < note_start then tick = note_start elseif tick > last_tick and (not tail or b.f <= 1) then tick = last_tick end
+        if tick < note_start and not tail then tick = note_start elseif tick > last_tick and (not tail or b.f <= 1) then tick = last_tick end
         local n = #merged
         if n > 0 and merged[n].ppq == tick then merged[n].value = b.value else merged[n + 1] = { ppq = tick, value = b.value } end
     end

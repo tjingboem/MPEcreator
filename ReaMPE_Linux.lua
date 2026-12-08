@@ -229,7 +229,7 @@ local function choose_channel(take, note)
     return nil
 end
 
-local function write_curve(take, note, events, label)
+local function write_curve(take, note, events, label, lead)
     local t0 = reaper.time_precise()
     local ch = choose_channel(take, note)
     if not ch then return nil end
@@ -257,17 +257,35 @@ local function write_curve(take, note, events, label)
         if #cut == 0 or cut[#cut].ppq < lim then cut[#cut + 1] = { ppq = lim, value = math.floor(C.value_at(events, lim) + 0.5) } end
         events, ext = cut, lim
     end
+    -- A curve may also start before the note (a scoop into it). It cannot reach back into the previous note on this channel: it starts after that
+    -- note's end.
+    local lower = 0
+    for _, n in ipairs(cache.notes) do
+        if n.ch == ch and n.e <= note.s and n.e + 1 > lower then lower = n.e + 1 end
+    end
+    if events[1] and events[1].ppq < lower then
+        local cut = {}
+        if events[#events].ppq >= lower then cut[1] = { ppq = lower, value = math.floor(C.value_at(events, lower) + 0.5) } end
+        for _, e in ipairs(events) do if e.ppq > lower then cut[#cut + 1] = e end end
+        events = cut
+        if #events == 0 then events = { { ppq = note.s, value = 8192 } } end
+    end
+    local first = events[1] and events[1].ppq or note.s
+    local pre = first < note.s
+    -- Before the line you drew the pitch is neutral, and jumps to its first value (like the jump back to neutral after its end).
+    local lead_at
+    if lead and events[1] and math.abs(events[1].value - 8192) > 8 and first - 1 >= math.max(0, lower - 1) and first - 1 ~= note.s - 1 then lead_at = first - 1 end
     -- an older tail is replaced only when a new one is written (up to 4 s after the note, or as far as the new one goes)
     local del_end = note.e
     if has_tail then
         local cap = reaper.MIDI_GetPPQPosFromProjTime(take, reaper.MIDI_GetProjTimeFromPPQPos(take, note.e) + 4)
         del_end = math.min(lim, math.max(cap, ext))
     end
-    local lo, hi = cc_lower_bound(take, note.s - 1), cc_lower_bound(take, del_end + 1)
+    local lo, hi = cc_lower_bound(take, math.min(note.s, first) - 1), cc_lower_bound(take, del_end + 1)
     for i = hi - 1, lo, -1 do
         local ok, _, _, ppq, cmsg, cch, m2, m3 = reaper.MIDI_GetCC(take, i)
         if ok and cmsg == 0xE0 and cch == ch then
-            if ppq >= note.s and (ppq < note.e or has_tail) then reaper.MIDI_DeleteCC(take, i)
+            if ppq >= math.min(note.s, first - 1) and (ppq < note.e or has_tail) then reaper.MIDI_DeleteCC(take, i)
             elseif ppq == note.e and (m2 | (m3 << 7)) == 8192 and not next_note_follows then reaper.MIDI_DeleteCC(take, i)
             elseif ppq == note.s - 1 then has_reset = true end
         end
@@ -290,7 +308,8 @@ local function write_curve(take, note, events, label)
         if not has then next_reset = nxt.s - 1 end
     end
     -- a neutral bend just before note-on, so what an earlier note left behind does not leak in; nothing at note-off (a longer note holds its last pitch)
-    if note.s > 0 and not has_reset then bend(note.s - 1, 8192) end
+    if note.s > 0 and not has_reset and not pre then bend(note.s - 1, 8192) end
+    if lead_at then bend(lead_at, 8192) end
     -- Back to neutral, ready for whatever comes next on this channel: right after the end of a tail you drew; for a curve that ends inside the
     -- note, after the release time of the window (an older tail after the note is left alone). Skipped when the curve already ends neutral,
     -- and never past the next note's own reset.
@@ -313,7 +332,7 @@ local function write_curve(take, note, events, label)
     if next_reset then bend(next_reset, 8192) end
     reaper.MIDI_Sort(take)
     -- joined by straight lines (REAPER's default shape is square = steps)
-    lo, hi = cc_lower_bound(take, note.s), cc_lower_bound(take, has_tail and ext + 1 or note.e)
+    lo, hi = cc_lower_bound(take, math.min(note.s, first)), cc_lower_bound(take, has_tail and ext + 1 or note.e)
     local last_ppq = events[#events] and events[#events].ppq or math.huge
     for i = lo, hi - 1 do
         local ok, _, _, ppq, cmsg, cch = reaper.MIDI_GetCC(take, i)
@@ -659,7 +678,7 @@ local function frame()
         stroke = nil
     elseif stroke and not gesture then
         local n = stroke.note
-        local events
+        local events, lead
         if stroke.tool == 1 then
             events = freehand_events(stroke.pts, n, mapper, view)
         elseif stroke.tool == 2 then
@@ -674,13 +693,15 @@ local function frame()
                 for _, p in ipairs(stroke.pts) do x1 = math.min(x1, p.x); x2 = math.max(x2, p.x) end
                 drawn = { mapper.ppq(x1), mapper.ppq(x2) }
             end
+            local before = events
             events = limited(st.take, n, events, drawn)
+            lead = stroke.tool == 1 and events == before       -- a whole-note stroke: neutral before the line starts
             if not events then
                 S.status = S.lim_note or "nothing to change here"
                 stroke = nil
                 goto done
             end
-            local ch = write_curve(st.take, n, events, stroke.tool == 3 and "vibrato" or stroke.tool == 2 and "flat" or "pitch curve")
+            local ch = write_curve(st.take, n, events, stroke.tool == 3 and "vibrato" or stroke.tool == 2 and "flat" or "pitch curve", lead)
             if not ch then
                 S.status = "refused: no free member channel (2-16) left in this take"
                 stroke = nil

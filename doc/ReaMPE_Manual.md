@@ -74,7 +74,9 @@ None of these settings except the pitch bend range is remembered when you close 
 
 ### Freehand
 
-Press on a note and drag. The first and the last value of your stroke are extended to the start and the end of the note, so a stroke over part of a note still gives the whole note a curve. If you move backwards over earlier time, that part is repainted with the newest stroke.
+Press on a note and drag. The curve starts where your line starts and ends where it ends. **Before the line the pitch is neutral**, and it jumps to the first value of your line; **after it** the last value holds and then the pitch returns to neutral (see the window, Back to neutral). If you move backwards over earlier time, that part is repainted with the newest stroke.
+
+**Before the start of the note.** You can start the line before the note begins (press on the note and draw to the left, or start further left): the bends are written before note-on, so a note can start already bent, as in a scoop. The line cannot go back into the previous note on the same channel: it starts after that note has ended.
 
 **Past the end of the note.** You can draw on after the note ends. The bends are written there too, so the release of the sound follows your line. The curve stops two ticks before the next note on the same channel, which gets its own neutral reset one tick before its start. The last value holds until then. In the preview, the grey curve and the yellow line show this tail as well. The tail belongs to Freehand; the other tools stay inside the note.
 
@@ -162,7 +164,13 @@ ReaMPE listens for a mouse button together with modifier keys. Choose one in the
 
 On KDE the window manager moves a window when you hold a modifier and drag. If the REAPER window moves, change the "Modifier key" in System Settings, Window Management, Window Behavior, Window Actions to a key you do not use here.
 
-REAPER also has its own actions on some key combinations in the MIDI editor. If a note gets selected or changed when you press, look in Preferences, Editing Behavior, Mouse Modifiers, in the contexts "MIDI note" and "MIDI piano roll", and set that combination to "No action".
+REAPER also has its own actions on some key combinations in the MIDI editor. If a note gets selected, moved or changed when you press, REAPER is acting on the same keys. Open Preferences, Editing Behavior, Mouse Modifiers and set the combinations you use (Win, Shift+Win, Ctrl+Win and Shift+Ctrl+Win) to "No action" in these contexts, for both the left **drag** and the left **click**:
+
+- MIDI note
+- MIDI note edge
+- MIDI piano roll
+
+The click rows matter: a click on a note otherwise selects it. Even with all of them set, a note can still get selected on the press. This does no harm to the curve; if it bothers you, select the note you want to keep before you draw.
 
 ## Undo
 
@@ -176,6 +184,7 @@ Every edit is one REAPER undo step: Ctrl+Z takes it back and Ctrl+Shift+Z brings
 - The window forgets everything except the pitch bend range when you close it.
 - A dense curve, such as a played-in bend, is simplified when you edit it with Smooth and commit.
 - Handles that were not drawn with ReaMPE are built from the MIDI and are an approximation.
+- A curve before the note start or after its end belongs to that note: it is replaced when you draw the note again. ReaMPE stops it at the previous and the next note on the same channel.
 - Looking at a note changes nothing. A note is only rewritten when you press on it with the gesture.
 
 ## If something goes wrong

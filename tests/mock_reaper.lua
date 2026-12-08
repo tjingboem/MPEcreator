@@ -365,5 +365,36 @@ for _, c in ipairs(ccs_on(1)) do
 end
 check(last_bent and neutral_after and neutral_after.ppq == last_bent.ppq + 1, "tail: neutral one tick after its end (" .. tostring(last_bent and last_bent.ppq) .. " -> " .. tostring(neutral_after and neutral_after.ppq) .. ")")
 
+-- (5) before the line starts the pitch is neutral: a stroke that starts in the middle of the note
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false } }
+want_tool = 1; step()
+mouse(px(480), py(60), SHIFTWIN); step()
+for i = 1, 10 do mouse(px(480 + i * 30), py(60) - i * 4, SHIFTWIN); step() end
+mouse(px(780), py(60) - 40, 0); step()
+local function value_of(t)
+    local ev = {}
+    for _, c in ipairs(ccs_on(1)) do ev[#ev + 1] = { ppq = c.ppq, value = c.m2 | (c.m3 << 7) } end
+    return require("ReaMPE_core").value_at(ev, t)
+end
+local first_bent
+for _, c in ipairs(ccs_on(1)) do if (c.m2 | (c.m3 << 7)) ~= 8192 and (not first_bent or c.ppq < first_bent) then first_bent = c.ppq end end
+check(math.abs(value_of(100) - 8192) < 5 and first_bent and first_bent >= 470 and first_bent <= 520, "neutral before the drawn start, the line starts where it was drawn (" .. tostring(first_bent) .. ")")
+-- a stroke that starts before the note: bends before note-on
+W.ccs = {}
+W.notes = { { s = 700, e = 1400, ch = 1, pitch = 60, sel = false } }
+step()
+mouse(px(800), py(60), SHIFTWIN); step()
+for i = 1, 6 do mouse(px(800 - i * 50), py(60) - i * 4, SHIFTWIN); step() end        -- left, to tick 500
+for i = 1, 10 do mouse(px(500 + i * 80), py(60) - 24 - i * 2, SHIFTWIN); step() end   -- and on to the right
+mouse(px(1300), py(60) - 44, 0); step()
+local pre_event, lead_event = false, false
+for _, c in ipairs(ccs_on(1)) do
+    if c.ppq < 700 and (c.m2 | (c.m3 << 7)) ~= 8192 then pre_event = true end
+    if c.ppq < 520 and (c.m2 | (c.m3 << 7)) == 8192 then lead_event = true end
+end
+check(pre_event, "bends were written before note-on (pre-roll)")
+check(lead_event, "neutral just before the pre-roll starts")
+
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)
