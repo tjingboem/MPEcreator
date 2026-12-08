@@ -602,5 +602,18 @@ table.sort(W.ccs, function(a, b) return a.ppq < b.ppq end)
 local rebuilt = REAMPE_TEST.activate(before.take, before.note)
 check(#rebuilt ~= #ctl_before or math.abs(rebuilt[2].value - ctl_before[2].value) > 0.5 or (rebuilt[1].shape or 0) ~= (ctl_before[1].shape or 0), "after a native change the stored handles are ignored")
 
+-- (14) after a note is moved by hand the old yellow line (the last written curve) goes away
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false } }
+want_tool = 1; step()
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
+mouse(px(900), py(60) - 60, 0); step()
+check(REAMPE_TEST.written() ~= nil, "the yellow line shows after writing")
+W.notes[1].s, W.notes[1].e = 2000, 2960
+for _, c in ipairs(W.ccs) do c.ppq = c.ppq + 2000 end
+step(10)
+check(REAMPE_TEST.written() == nil, "after the note and its bends are moved the old yellow line is gone")
+
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

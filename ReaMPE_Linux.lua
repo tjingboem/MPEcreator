@@ -941,7 +941,7 @@ local function commit_ctl(take)
     if not events then S.status = S.lim_note or "nothing to change here"; return end
     local ch = write_curve(take, n, events, "smooth curve")
     if not ch then S.status = "refused: no free member channel (2-16) left in this take"; return end
-    written = { note = n, events = written_events(take, n, ch, events[1] and events[1].ppq), t = reaper.time_precise() }
+    written = { note = n, events = written_events(take, n, ch, events[1] and events[1].ppq), t = reaper.time_precise(), hash = cache.hash }
     local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
     pers_set(take, "ctl", ctl_key(take, n), { ctl = C.copy_ctl(active.ctl), hash = hashstr(C.serialize(note_bends(take, moved, ch))) })
     local old = n.ch
@@ -1182,7 +1182,7 @@ local function frame()
                 stroke = nil
                 goto done
             end
-            written = { note = n, events = written_events(st.take, n, ch, events[1] and events[1].ppq), t = reaper.time_precise() }
+            written = { note = n, events = written_events(st.take, n, ch, events[1] and events[1].ppq), t = reaper.time_precise(), hash = cache.hash }
             if stroke.tool == 3 then
                 local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
                 pers_set(st.take, "vib", vib_key(st.take, n), { base = stroke.base, hash = hashstr(C.serialize(note_bends(st.take, moved, ch))) })
@@ -1205,6 +1205,8 @@ local function frame()
             if inside then show = pick_note(st.take, mapper, rx, ry) end
         end
         if stroke then written = nil end
+        refresh_cache(st.take)
+        if written and written.hash ~= cache.hash then written = nil end      -- the MIDI changed since (a note moved by hand): the old yellow line goes
         S.rng = nil
         if show and S.limit then local lo, hi = time_range(st.take, show); if lo then S.rng = { lo, hi } end end
         draw(st, mapper, show, stroke and (stroke.tool == 1 or stroke.kind == "draw") and stroke.pts or nil, preview or written, S.show and faint_curves(st.take, mapper, st.w) or nil,
