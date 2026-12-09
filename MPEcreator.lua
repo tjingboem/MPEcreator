@@ -1016,10 +1016,30 @@ local function dec_base(str)
     for p_, v in str:gmatch("(%d+):(%d+)") do base[#base + 1] = { ppq = tonumber(p_), value = tonumber(v) } end
     return base
 end
+-- the raw Freehand stroke (the clay): range, then points ppq,value,alt (value in 14-bit bend units before any smoothing)
+local function enc_raw(raw)
+    local t, g = {}, {}
+    for i, p in ipairs(raw.pts) do t[i] = string.format("%.0f,%d,%d", p.ppq, p.value, p.alt and 1 or 0) end
+    for i, sg in ipairs(raw.segs or {}) do g[i] = string.format("%.0f,%.0f,%d", sg.lo, sg.hi, sg.amt) end
+    return raw.range .. ";" .. (raw.base or 0) .. ";" .. table.concat(g, "/") .. ";" .. table.concat(t, "/")
+end
+local function dec_raw(str)
+    local range, base, segstr, body = str:match("^(%d+);(%d+);([^;]*);(.*)$")
+    if not range then
+        range, body = str:match("^(%d+);(.*)$")        -- the first form (7 Dec build): no smoothing record
+        base, segstr = "0", ""
+    end
+    if not range then return nil end
+    local pts, segs = {}, {}
+    for p_, v, a in body:gmatch("(%-?%d+),(%d+),(%d)") do pts[#pts + 1] = { ppq = tonumber(p_), value = tonumber(v), alt = a == "1" } end
+    for lo, hi, amt in segstr:gmatch("(%-?%d+),(%-?%d+),(%d+)") do segs[#segs + 1] = { lo = tonumber(lo), hi = tonumber(hi), amt = tonumber(amt) } end
+    if #pts < 1 then return nil end
+    return { range = tonumber(range), base = tonumber(base), segs = segs, pts = pts }
+end
 local function pers_load(take)
     local d = PERS[take]
     if d then return d end
-    d = { ctl = {}, vib = {} }
+    d = { ctl = {}, vib = {}, raw = {} }
     local _, str = reaper.GetSetMediaItemTakeInfo_String(take, PEXT, "", false)
     if str == "" then _, str = reaper.GetSetMediaItemTakeInfo_String(take, OLD_PEXT, "", false) end
     for rec in (str or ""):gmatch("[^%^]+") do
@@ -1027,7 +1047,11 @@ local function pers_load(take)
         if kind == "ctl" then
             local ctl = dec_ctl(payload)
             if ctl then d.ctl[key] = { hash = hash, ctl = ctl } end
-        elseif kind == "vib" then d.vib[key] = { hash = hash, base = dec_base(payload) } end
+        elseif kind == "vib" then d.vib[key] = { hash = hash, base = dec_base(payload) }
+        elseif kind == "raw" then
+            local raw = dec_raw(payload)
+            if raw then d.raw[key] = { hash = hash, raw = raw } end
+        end
     end
     PERS[take] = d
     return d
@@ -1039,6 +1063,7 @@ local function pers_save(take)
     local recs = {}
     for key, e in pairs(d.ctl) do if not alive or alive[key] then recs[#recs + 1] = "ctl~" .. key .. "~" .. e.hash .. "~" .. enc_ctl(e.ctl) end end
     for key, e in pairs(d.vib) do if not alive or alive[key] then recs[#recs + 1] = "vib~" .. key .. "~" .. e.hash .. "~" .. enc_base(e.base) end end
+    for key, e in pairs(d.raw) do if not alive or alive[key] then recs[#recs + 1] = "raw~" .. key .. "~" .. e.hash .. "~" .. enc_raw(e.raw) end end
     table.sort(recs)
     reaper.GetSetMediaItemTakeInfo_String(take, PEXT, table.concat(recs, "^"), true)
 end
@@ -1053,6 +1078,84 @@ local function vibrato_baseline(take, note)
     local mem = pers_load(take).vib[vib_key(take, note)]
     if mem and mem.hash == hashstr(C.serialize(cur)) then return mem.base end
     return cur
+end
+-- the raw Freehand stroke of a note (the clay): valid while the note's bends are still exactly what was written from it
+local function raw_for(take, note)
+    local mem = pers_load(take).raw[vib_key(take, note)]
+    if not mem or mem.raw.range ~= S.range then return nil end
+    if mem.hash ~= hashstr(C.serialize(note_bends(take, note, note.ch))) then return nil end
+    return mem.raw
+end
+local function raw_store(take, note, ch, pts, mapper, rowh)
+    local raw = { range = S.range, base = S.smooth_amt, segs = {}, pts = {} }
+    C.RANGE = S.range
+    local cy = mapper.y(note.pitch)
+    for _, p in ipairs(pts) do raw.pts[#raw.pts + 1] = { ppq = math.floor(mapper.ppq(p.x) + 0.5), value = C.value_from_y(p.y, cy, rowh), alt = p.alt and true or false } end
+    local moved = { s = note.s, e = note.e, pitch = note.pitch, ch = ch }
+    pers_set(take, "raw", vib_key(take, note), { hash = hashstr(C.serialize(note_bends(take, moved, ch))), raw = raw })
+end
+-- the stored stroke -> events again: the Smoothing it was drawn with (base), then the stretches that were smoothed again later (segs)
+local function raw_events(raw, n)
+    C.RANGE = S.range
+    local pts, any_alt = {}, false
+    for _, p in ipairs(raw.pts) do
+        pts[#pts + 1] = { x = p.ppq, y = -(p.value - 8192) * C.RANGE / 8192, alt = p.alt }
+        if p.alt then any_alt = true end
+    end
+    local amount = raw.base or 0
+    if any_alt and amount <= 0 then amount = 50 end
+    local bends = C.stroke_to_bends(pts, n.s, n.e, 0, 1, amount / 100, any_alt, true)
+    local span = n.e - n.s
+    for _, sg in ipairs(raw.segs or {}) do
+        local b1 = C.stroke_to_bends(pts, n.s, n.e, 0, 1, sg.amt / 100, false, true)
+        bends = C.bends_blend(bends, b1, (sg.lo - n.s) / span, (sg.hi - n.s) / span, 0.02)
+    end
+    return C.bends_to_events(bends, n.s, n.e, S.min_ticks, nil, true)
+end
+-- Redo from the raw stroke: the selected note's curve is made again from the stored stroke with the current Smoothing slider
+local function redo_raw(take)
+    local n = sel_note(take)
+    if not n then S.status = "redo: select exactly one note"; return end
+    local raw = raw_for(take, n)
+    if not raw then          -- no raw stroke kept: smooth what is there, inside the white box
+        local b = get_box(take)
+        if not b or b.flat or S.smooth_amt <= 0 then
+            S.status = (b and b.flat) and "smooth: the box has no curve in it" or (S.smooth_amt <= 0 and "smooth: set the Smoothing slider above 0" or "smooth: no box")
+            return
+        end
+        local bends = {}
+        for _, p in ipairs(b.pts) do bends[#bends + 1] = { f = (p.ppq - b.lo) / (b.hi - b.lo), value = p.value } end
+        local sm = C.smooth_bends(bends, S.smooth_amt / 100)
+        local evs = {}
+        for _, p in ipairs(sm) do
+            local ppq = math.floor(b.lo + p.f * (b.hi - b.lo) + 0.5)
+            if #evs > 0 and evs[#evs].ppq >= ppq then evs[#evs].value = p.value else evs[#evs + 1] = { ppq = ppq, value = p.value } end
+        end
+        local out = limited(take, n, evs, { b.lo, b.hi }, true)
+        local ch = out and write_curve(take, n, out, "smooth box", false)
+        written = nil
+        S.status = ch and string.format("smoothed the curve inside the box (%d%%); no raw stroke was kept, so this is from the curve as it is", S.smooth_amt) or (S.lim_note or "nothing to change here")
+        return
+    end
+    local box = S.show_box and boxes[bkey(take, n)] or nil
+    if box and box.lo then            -- inside the white box only: that stretch gets the slider's smoothing, the rest stays as it was
+        local segs = {}
+        for _, sg in ipairs(raw.segs) do
+            if sg.hi < box.lo or sg.lo > box.hi then segs[#segs + 1] = sg end          -- an older stretch that the new one does not touch
+        end
+        segs[#segs + 1] = { lo = box.lo, hi = box.hi, amt = S.smooth_amt }
+        raw.segs = segs
+    else                              -- no box: the whole curve
+        raw.base, raw.segs = S.smooth_amt, {}
+    end
+    local events = raw_events(raw, n)
+    local ch = write_curve(take, n, events, "redo from the raw stroke", true)
+    if not ch then S.status = "refused: no free member channel (2-16) left in this take"; return end
+    written = nil
+    local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
+    pers_set(take, "raw", vib_key(take, n), { hash = hashstr(C.serialize(note_bends(take, moved, ch))), raw = raw })
+    S.raw_key = nil
+    S.status = string.format("redone from the raw stroke: %d bends, smoothing %d%%%s", #events, S.smooth_amt, box and box.lo and " inside the box" or " everywhere")
 end
 
 -- ---------- overlay ----------
@@ -1438,6 +1541,14 @@ local function frame()
     if tg and not toggle_was then S.show_box = not S.show_box end
     toggle_was = tg
     local cur_box = S.show_box and get_box(st.take) or nil
+    do          -- is a raw Freehand stroke kept for the selected note?
+        local key = tostring(cache.hash) .. ":" .. S.range
+        local sn = sel_note(st.take)
+        if sn then
+            key = key .. ":" .. sn.s .. ":" .. sn.pitch
+            if S.raw_key ~= key then S.raw_key = key; S.raw_state = raw_for(st.take, sn) and "raw stroke kept" or "no raw stroke kept" end
+        else S.raw_key = nil; S.raw_state = "" end
+    end
     if pend and (not cur_box or pend.key ~= bkey(st.take, cur_box.note) or (pend.hash ~= cache.hash and not stroke)) then
         pend = nil
         S.status = "box edit dropped (the note or its MIDI changed)"
@@ -1454,6 +1565,8 @@ local function frame()
             if cur_box and not stroke then pend = nil; flat_box(st.take, cur_box) else S.status = "Flat: no box (select exactly one note)" end
         elseif cmd == "apply_box" then
             if pend and not stroke then apply_pend(st.take) else S.status = "Apply arrived, but no box edit is waiting (add a dot first)" end
+        elseif cmd == "redo_raw" then
+            if not stroke then redo_raw(st.take) end
         elseif cmd == "cancel_box" then
             if pend then pend = nil; S.status = "box edit cancelled" else S.status = "Cancel arrived, but no box edit is waiting" end
         else
@@ -1714,6 +1827,10 @@ local function frame()
                 goto done
             end
             written = { note = n, events = written_events(st.take, n, ch, events[1] and events[1].ppq), t = reaper.time_precise(), hash = cache.hash }
+            if stroke.tool == 1 then
+                if lead and #stroke.pts >= 2 then raw_store(st.take, n, ch, stroke.pts, mapper, view.rowHeight)       -- keep the raw stroke: the clay
+                else pers_set(st.take, "raw", vib_key(st.take, n), nil) end
+            end
             if vstore then
                 local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
                 pers_set(st.take, "vib", vib_key(st.take, n), { base = stroke.base, hash = hashstr(C.serialize(note_bends(st.take, moved, ch))) })
@@ -1830,6 +1947,9 @@ local function gui()
         reaper.ImGui_Text(ctx, string.format("editor time base: %s (%s)", tostring(S.tb), S.tb and (C.beats({ timebase = S.tb }) and "beats" or "seconds") or "?"))
         reaper.ImGui_Text(ctx, string.format("last write %.0f ms; preview refresh %.0f ms; vibrato preview %.0f ms (%d CC events in the take)\nwrite parts: delete %.0f, find reset %.0f, insert %.0f, sort %.0f, shapes %.0f ms", S.t_write or 0, S.t_cache or 0, S.t_prev or 0, S.n_events or 0, S.t_del or 0, S.t_ins0 or 0, S.t_ins or 0, S.t_sort or 0, S.t_shape or 0))
         reaper.ImGui_Text(ctx, "Shift+Ctrl+Win: draw, and only the stretch you draw over is replaced.")
+        if reaper.ImGui_Button(ctx, "Redo with the Smoothing slider") then reaper.SetExtState("MPEcreator", "cmd", "redo_raw", false) end
+        reaper.ImGui_SameLine(ctx)
+        reaper.ImGui_TextDisabled(ctx, S.raw_state or "")
         reaper.ImGui_Text(ctx, S.lim_note or "")
         reaper.ImGui_Text(ctx, S.status)
         reaper.ImGui_End(ctx)

@@ -853,5 +853,110 @@ local early = true
 for _, c in ipairs(ccs_on(W.notes[1].ch)) do if c.ppq < 0 then early = false end end
 check(early, "nothing is written before the start of the note")
 
+
+-- (22) the raw Freehand stroke is kept in the take; "Redo with the Smoothing slider" makes the curve again from it
+W.ccs = {}
+W.notes = { { s = 0, e = 900, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_smooth = 0; want_limit = false; step(8)
+mouse(px(300), py(60), SHIFTWIN | 4); step(); mouse(px(300), py(60), 0); step()        -- a Ctrl click: the default box (earlier tests left one)
+mouse(px(60), py(60), SHIFTWIN); step()
+for i = 1, 40 do mouse(px(60 + i * 20), py(60) - 30 * ((i % 2 == 0) and 1 or -1), SHIFTWIN); step() end     -- a jagged stroke
+mouse(px(860), py(60), 0); step(8)
+local function roughness()
+    local r, prev = 0, nil
+    for _, c in ipairs(ccs_on(W.notes[1].ch)) do
+        local v = (c.m2 | (c.m3 << 7))
+        if prev then r = math.max(r, math.abs(v - prev)) end
+        prev = v
+    end
+    return r
+end
+local rough0 = roughness()
+check(rough0 > 300, "setup: a jagged stroke (roughness " .. rough0 .. ")")
+check((TAKE_EXT["P_EXT:MPEcreator_memory"] or ""):find("raw~", 1, true) ~= nil, "the raw stroke is stored in the take (" .. tostring(TAKE_EXT["P_EXT:MPEcreator_memory"]):sub(1, 80) .. ")")
+MPECREATOR_TEST.forget(); step(3)                                                 -- as after a restart: only the take remembers
+want_smooth = 80; step()
+reaper.SetExtState("MPEcreator", "cmd", "redo_raw", false); step(8)
+local rough1 = roughness()
+check(rough1 < rough0 * 0.6, "redo with Smoothing 80% makes it smoother (" .. rough0 .. " -> " .. rough1 .. ")")
+want_smooth = 0; step()
+reaper.SetExtState("MPEcreator", "cmd", "redo_raw", false); step(8)
+check(roughness() > rough1 * 1.5, "and redo with Smoothing 0 brings the jagged stroke back (" .. rough1 .. " -> " .. roughness() .. ")")
+-- a native edit of the curve drops the raw stroke: redo then smooths the curve as it is, inside the box
+W.ccs[#W.ccs + 1] = { msg = 0xE0, ch = 1, ppq = 450, m2 = 0, m3 = 100 }
+table.sort(W.ccs, function(a, b) return a.ppq < b.ppq end)
+step(3)
+want_smooth = 80; step()
+local rough_native = roughness()
+reaper.SetExtState("MPEcreator", "cmd", "redo_raw", false); step(8)
+check(roughness() < rough_native * 0.7, "after a native edit, Redo smooths the curve as it is (" .. rough_native .. " -> " .. roughness() .. ")")
+want_smooth = 0; step()
+
+-- (22b) a box made BEFORE drawing: no raw stroke is kept, Redo still smooths the line inside the box
+W.ccs = {}
+W.notes = { { s = 0, e = 900, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_smooth = 0; step(8)
+mouse(px(100), py(60), SHIFTWIN | 4); step()
+for i = 1, 8 do mouse(px(100 + i * 70), py(60), SHIFTWIN | 4); step() end
+mouse(px(660), py(60), 0); step(3)
+mouse(px(60), py(60), SHIFTWIN); step()
+for i = 1, 40 do mouse(px(60 + i * 20), py(60) - 30 * ((i % 2 == 0) and 1 or -1), SHIFTWIN); step() end
+mouse(px(860), py(60), 0); step(8)
+local function rb(a, b)
+    local r, prev = 0, nil
+    for _, c in ipairs(ccs_on(W.notes[1].ch)) do
+        if c.ppq >= a and c.ppq <= b then
+            local v = (c.m2 | (c.m3 << 7))
+            if prev then r = math.max(r, math.abs(v - prev)) end
+            prev = v
+        end
+    end
+    return r
+end
+local bi0, bo0 = rb(150, 550), rb(700, 850)
+check(bi0 > 300, "setup: a jagged line drawn inside a box (" .. bi0 .. ")")
+want_smooth = 80; step()
+reaper.SetExtState("MPEcreator", "cmd", "redo_raw", false); step(8)
+check(rb(150, 550) < bi0 * 0.6, "Redo smooths the line inside the box (" .. bi0 .. " -> " .. rb(150, 550) .. ")")
+check(rb(700, 850) == bo0, "...and not outside it (" .. bo0 .. " -> " .. rb(700, 850) .. ")")
+want_smooth = 0; step()
+
+-- (23) Redo inside the white box: only that stretch gets the slider's smoothing, the rest keeps its own; and it works again and again
+W.ccs = {}
+W.notes = { { s = 0, e = 900, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_smooth = 0; want_limit = false; step(8)
+mouse(px(300), py(60), SHIFTWIN | 4); step(); mouse(px(300), py(60), 0); step()
+mouse(px(60), py(60), SHIFTWIN); step()
+for i = 1, 40 do mouse(px(60 + i * 20), py(60) - 30 * ((i % 2 == 0) and 1 or -1), SHIFTWIN); step() end
+mouse(px(860), py(60), 0); step(8)
+local function rough_between(a, b)
+    local r, prev = 0, nil
+    for _, c in ipairs(ccs_on(W.notes[1].ch)) do
+        if c.ppq >= a and c.ppq <= b then
+            local v = (c.m2 | (c.m3 << 7))
+            if prev then r = math.max(r, math.abs(v - prev)) end
+            prev = v
+        end
+    end
+    return r
+end
+local in0, out0r = rough_between(330, 570), rough_between(650, 850)
+check(in0 > 300 and out0r > 300, "setup: a jagged stroke everywhere (" .. in0 .. ", " .. out0r .. ")")
+mouse(px(300), py(60), SHIFTWIN | 4); step()
+for i = 1, 8 do mouse(px(300 + i * 40), py(60), SHIFTWIN | 4); step() end
+mouse(px(620), py(60), 0); step(3)                                         -- the box over ticks 300..620
+want_smooth = 90; step()
+reaper.SetExtState("MPEcreator", "cmd", "redo_raw", false); step(8)
+local in1, out1r = rough_between(330, 570), rough_between(700, 850)
+check(in1 < in0 * 0.6, "inside the box the stroke is smoother (" .. in0 .. " -> " .. in1 .. ")")
+check(out1r > out0r * 0.8, "outside the box it is as it was (" .. out0r .. " -> " .. out1r .. ")")
+want_smooth = 20; step()
+reaper.SetExtState("MPEcreator", "cmd", "redo_raw", false); step(8)
+local rec = TAKE_EXT["P_EXT:MPEcreator_memory"] or ""
+check(rec:find(",20;", 1, true) and not rec:find(",90;", 1, true), "a second redo replaces the stretch's smoothing in the take (" .. rec:sub(1, 60) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "redo_raw", false); step(8)
+check((TAKE_EXT["P_EXT:MPEcreator_memory"] or ""):find("raw~", 1, true) ~= nil, "...and the raw stroke is still there after the third redo")
+want_smooth = 0; step()
+
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

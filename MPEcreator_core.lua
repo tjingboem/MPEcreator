@@ -137,6 +137,39 @@ function M.smooth_masked(bends, amount)
     return out
 end
 
+-- value of a bend list { {f, value} } at f (linear between, flat outside)
+function M.bends_at(b, f)
+    local n = #b
+    if n == 0 then return 8192 end
+    if f <= b[1].f then return b[1].value end
+    if f >= b[n].f then return b[n].value end
+    local lo, hi = 1, n
+    while hi - lo > 1 do local mid = (lo + hi) // 2; if b[mid].f <= f then lo = mid else hi = mid end end
+    local x, y = b[lo], b[hi]
+    if y.f == x.f then return y.value end
+    return x.value + (y.value - x.value) * (f - x.f) / (y.f - x.f)
+end
+-- b0 everywhere, b1 between f_lo and f_hi, crossfaded over `edge` (in f) on both sides of that stretch. Both lists are evaluated at every f of both.
+function M.bends_blend(b0, b1, f_lo, f_hi, edge)
+    local fs, seen = {}, {}
+    local function add(f) if not seen[f] then seen[f] = true; fs[#fs + 1] = f end end
+    for _, b in ipairs(b0) do add(b.f) end
+    for _, b in ipairs(b1) do if b.f >= f_lo - edge and b.f <= f_hi + edge then add(b.f) end end
+    add(f_lo); add(f_hi)
+    table.sort(fs)
+    local out = {}
+    for _, f in ipairs(fs) do
+        local w
+        if f >= f_lo and f <= f_hi then w = 1
+        elseif edge > 0 and f < f_lo and f > f_lo - edge then w = (f - (f_lo - edge)) / edge
+        elseif edge > 0 and f > f_hi and f < f_hi + edge then w = 1 - (f - f_hi) / edge
+        else w = 0 end
+        local v0 = M.bends_at(b0, f)
+        out[#out + 1] = { f = f, value = math.floor(v0 + (M.bends_at(b1, f) - v0) * w + 0.5) }
+    end
+    return out
+end
+
 -- A stroke (points {x, y} in pixels) -> { {f, value}, ... } with f from 0 to 1 over the note. Going back over earlier time repaints that
 -- stretch with the newest stroke. The first and last value extend to the note's ends.
 function M.stroke_to_bends(points, x_left, x_right, baseline_y, row_height, smoothing, alt_only, tail)
