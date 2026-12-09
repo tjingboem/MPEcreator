@@ -781,7 +781,8 @@ local function box_for(take, note)
     local A = math.max(At, Ab)
     local flat = A <= 8
     local Amin = 8192 / C.RANGE                      -- one row each side of the pitch line
-    if flat then At, Ab = (b and (b.At or b.A)) or Amin, (b and (b.Ab or b.A)) or Amin end
+    if flat then At, Ab = (b and (b.At or b.A)) or Amin, (b and (b.Ab or b.A)) or Amin
+    elseif b then At, Ab = math.max(At, b.At or 0), math.max(Ab, b.Ab or 0) end          -- room above / below the curve, set by hand (Ctrl on a handle)
     At, Ab = math.max(At, Amin), math.max(Ab, Amin)
     return { note = note, ch = ch, lo = lo, hi = hi, A = math.max(At, Ab), At = At, Ab = Ab, pts = pts, flat = flat, lim = lim, floor = floor }
 end
@@ -1793,12 +1794,20 @@ local function frame()
             S.status = "unknown command: " .. cmd
         end
     end
-    local bh = cur_box and gesture and not stroke and inside and not S.bypass and not btn and box_hit(mapper, cur_box, rx, ry) or nil
+    local bh = cur_box and gesture and not stroke and inside and not btn and box_hit(mapper, cur_box, rx, ry) or nil
+    if S.bypass and bh and not (bh.kind == "edge" and not bh.line) then bh = nil end          -- Ctrl: only the edge handles (they move the box alone)
 
     local preview = nil
     if gesture and S.snap then refresh_cache(st.take) end        -- the corners of all notes, read once per change of the take
     if bh and pstroke and not cur_box.flat then
         S.status = "a stroke is waiting: Apply or Cancel it first"
+    elseif bh and S.bypass then
+        if pend and not cur_box.flat then
+            S.status = "a box edit waits: Apply or Cancel it first"
+        else
+            stroke = { tool = 5, kind = "boxedge", edge = bh, box = cur_box, note = cur_box.note, pts = {}, x0 = rx, y0 = ry, bypass = true }
+            S.status = "box edge: only the box moves, the curve stays (Ctrl)"
+        end
     elseif bh then
         local alt = (state & 16) ~= 0
         local now = reaper.time_precise()
@@ -1887,6 +1896,23 @@ local function frame()
             end
         elseif stroke.tool == 5 and stroke.kind == "none" then
             -- nothing to drag
+        elseif stroke.tool == 5 and stroke.kind == "boxedge" then
+            -- Ctrl on an edge handle: only the box (the universe of the edits) changes; the curve is not touched
+            local b, e = stroke.box, stroke.edge
+            local key = bkey(st.take, b.note)
+            local c = boxes[key]
+            local nb = { lo = c and c.lo or b.lo, hi = c and c.hi or b.hi, At = c and c.At, Ab = c and c.Ab }
+            local here = math.floor(mapper.ppq(rxx))
+            if e.x == "l" then nb.lo = math.max(b.floor, math.min(here, nb.hi - 20))
+            elseif e.x == "r" then nb.hi = math.min(b.lim, math.max(here, nb.lo + 20)) end
+            if e.y then
+                local rh = mapper.view.rowHeight
+                local cm = mapper.y(b.note.pitch)
+                local want = math.max(8192 / C.RANGE, ((e.y == "t" and (cm - ryy) or (ryy - cm)) / (rh * C.RANGE)) * 8192)
+                if e.y == "t" then nb.At = want else nb.Ab = want end
+            end
+            boxes[key] = nb
+            S.status = string.format("box: %d to %d ticks (the curve stays)", nb.lo, nb.hi)
         elseif stroke.tool == 5 then
             -- an edge handle: one handle changes one thing (that edge in time, or that side in height); with Alt (read at the press) both together
             local P = pend
@@ -1954,6 +1980,9 @@ local function frame()
                 S.status = string.format("vibrato envelope: %d points, rate %.1f Hz", #stroke.pts, S.vib.rate)
             end
         end
+    elseif stroke and not gesture and stroke.tool == 5 and stroke.kind == "boxedge" then
+        stroke = nil
+        S.status = "box set: tools now work inside it"
     elseif stroke and not gesture and stroke.tool == 5 then
         local b, p = stroke.box, stroke.p
         if pend and pend.b.flat and #pend.dots == 0 then

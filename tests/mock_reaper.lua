@@ -1215,5 +1215,33 @@ check(MPECREATOR_TEST.pstroke() == nil, "a stroke outside the box does not wait"
 MPECREATOR_TEST.write_now(true)
 end
 
+
+do
+-- (30) Ctrl on an edge handle moves only the box, the curve stays
+W.ccs = {}
+W.notes = { { s = 500, e = 1400, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; step(8)
+mouse(px(600), py(60), SHIFTWIN); step()
+for i = 1, 10 do mouse(px(600 + i * 60), py(60) - 25, SHIFTWIN); step() end
+mouse(px(1200), py(60) - 25, 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local c0 = #ccs_on(1)
+local fz0, lz0 = first_nonneutral(), last_nonneutral()
+local bz = MPECREATOR_TEST.box()
+local ymid = py(60)
+mouse(px(bz.hi) + 14, ymid, SHIFTWIN | 4); step(); mouse(px(bz.hi) + 60, ymid, SHIFTWIN | 4); step(); mouse(px(bz.hi) + 100, ymid, SHIFTWIN | 4); step()
+mouse(px(bz.hi) + 100, ymid, 0); step(8)
+local bz1 = MPECREATOR_TEST.box()
+check(bz1 and bz1.hi > bz.hi + 30, "Ctrl on the right handle moves the end of the box (" .. bz.hi .. " -> " .. tostring(bz1 and bz1.hi) .. ")")
+check(#ccs_on(1) == c0 and first_nonneutral() == fz0 and last_nonneutral() == lz0, "...and the curve is not touched")
+check(MPECREATOR_TEST.pend() == nil, "...and nothing waits")
+local hz = bz1.At / 8192 * 48 * ROWH
+local xm = px((bz1.lo + bz1.hi) / 2)
+mouse(xm, ymid - hz - 14, SHIFTWIN | 4); step(); mouse(xm, ymid - hz * 2 - 14, SHIFTWIN | 4); step(); mouse(xm, ymid - hz * 3 - 14, SHIFTWIN | 4); step()
+mouse(xm, ymid - hz * 3 - 14, 0); step(8)
+local bz2 = MPECREATOR_TEST.box()
+check(bz2 and bz2.At > bz1.At * 1.5 and #ccs_on(1) == c0, "Ctrl on the top handle gives the box more room above (" .. bz1.At .. " -> " .. tostring(bz2 and bz2.At) .. ")")
+end
+
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)
