@@ -1626,7 +1626,8 @@ local function frame()
                 stroke = { tool = 5, kind = "dot", i = #pend.dots, note = nb, pts = {}, x0 = rx, y0 = ry }
                 S.status = "dot added: drag it (up/down = amplitude, sideways = time)"
             else
-                stroke = { tool = 5, kind = "edge", edge = bh, box = pend and pend.b or cur_box, note = nb, pts = {}, x0 = rx, y0 = ry }
+                pend = pend or new_pend(st.take, cur_box)          -- every box edit waits for Apply (or Cancel)
+                stroke = { tool = 5, kind = "edge", edge = bh, box = pend.b, note = nb, pts = {}, x0 = rx, y0 = ry }
                 S.status = string.format("box of note %d (pitch %d, channel %d): drag an edge", nb.idx, nb.pitch, cur_box.ch + 1)
             end
         end
@@ -1695,7 +1696,8 @@ local function frame()
             if e.x == "r" then hi2 = math.min(b.lim, math.max(math.floor(mapper.ppq(rxx)) - sdt, b.lo + 20)) end
             if e.y then
                 local hpx = b.A / 8192 * C.RANGE * mapper.view.rowHeight
-                ky = math.max(0.05, math.min(8, math.abs(ryy - mapper.y(b.note.pitch)) / hpx))
+                local dvpx = (pend and pend.dv or 0) / 8192 * C.RANGE * mapper.view.rowHeight        -- a waiting shift moves the middle of the box
+                ky = math.max(0.05, math.min(8, math.abs(ryy - (mapper.y(b.note.pitch) - dvpx)) / hpx))
             end
             stroke.p = { lo2 = lo2, hi2 = hi2, ky = ky }
             local tnow = reaper.time_precise()
@@ -1746,7 +1748,8 @@ local function frame()
     elseif stroke and not gesture and stroke.tool == 5 then
         local b, p = stroke.box, stroke.p
         if pend then
-            S.status = "box waiting: Apply or Cancel (buttons above the box)"
+            pend_preview(st.take, pend)
+            S.status = "box waiting: Apply or Cancel (buttons at the top left of the roll)"
             p = nil
         end
         if p and (p.lo2 ~= b.lo or p.hi2 ~= b.hi or math.abs(p.ky - 1) > 0.01) then

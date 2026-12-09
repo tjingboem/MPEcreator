@@ -730,6 +730,9 @@ mouse(xm, cy - hpx, SHIFTWIN); step()                       -- the top edge
 mouse(xm, cy - hpx * 1.5, SHIFTWIN); step()
 mouse(xm, cy - hpx * 2, SHIFTWIN); step()
 mouse(xm, cy - hpx * 2, 0); step(8)
+check(maxdev() == dev0, "an edge drag waits for Apply: nothing is written yet")
+check(MPECREATOR_TEST.pend() ~= nil, "...and the edit is waiting (Apply and Cancel show)")
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 local dev1 = maxdev()
 check(dev1 > dev0 * 1.8 and dev1 < dev0 * 2.2, "dragging the top edge up doubles the amplitude (" .. dev0 .. " -> " .. dev1 .. ")")
 -- the right edge: twice as wide in time
@@ -739,6 +742,7 @@ mouse(px(hi0) + 14, cy, SHIFTWIN); step()                       -- the square ha
 mouse(px(hi0 * 1.5) + 14, cy, SHIFTWIN); step()
 mouse(px(hi0 * 2) + 14, cy, SHIFTWIN); step()
 mouse(px(hi0 * 2) + 14, cy, 0); step(3)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 check(lastbend() >= hi0 * 1.9, "dragging the right edge makes the curve twice as long (" .. hi0 .. " -> " .. lastbend() .. ")")
 -- Win+Alt click hides the box and shows it again
 mouse(px(300), py(70), 1 | 16 | 32); step(); mouse(px(300), py(70), 0); step(3)
