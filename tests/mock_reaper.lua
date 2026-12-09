@@ -100,7 +100,7 @@ R.ImGui_RadioButton = function(_, label, on)
     if label == "Freehand" and want_tool == 1 and not on then return true end
     if label == "Reset to Flat" and want_tool == 2 and not on then return true end
     if label == "Vibrato" and want_tool == 3 and not on then return true end
-    if label == "Smooth" and want_tool == 4 and not on then return true end
+    if label == "Points" and want_tool == 4 and not on then return true end
     return false
 end
 R.ImGui_Begin = function() return true, true end

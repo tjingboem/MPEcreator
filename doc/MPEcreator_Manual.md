@@ -11,7 +11,7 @@ MPEcreator is a script for REAPER. It was written and tried on **Linux** with KD
 - **Freehand**: draw the curve with the mouse, with an optional smoothing.
 - **Reset to Flat**: remove all the bends of a note, with its release tail.
 - **Vibrato**: add a natural vibrato to a note.
-- **Smooth**: a curve with handles, which you move, bend, add and delete.
+- **Points** (formerly Smooth): a curve with handles, which you move, bend, add and delete.
 
 You can change a whole note, a part of a note given by REAPER's time selection, or only the stretch you draw over. All of it is one undo step per edit.
 
@@ -56,7 +56,7 @@ A curve is measured in piano roll rows from the middle of the note: **one row up
 
 The window has three tabs and a status area. **Tools** holds what you use while you work. **Settings** holds what you set once. **Help** has the key summary and the lines for finding problems. The **On** tick at the top and the status lines at the bottom are always there.
 
-- **Tools tab:** the tool (Freehand, Reset to Flat, Vibrato, Smooth) with the settings of the chosen tool (Smoothing, Depth, Rate, Weaker step, Straight segments), the tick "Show the box of the selected note" and "Back to the default box".
+- **Tools tab:** the tool (Freehand, Reset to Flat, Vibrato, Points) with the settings of the chosen tool (Smoothing, Depth, Rate, Weaker step, Straight segments), the tick "Show the box of the selected note" and "Back to the default box".
 - **Settings tab:** the keys for the mouse gestures (the modifier), what is shown, behaviour (snap, time selection, channels), pitch bend range, release and Min ticks, and the Offset X and Y of the overlay.
 - **Help tab:** the key summary and the diagnostic lines (mouse state, time base, write times).
 
@@ -64,7 +64,7 @@ In detail:
 
 - **On.** Switches MPEcreator on and off. When it is off the layer is removed and the MIDI editor works as before.
 - **The modifier.** Ctrl+Alt, Win key or Shift+Win. Shift+Win is the default. See The modifier keys.
-- **The tool.** Freehand, Reset to Flat, Vibrato or Smooth. The settings of the chosen tool appear below.
+- **The tool.** Freehand, Reset to Flat, Vibrato or Points. The settings of the chosen tool appear below.
 - **Snap to the corners of the notes, Snap distance (px).** See Snapping to the corners of the notes.
 - **Show all curves (faint).** The grey preview of every curve.
 - **Yellow line for the selected notes.** Shows the full curve of each selected note in yellow (up to 40 notes). Untick it if you only want the yellow line after an edit.
@@ -122,9 +122,9 @@ The last half cycle of every vibrato falls to zero depth, so the pitch ends on t
 
 Vibrato is added on top of the curve that the note already has. Making vibrato again over the same stretch replaces the earlier vibrato and keeps the curve under it. The take remembers that curve (inside the take, saved with the project), so you can change the vibrato again after closing REAPER. The memory is used only while the note's bends are still exactly what MPEcreator wrote; after a native edit, an existing vibrato counts as the curve of the note.
 
-### Smooth
+### Points
 
-**Switching to Smooth mode** turns the curve inside the white box of the selected note into handles at once, so you can start dragging them without a first click. The white box is the universe: the handles exist only inside it, from its start to its end (the first and last handle sit on the box edges), and an edit changes only that stretch. Make the box smaller first (Shift+Win+Ctrl on its handles) to work on one part. A note with an empty box has nothing to turn into handles; a click on a note still shows the handles of the whole note.
+**Switching to Points mode** turns the curve inside the white box of the selected note into handles at once, so you can start dragging them without a first click. The white box is the universe: the handles exist only inside it, from its start to its end (the first and last handle sit on the box edges), and an edit changes only that stretch. Make the box smaller first (Shift+Win+Ctrl on its handles) to work on one part. A note with an empty box has nothing to turn into handles; a click on a note still shows the handles of the whole note.
 
 Click a note to show its **handles**: white squares on the curve, at most 64. They are built from the bends the note already has. A note without a bend gets two handles, one at each end.
 
@@ -166,7 +166,7 @@ Every note in the take offers two **corners**: its start and its end, each at th
 
 This lets one note flow into another. Draw a line that ends on the start corner of the next note, or of a note several notes further on, and the curve ends exactly on that note's pitch at the moment that note starts. The corner of the note you are working on is also a target: at its start and end it is the neutral pitch, so a line can return to neutral exactly there.
 
-- **Where it works.** In Freehand, for every point of the stroke; in Smooth, for a stroke drawn away from the curve and for a handle you drag.
+- **Where it works.** In Freehand, for every point of the stroke; in Points, for a stroke drawn away from the curve and for a handle you drag.
 - **Only the corners near the mouse count.** A note 5 notes away is a target as soon as the mouse is close to its corner. Notes far from the mouse do not pull on the line.
 - **The window** has a checkbox "Snap to the corners of the notes" and a slider "Snap distance (px)", from 1 to 30. With the checkbox off nothing snaps. A smaller distance gives you more freedom close to the notes.
 - Vibrato and Reset to Flat do not use snapping.
@@ -220,7 +220,7 @@ Two keys have the same meaning in all four tools. **Ctrl** makes the box: drag a
 | **Freehand** | draw the curve | drag across: make the box; the next stroke replaces only what is inside it | draw: the line is smoothed (by the slider) | draw: smoothed, only inside the box |
 | **Reset to Flat** | click: all bends and the release tail removed | drag across: make the box; the next click flattens only the box | the same as plain | the same as with Ctrl |
 | **Vibrato** | click: flat vibrato over the box or the note; drag: draw the depth envelope | drag across: make the box; a click gives the default box back | click: weaker vibrato over the box or the note | (the same as with Ctrl) |
-| **Smooth** | click: handles; drag a handle or a segment; drag away to draw; double-click adds a handle | draw: only that stretch is replaced | click on a handle: delete it | the same as with Ctrl |
+| **Points** | click: handles; drag a handle or a segment; drag away to draw; double-click adds a handle | draw: only that stretch is replaced | click on a handle: delete it | the same as with Ctrl |
 
 ## The modifier keys
 
@@ -252,7 +252,7 @@ Every edit is one REAPER undo step: Ctrl+Z takes it back and Ctrl+Shift+Z brings
 - The cyan box must sit on the note. If it does not, move Offset X and Offset Y. In the time view of the editor (View, Time base, Project time) MPEcreator follows the same mapping as in the beats view. The line "editor time base" in the window shows which one it reads.
 - The pitch bend range is the setting of your instrument. MPEcreator cannot read it, so set the same number in the window.
 - The window forgets everything except the pitch bend range when you close it.
-- A dense curve, such as a played-in bend, is simplified when you edit it with Smooth and commit.
+- A dense curve, such as a played-in bend, is simplified when you edit it with Points and commit.
 - Handles that were not drawn with MPEcreator are built from the MIDI and are an approximation.
 - The yellow line shows the whole curve of the note as it is stored: the lead-in before the note, the note itself and the release tail. When you correct a part with a time selection or Shift+Ctrl+Win, the lead-in and the tail stay as they are.
 - A curve before the note start or after its end belongs to that note: it is replaced when you draw the note again. MPEcreator stops it at the previous and the next note on the same channel.

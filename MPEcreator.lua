@@ -1505,9 +1505,10 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             reaper.JS_LICE_FillRect(ov.bm, x - 5, y - 5, 11, 11, fill, 1, "COPY")
         end
         seg(g.x1 - 8, g.cm, g.x1, g.cm); seg(g.x2, g.cm, g.x2 + 8, g.cm)
-        square(g.x1 - 14, g.cm, col); square(g.x2 + 14, g.cm, col)
+        local hcol = 0xFFE0A800          -- the four box handles have the yellow of the written line
+        square(g.x1 - 14, g.cm, hcol); square(g.x2 + 14, g.cm, hcol)
         seg(g.px(0.5), g.top(0.5), g.px(0.5), g.top(0.5) - 8); seg(g.px(0.5), g.bot(0.5), g.px(0.5), g.bot(0.5) + 8)
-        square(g.px(0.5), g.top(0.5) - 14, col); square(g.px(0.5), g.bot(0.5) + 14, col)
+        square(g.px(0.5), g.top(0.5) - 14, hcol); square(g.px(0.5), g.bot(0.5) + 14, hcol)
         if not bv.b.flat and reaper.JS_LICE_FillCircle then          -- the round shift handle in the middle
             local hx, hy = math.floor(g.px(0.5)), math.floor(g.cm)
             reaper.JS_LICE_FillCircle(ov.bm, hx, hy, 8, 0xFF000000, 1, "COPY", true)
@@ -1579,7 +1580,7 @@ local function snap_dots(mapper, x, y, radius)
     return out
 end
 
--- ---------- Smooth tool: handles ----------
+-- ---------- Points tool (formerly Smooth): handles ----------
 local active = nil          -- { take, note, ctl }: the note whose handles are shown
 local last_press = nil
 local function ctl_key(take, note) return note.s .. ":" .. note.pitch end
@@ -1775,7 +1776,7 @@ local function frame()
     if S.tool == 4 and S.enabled and cur_box and not stroke and not cur_box.flat then
         local same_note = active and active.take == st.take and active.note.s == cur_box.note.s and active.note.pitch == cur_box.note.pitch
         local same_range = same_note and active.lo == cur_box.lo and active.hi == cur_box.hi
-        -- Smooth mode: the curve inside the box of the selected note turns into handles at once (a note picked by hand with a click stays)
+        -- Points mode: the curve inside the box of the selected note turns into handles at once (a note picked by hand with a click stays)
         local just_switched = S.tool_prev ~= 4
         if not same_range and (just_switched or not active or active.take ~= st.take or active.auto or same_note) then
             activate(st.take, cur_box.note, cur_box.lo, cur_box.hi)
@@ -2249,7 +2250,7 @@ local function gui()
                 reaper.ImGui_SameLine(ctx)
                 if reaper.ImGui_RadioButton(ctx, "Vibrato", S.tool == 3) then S.tool = 3 end
                 reaper.ImGui_SameLine(ctx)
-                if reaper.ImGui_RadioButton(ctx, "Smooth", S.tool == 4) then S.tool = 4 end
+                if reaper.ImGui_RadioButton(ctx, "Points", S.tool == 4) then S.tool = 4 end
                 reaper.ImGui_Separator(ctx)
                 if S.tool == 1 then
                     local _, sa = reaper.ImGui_SliderInt(ctx, "Smoothing (%)", S.smooth_amt, 0, 100); S.smooth_amt = sa
