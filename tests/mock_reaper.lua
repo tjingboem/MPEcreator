@@ -727,7 +727,7 @@ local dev0 = maxdev()
 local cy = py(60)
 local hpx = bx.A / 8192 * 48 * ROWH
 local xm = px((bx.lo + bx.hi) / 2)
-mouse(xm, cy - hpx, SHIFTWIN); step()                       -- the top edge
+mouse(xm, cy - hpx - 14, SHIFTWIN); step()                       -- the top edge
 mouse(xm, cy - hpx * 1.5, SHIFTWIN); step()
 mouse(xm, cy - hpx * 2, SHIFTWIN); step()
 mouse(xm, cy - hpx * 2, 0); step(8)
@@ -1027,7 +1027,7 @@ bx = MPECREATOR_TEST.box()
 local cyc = py(60)
 local xmid2 = px((bx.lo + bx.hi) / 2)
 local hT = bx.At / 8192 * 48 * ROWH
-mouse(xmid2, cyc - hT, SHIFTWIN); step(); mouse(xmid2, cyc - hT * 1.5, SHIFTWIN); step(); mouse(xmid2, cyc - hT * 2, SHIFTWIN); step()
+mouse(xmid2, cyc - hT - 14, SHIFTWIN); step(); mouse(xmid2, cyc - hT * 1.5, SHIFTWIN); step(); mouse(xmid2, cyc - hT * 2, SHIFTWIN); step()
 mouse(xmid2, cyc - hT * 2, 0); step(3)
 reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 local p1, n1 = posneg()
@@ -1035,7 +1035,7 @@ check(p1 > p0 * 1.8 and math.abs(n1 - n0) < n0 * 0.1 + 10, "the top handle scale
 bx = MPECREATOR_TEST.box()
 local hB = bx.Ab / 8192 * 48 * ROWH
 local xmid3 = px((bx.lo + bx.hi) / 2)
-mouse(xmid3, cyc + hB, SHIFTWIN | 16); step(); mouse(xmid3, cyc + hB * 1.5, SHIFTWIN | 16); step(); mouse(xmid3, cyc + hB * 2, SHIFTWIN | 16); step()
+mouse(xmid3, cyc + hB + 14, SHIFTWIN | 16); step(); mouse(xmid3, cyc + hB * 1.5, SHIFTWIN | 16); step(); mouse(xmid3, cyc + hB * 2, SHIFTWIN | 16); step()
 mouse(xmid3, cyc + hB * 2, 0); step(3)
 reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 local p2, n2 = posneg()
@@ -1141,7 +1141,7 @@ local fb0 = MPECREATOR_TEST.box()
 local fcy = py(60)
 local fhT = fb0.b.At / 8192 * 48 * ROWH
 local fxm = px((fb0.lo + fb0.hi) / 2)
-mouse(fxm, fcy - fhT, SHIFTWIN); step(); mouse(fxm, fcy - fhT * 2, SHIFTWIN); step(); mouse(fxm, fcy - fhT * 3, SHIFTWIN); step()
+mouse(fxm, fcy - fhT - 14, SHIFTWIN); step(); mouse(fxm, fcy - fhT * 2, SHIFTWIN); step(); mouse(fxm, fcy - fhT * 3, SHIFTWIN); step()
 mouse(fxm, fcy - fhT * 3, 0); step(3)
 reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 local fb1 = MPECREATOR_TEST.box()
@@ -1156,9 +1156,9 @@ local g0 = MPECREATOR_TEST.box()
 local gcy = py(60)
 local ghT, ghB = g0.b.At / 8192 * 48 * ROWH, g0.b.Ab / 8192 * 48 * ROWH
 local gxm = px((g0.lo + g0.hi) / 2)
-mouse(gxm, gcy - ghT, SHIFTWIN); step(); mouse(gxm, gcy - ghT * 2, SHIFTWIN); step(); mouse(gxm, gcy - ghT * 2.5, SHIFTWIN); step(); mouse(gxm, gcy - ghT * 2.5, 0); step(3)
+mouse(gxm, gcy - ghT - 14, SHIFTWIN); step(); mouse(gxm, gcy - ghT * 2, SHIFTWIN); step(); mouse(gxm, gcy - ghT * 2.5, SHIFTWIN); step(); mouse(gxm, gcy - ghT * 2.5, 0); step(3)
 local gb = MPECREATOR_TEST.pend()
-mouse(gxm, gcy + ghB, SHIFTWIN); step(); mouse(gxm, gcy + ghB * 2, SHIFTWIN); step(); mouse(gxm, gcy + ghB * 2.5, SHIFTWIN); step(); mouse(gxm, gcy + ghB * 2.5, 0); step(3)
+mouse(gxm, gcy + ghB + 14, SHIFTWIN); step(); mouse(gxm, gcy + ghB * 2, SHIFTWIN); step(); mouse(gxm, gcy + ghB * 2.5, SHIFTWIN); step(); mouse(gxm, gcy + ghB * 2.5, 0); step(3)
 local gcm = gcy
 mouse(px(g0.hi) + 14, gcm, SHIFTWIN); step(); mouse(px(g0.hi) + 60, gcm, SHIFTWIN); step(); mouse(px(g0.hi) + 120, gcm, SHIFTWIN); step(); mouse(px(g0.hi) + 120, gcm, 0); step(8)
 mouse(px(g0.lo) - 14, gcm, SHIFTWIN); step(); mouse(px(g0.lo) - 40, gcm, SHIFTWIN); step(); mouse(px(g0.lo) - 80, gcm, SHIFTWIN); step(); mouse(px(g0.lo) - 80, gcm, 0); step(8)

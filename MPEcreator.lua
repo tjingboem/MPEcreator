@@ -1012,7 +1012,7 @@ local function box_hit(mapper, b, x, y)
     if pend then
         for i, d in ipairs(pend.dots) do
             local dx = g.px(d.t2)
-            local dy = d.side == "t" and g.top(d.t2) or g.bot(d.t2)
+            local dy = d.side == "t" and g.top(d.t2) - 14 or g.bot(d.t2) + 14
             if (x - dx) ^ 2 + (y - dy) ^ 2 <= 100 then return { kind = "dot", i = i } end
         end
     end
@@ -1027,9 +1027,14 @@ local function box_hit(mapper, b, x, y)
     -- the left and right edges are NOT grabbable along their line (a stroke must be able to start at the note start): only their square handles,
     -- which sit 14 px outside the box
     local ex = ((x - (g.x1 - 14)) ^ 2 + (y - g.cm) ^ 2 <= 100 and "l") or ((x - (g.x2 + 14)) ^ 2 + (y - g.cm) ^ 2 <= 100 and "r") or nil
-    local ey = (ytop and math.abs(y - ytop) <= tol and "t") or (ybot and math.abs(y - ybot) <= tol and "b") or nil
-    local on_handle = ey and math.abs(x - g.px(0.5)) <= 10          -- the square in the middle of the edge scales; the rest of the line adds a dot
-    if b.flat and ey and not on_handle then ey = nil end            -- a box without a curve has no dots: its lines are free for drawing
+    -- the top and bottom handles also sit 14 px outside the box (above the top line, below the bottom line), in the middle of the box
+    local hx = g.px(0.5)
+    local ey, on_handle
+    if (x - hx) ^ 2 + (y - (g.top(0.5) - 14)) ^ 2 <= 100 then ey, on_handle = "t", true
+    elseif (x - hx) ^ 2 + (y - (g.bot(0.5) + 14)) ^ 2 <= 100 then ey, on_handle = "b", true
+    elseif not b.flat then          -- the line itself adds a dot; a box without a curve has no dots: its lines are free for drawing
+        ey = (ytop and math.abs(y - ytop) <= tol and "t") or (ybot and math.abs(y - ybot) <= tol and "b") or nil
+    end
     if ex or ey then return { kind = "edge", x = ex, y = ey, line = ey and not on_handle or nil, u2 = u2, g = g } end
 end
 
@@ -1490,7 +1495,8 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
         end
         seg(g.x1 - 8, g.cm, g.x1, g.cm); seg(g.x2, g.cm, g.x2 + 8, g.cm)
         square(g.x1 - 14, g.cm, col); square(g.x2 + 14, g.cm, col)
-        square(g.px(0.5), g.top(0.5), col); square(g.px(0.5), g.bot(0.5), col)
+        seg(g.px(0.5), g.top(0.5), g.px(0.5), g.top(0.5) - 8); seg(g.px(0.5), g.bot(0.5), g.px(0.5), g.bot(0.5) + 8)
+        square(g.px(0.5), g.top(0.5) - 14, col); square(g.px(0.5), g.bot(0.5) + 14, col)
         if not bv.b.flat and reaper.JS_LICE_FillCircle then          -- the round shift handle in the middle
             local hx, hy = math.floor(g.px(0.5)), math.floor(g.cm)
             reaper.JS_LICE_FillCircle(ov.bm, hx, hy, 8, 0xFF000000, 1, "COPY", true)
@@ -1498,7 +1504,11 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             reaper.JS_LICE_FillCircle(ov.bm, hx, hy, 3, 0xFF000000, 1, "COPY", true)
         end
         if bv.P then
-            for _, d in ipairs(bv.P.dots) do square(g.px(d.t2), d.side == "t" and g.top(d.t2) or g.bot(d.t2), 0xFF40C8FF) end
+            for _, d in ipairs(bv.P.dots) do          -- the dots sit 14 px outside their line, like the other handles
+                local dx, dl = g.px(d.t2), d.side == "t" and g.top(d.t2) or g.bot(d.t2)
+                local off = d.side == "t" and -14 or 14
+                seg(dx, dl, dx, dl + off / 14 * 8); square(dx, dl + off, 0xFF40C8FF)
+            end
         end
     end
     if box_view then
