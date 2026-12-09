@@ -1239,27 +1239,55 @@ local function pstroke_result(take)
     end
     return n, out, lead, raw, cb and cb.lo and true or false
 end
-local function pstroke_preview(take)
-    local n, out = pstroke_result(take)
-    pstroke.pre = n and out and { note = n, events = out } or nil
-    pstroke.amt = S.smooth_amt
+-- The waiting stroke is written to the pitch bends at once, so it can be judged in the CC lane and by ear, but it stays green on screen until
+-- Apply. Every new stroke first puts the take back as it was (snapshot) and writes the merged line again; Cancel puts the take back.
+local function take_snapshot(take)
+    local ok, buf = reaper.MIDI_GetAllEvts(take, "")
+    local _, mem = reaper.GetSetMediaItemTakeInfo_String(take, PEXT, "", false)
+    local _, rst = reaper.GetSetMediaItemTakeInfo_String(take, EXT, "", false)
+    return ok and { evs = buf, mem = mem, rst = rst } or nil
 end
-local function apply_stroke(take)
-    local n, out, lead, raw, canvas = pstroke_result(take)
-    if not n or not out then S.status = S.lim_note or "nothing to write"; pstroke = nil; return end
-    local ch = write_curve(take, n, out, "pitch curve", lead)
-    if not ch then S.status = "refused: no free member channel (2-16) left in this take"; return end
+local function restore_snapshot(take, snap)
+    reaper.MIDI_SetAllEvts(take, snap.evs)
+    reaper.GetSetMediaItemTakeInfo_String(take, PEXT, snap.mem, true)
+    reaper.GetSetMediaItemTakeInfo_String(take, EXT, snap.rst, true)
+    reaper.MIDI_Sort(take)
+    refresh_cache(take)
+end
+local function pstroke_trial(take)
+    if pstroke.snap and pstroke.written then restore_snapshot(take, pstroke.snap) end
+    pstroke.written = false
+    pstroke.amt = S.smooth_amt
+    local n, out, lead, raw = pstroke_result(take)
+    if not n or not out then S.status = S.lim_note or "nothing to write"; return false end
+    local ch = write_curve(take, n, out, "pitch curve (stroke waiting)", lead)
+    if not ch then S.status = "refused: no free member channel (2-16) left in this take"; return false end
     local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
     if lead then
         pers_set(take, "raw", vib_key(take, n), { hash = hashstr(C.serialize(note_bends(take, moved, ch))), raw = raw })
     else
         pers_set(take, "raw", vib_key(take, n), nil)
     end
-    if canvas then boxes[bkey(take, n)] = nil end          -- the box now fits the written curve
+    pstroke.written = true
     written = nil
     S.raw_key = nil
+    refresh_cache(take)
+    pstroke.hash = cache.hash
+    return true
+end
+local function apply_stroke(take)
+    local n = find_note(take, pstroke.note)
+    if not (n and pstroke.written) and not pstroke_trial(take) then pstroke = nil; return end
+    n = find_note(take, pstroke.note)
+    local canvas = boxes[bkey(take, n)] and boxes[bkey(take, n)].lo
+    if canvas then boxes[bkey(take, n)] = nil end          -- the box now fits the written curve
+    written = nil
     pstroke = nil
-    S.status = string.format("applied: %d bends; note channel %d -> %d%s", #out, n.ch + 1, ch + 1, ch ~= n.ch and " (moved: overlap)" or "")
+    S.status = "applied: the line is final, the box fits it"
+end
+local function cancel_stroke(take)
+    if pstroke and pstroke.snap and pstroke.written then restore_snapshot(take, pstroke.snap); S.status = "cancelled: the take is as it was" end
+    pstroke = nil
 end
 
 -- ---------- overlay ----------
@@ -1691,7 +1719,7 @@ local function frame()
         pstroke = nil
         S.status = "the waiting stroke was dropped (the note or its MIDI changed)"
     end
-    if pstroke and not stroke and pstroke.amt ~= S.smooth_amt then pstroke_preview(st.take) end        -- the Smoothing slider moved
+    if pstroke and not stroke and pstroke.amt ~= S.smooth_amt then pstroke_trial(st.take) end        -- the Smoothing slider moved
     local btn = cur_box and gesture and not stroke and inside and not S.bypass and button_at(mapper, cur_box, pend, st.w, rx, ry, pstroke ~= nil) or nil
     local btn_cmd = nil
     if btn and not btn_was then btn_cmd = btn.cmd end
@@ -1709,7 +1737,7 @@ local function frame()
         elseif cmd == "redo_raw" or cmd == "smooth_box" then
             if not stroke then redo_raw(st.take) end
         elseif cmd == "cancel_box" then
-            if pstroke or pend then pstroke = nil; pend = nil; S.status = "cancelled" else S.status = "Cancel arrived, but nothing is waiting" end
+            if pstroke or pend then cancel_stroke(st.take); pend = nil; S.status = "cancelled" else S.status = "Cancel arrived, but nothing is waiting" end
         else
             S.status = "unknown command: " .. cmd
         end
@@ -1938,9 +1966,10 @@ local function frame()
                 refresh_cache(st.take)
                 local key = bkey(st.take, n)
                 if pstroke and pstroke.key == key then pstroke.pts = stroke_merge(pstroke.pts, clean)
-                else pstroke = { take = st.take, key = key, hash = cache.hash, note = n, pts = clean } end
-                pstroke_preview(st.take)
-                S.status = "stroke waiting: Apply or Cancel (buttons at the top left of the roll); draw again to redo a stretch"
+                else pstroke = { take = st.take, key = key, hash = cache.hash, note = n, pts = clean, snap = take_snapshot(st.take) } end
+                if pstroke_trial(st.take) then
+                    S.status = "stroke written to the pitch bends, still green: Apply to finish it, Cancel to take it back; draw again to redo a stretch"
+                end
                 stroke = nil
                 goto done
             end
@@ -2065,9 +2094,9 @@ local function frame()
         if written and written.hash ~= cache.hash then written = nil end      -- the MIDI changed since (a note moved by hand): the old yellow line goes
         S.rng = nil
         if show and S.limit then local lo, hi = time_range(st.take, show); if lo then S.rng = { lo, hi } end end
-        draw(st, mapper, show, stroke and (stroke.tool == 1 or stroke.kind == "draw" or (stroke.tool == 3 and not S.bypass and not stroke.weaker)) and stroke.pts or nil, preview or (pend and pend.pre) or (pstroke and pstroke.pre) or written, S.show and faint_curves(st.take, mapper, st.w) or nil,
+        draw(st, mapper, show, stroke and (stroke.tool == 1 or stroke.kind == "draw" or (stroke.tool == 3 and not S.bypass and not stroke.weaker)) and stroke.pts or nil, preview or (pend and pend.pre) or written, S.show and faint_curves(st.take, mapper, st.w) or nil,
              S.tool == 4 and active and active.take == st.take and active or nil,
-             S.show_sel and selected_curves(st.take, stroke and stroke.note) or nil,
+             S.show_sel and selected_curves(st.take, (stroke and stroke.note) or (pstroke and find_note(st.take, pstroke.note))) or nil,
              S.snap and inside and snap_dots(mapper, rx, ry, 50) or nil, stroke and snap_hit or nil)
     end
 end

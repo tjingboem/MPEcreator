@@ -1186,7 +1186,7 @@ end
 stroke_at(600, 800, 20)
 local ps = MPECREATOR_TEST.pstroke()
 check(ps ~= nil and #ps.pts > 3, "a stroke waits (green), points: " .. tostring(ps and #ps.pts))
-check(first_nonneutral() == nil, "nothing is written while the stroke waits")
+check(first_nonneutral() ~= nil and first_nonneutral() >= 550, "the waiting stroke is already in the pitch bends (first bend " .. tostring(first_nonneutral()) .. ")")
 stroke_at(700, 1000, 40)
 ps = MPECREATOR_TEST.pstroke()
 local lo, hi = math.huge, -math.huge
@@ -1200,7 +1200,7 @@ for _, q in ipairs(ps.pts) do if q.ppq > 720 and q.ppq < 780 then check(q.value 
 reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 check(MPECREATOR_TEST.pstroke() == nil, "Apply ends the waiting stroke")
 local fnA, lnA = first_nonneutral(), last_nonneutral()
-check(fnA and fnA >= 550 and lnA and lnA <= 1100, "Apply writes the line (" .. tostring(fnA) .. ".." .. tostring(lnA) .. ")")
+check(fnA and fnA >= 550 and lnA and lnA <= 1100, "Apply keeps the written line (" .. tostring(fnA) .. ".." .. tostring(lnA) .. ")")
 -- Cancel
 W.ccs = {}
 step(8)
