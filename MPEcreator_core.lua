@@ -1,5 +1,5 @@
 --[[
-ReaMPE_core.lua (7 Dec 2026) -- the logic of the ReaMPE Linux prototype that does not need REAPER:
+MPEcreator_core.lua (7 Dec 2026) -- the logic of the MPEcreator that does not need REAPER:
 reading the editor's view from the item chunk, the mapping between screen pixels and PPQ / pitch, turning a drawn stroke into pitch
 bend values, and thinning them to MIDI events. The ideas and the numbers follow reaper-mpe-main (src/view_state.h and src/curve.h);
 this is a fresh Lua version, not a copy of its code.

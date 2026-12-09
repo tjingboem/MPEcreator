@@ -1,6 +1,6 @@
--- plain Lua test of ReaMPE_core.lua:  lua5.4 tests_core.lua
+-- plain Lua test of MPEcreator_core.lua:  lua5.4 tests_core.lua
 package.path = "./?.lua;" .. package.path
-local C = require("ReaMPE_core")
+local C = require("MPEcreator_core")
 local pass, fail = 0, 0
 local function check(ok, name) if ok then pass = pass + 1 else fail = fail + 1; print("FAIL " .. name) end end
 local function near(a, b, e) return math.abs(a - b) <= (e or 1e-9) end

@@ -1,4 +1,4 @@
--- A tiny fake REAPER for running ReaMPE_Linux.lua without REAPER:  lua5.4 tests/mock_reaper.lua
+-- A tiny fake REAPER for running MPEcreator.lua without REAPER:  lua5.4 tests/mock_reaper.lua
 -- (the script's frame logic: all four tools, gesture handling, channel choice, writing). Not a replacement for trying it in REAPER.
 package.path = "./?.lua;" .. package.path
 local R = {}
@@ -90,9 +90,9 @@ local want_smooth = 0
 R.ImGui_SliderInt = function(_, label, v) if label:find("Smoothing") then return true, want_smooth end return false, v end
 R.ImGui_SliderDouble = function(_, _, v) return false, v end
 
-REAMPE_TEST = {}
+MPECREATOR_TEST = {}
 local dir = ""
-local chunkf = assert(loadfile("ReaMPE_Linux.lua"))
+local chunkf = assert(loadfile("MPEcreator.lua"))
 -- expose the script's S table by wrapping package.loaded's core require: the script keeps S local, so we steer it by the window functions
 -- instead: radio buttons are driven by this table
 local want_tool, want_mod = 1, 3
@@ -232,7 +232,7 @@ mouse(px(900), py(60) - 60, 0); step()
 local function val_at_tick(t)
     local ev = {}
     for _, c in ipairs(ccs_on(W.notes[1].ch)) do ev[#ev + 1] = { ppq = c.ppq, value = c.m2 | (c.m3 << 7) } end
-    local C = require("ReaMPE_core")
+    local C = require("MPEcreator_core")
     return C.value_at(ev, t)
 end
 local rising_outside = val_at_tick(700)
@@ -419,7 +419,7 @@ mouse(px(780), py(60) - 40, 0); step()
 local function value_of(t)
     local ev = {}
     for _, c in ipairs(ccs_on(1)) do ev[#ev + 1] = { ppq = c.ppq, value = c.m2 | (c.m3 << 7) } end
-    return require("ReaMPE_core").value_at(ev, t)
+    return require("MPEcreator_core").value_at(ev, t)
 end
 local first_bent
 for _, c in ipairs(ccs_on(1)) do if (c.m2 | (c.m3 << 7)) ~= 8192 and (not first_bent or c.ppq < first_bent) then first_bent = c.ppq end end
@@ -471,7 +471,7 @@ mouse(px(800), py(60), SHIFTWIN); step()
 for i = 1, 6 do mouse(px(800 - i * 50), py(60) - i * 4, SHIFTWIN); step() end          -- left to tick 500, rising
 for i = 1, 10 do mouse(px(500 + i * 80), py(60) - 24 + i * 3, SHIFTWIN); step() end    -- back down through neutral
 mouse(px(1300), py(60) + 6, 0); step()
-local w1 = REAMPE_TEST.written()
+local w1 = MPECREATOR_TEST.written()
 check(w1 and w1.events[1].ppq <= 520, "the yellow line starts at the lead-in after drawing (" .. tostring(w1 and w1.events[1].ppq) .. ")")
 -- now correct a stretch inside the note with a box: the lead-in is not touched but must still be in the yellow line
 mouse(px(900), py(60), SHIFTWIN | 4); step()
@@ -480,7 +480,7 @@ mouse(px(1020), py(60) - 10, 0); step()
 mouse(px(900), py(60), SHIFTWIN); step()
 for i = 1, 6 do mouse(px(900 + i * 20), py(60) - 10, SHIFTWIN); step() end
 mouse(px(1020), py(60) - 10, 0); step()
-local w2 = REAMPE_TEST.written()
+local w2 = MPECREATOR_TEST.written()
 mouse(px(950), py(60), SHIFTWIN | 4); step(); mouse(px(950), py(60), 0); step()          -- a Ctrl click: the default box again
 check(w2 and w2.events[1].ppq <= 520, "after a correction inside a box the yellow line still starts at the lead-in (" .. tostring(w2 and w2.events[1].ppq) .. ")")
 -- and a note without a lead-in does not get one
@@ -490,7 +490,7 @@ step()
 mouse(px(800), py(60), SHIFTWIN); step()
 for i = 1, 8 do mouse(px(800 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
 mouse(px(1120), py(60) - 24, 0); step()
-local w3 = REAMPE_TEST.written()
+local w3 = MPECREATOR_TEST.written()
 check(w3 and w3.events[1].ppq >= 690, "a note without a lead-in shows none (" .. tostring(w3 and w3.events[1].ppq) .. ")")
 
 -- (8) Reset to Flat with Ctrl + a drag: only that stretch becomes flat; a Ctrl click resets the whole note
@@ -522,12 +522,12 @@ mouse(px(100), py(60), SHIFTWIN); step()
 for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
 mouse(px(900), py(60) - 60, 0); step()
 W.notes[1].sel = false; step(8)
-check(#REAMPE_TEST.sel() == 0, "an unselected note shows no yellow line")
+check(#MPECREATOR_TEST.sel() == 0, "an unselected note shows no yellow line")
 W.notes[1].sel = true; step(8)
-local sl = REAMPE_TEST.sel()
+local sl = MPECREATOR_TEST.sel()
 check(#sl == 1 and sl[1].idx == 0 and #sl[1].events > 3, "a selected note with a curve shows its yellow line (" .. #sl .. ")")
 W.notes[2].sel = true; step(8)
-check(#REAMPE_TEST.sel() == 1, "a selected note without bends adds nothing")
+check(#MPECREATOR_TEST.sel() == 1, "a selected note without bends adds nothing")
 W.notes[1].sel = false; W.notes[2].sel = false; step(8)
 
 -- (10) snapping: the end of a line lands exactly on the corner of another note (its start, at its pitch), even if it is several notes away
@@ -601,23 +601,23 @@ step(10)
 check(not neutral_at(2999), "the reset of a deleted note is removed")
 
 -- (13) handles and segment shapes are kept in the take: they come back after the script's own memory is gone
-local rt = REAMPE_TEST.roundtrip({ { f = 0, value = 8192 }, { f = 0.5, value = 9000.5, shape = -300 }, { f = 1, value = 8192 } })
+local rt = MPECREATOR_TEST.roundtrip({ { f = 0, value = 8192 }, { f = 0.5, value = 9000.5, shape = -300 }, { f = 1, value = 8192 } })
 check(rt and #rt == 3 and rt[2].shape == -300 and rt[1].shape == nil and math.abs(rt[2].value - 9000.5) < 0.01, "handles with a segment shape survive encoding")
 W.ccs = {}
 W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false } }
 want_tool = 4; step()
 for i = 0, 10 do mouse(px(40 + i * 80), py(60) - 40 * math.sin(i / 2), SHIFTWIN); step() end
 mouse(px(840), py(60), 0); step()
-local before = REAMPE_TEST.active()
+local before = MPECREATOR_TEST.active()
 local ctl_before = {}
 for i, h in ipairs(before.ctl) do ctl_before[i] = { f = h.f, value = h.value, shape = h.shape } end
-check(#ctl_before >= 2 and (TAKE_EXT["P_EXT:ReaMPE_memory"] or ""):find("ctl~0:60~", 1, true), "the handles were stored in the take")
-REAMPE_TEST.forget()
-local after = REAMPE_TEST.activate(before.take, before.note)
+check(#ctl_before >= 2 and (TAKE_EXT["P_EXT:MPEcreator_memory"] or ""):find("ctl~0:60~", 1, true), "the handles were stored in the take")
+MPECREATOR_TEST.forget()
+local after = MPECREATOR_TEST.activate(before.take, before.note)
 check(#after == #ctl_before and math.abs(after[2].f - ctl_before[2].f) < 1e-4 and math.abs(after[2].value - ctl_before[2].value) < 0.01 and math.abs((after[1].shape or 0) - (ctl_before[1].shape or 0)) < 0.01, "after the memory is cleared the same handles come back from the take (" .. #after .. " vs " .. #ctl_before .. ")")
 W.ccs[#W.ccs + 1] = { ppq = 500, msg = 0xE0, ch = W.notes[1].ch, m2 = 5, m3 = 100 }      -- a native edit: the stored handles no longer fit
 table.sort(W.ccs, function(a, b) return a.ppq < b.ppq end)
-local rebuilt = REAMPE_TEST.activate(before.take, before.note)
+local rebuilt = MPECREATOR_TEST.activate(before.take, before.note)
 check(#rebuilt ~= #ctl_before or math.abs(rebuilt[2].value - ctl_before[2].value) > 0.5 or (rebuilt[1].shape or 0) ~= (ctl_before[1].shape or 0), "after a native change the stored handles are ignored")
 
 -- (14) after a note is moved by hand the old yellow line (the last written curve) goes away
@@ -627,11 +627,11 @@ want_tool = 1; step()
 mouse(px(100), py(60), SHIFTWIN); step()
 for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
 mouse(px(900), py(60) - 60, 0); step()
-check(REAMPE_TEST.written() ~= nil, "the yellow line shows after writing")
+check(MPECREATOR_TEST.written() ~= nil, "the yellow line shows after writing")
 W.notes[1].s, W.notes[1].e = 2000, 2960
 for _, c in ipairs(W.ccs) do c.ppq = c.ppq + 2000 end
 step(10)
-check(REAMPE_TEST.written() == nil, "after the note and its bends are moved the old yellow line is gone")
+check(MPECREATOR_TEST.written() == nil, "after the note and its bends are moved the old yellow line is gone")
 
 -- (15) Vibrato: Shift+Alt+Win click makes the vibrato weaker over the whole note (Alt = the opposite)
 W.ccs = {}
@@ -695,12 +695,12 @@ check(amp_in(0, 300) < 3 and amp_in(1100, 1500) < 3, "nothing outside the drawn 
 W.ccs = {}
 W.notes = { { s = 0, e = 600, ch = 1, pitch = 60, sel = true } }
 want_tool = 1; step(3)
-local bx = REAMPE_TEST.box()
+local bx = MPECREATOR_TEST.box()
 check(bx and bx.lo == 0 and bx.hi >= 590 and bx.hi <= 600, "a selected note has a default box over the note")
 check(bx and bx.A >= 8192 / 48 - 1, "the default box is at least two rows high")
 -- no selection, no box
 W.notes[1].sel = false; step(8)
-check(REAMPE_TEST.box() == nil, "no box when no note is selected")
+check(MPECREATOR_TEST.box() == nil, "no box when no note is selected")
 W.notes[1].sel = true; step(8)
 -- draw a curve, then scale it with the box
 mouse(px(50), py(60), SHIFTWIN); step()
@@ -716,7 +716,7 @@ local function lastbend()          -- the last bent event (the neutral jump afte
     for _, c in ipairs(ccs_on(W.notes[1].ch)) do if math.abs((c.m2 | (c.m3 << 7)) - 8192) > 8 then m = math.max(m, c.ppq) end end
     return m
 end
-bx = REAMPE_TEST.box()
+bx = MPECREATOR_TEST.box()
 check(bx and bx.A > 100, "the box is as high as the curve (" .. tostring(bx and bx.A) .. ")")
 local dev0 = maxdev()
 local cy = py(60)
@@ -729,7 +729,7 @@ mouse(xm, cy - hpx * 2, 0); step(8)
 local dev1 = maxdev()
 check(dev1 > dev0 * 1.8 and dev1 < dev0 * 2.2, "dragging the top edge up doubles the amplitude (" .. dev0 .. " -> " .. dev1 .. ")")
 -- the right edge: twice as wide in time
-bx = REAMPE_TEST.box()
+bx = MPECREATOR_TEST.box()
 local lo0, hi0 = bx.lo, bx.hi
 mouse(px(hi0), cy, SHIFTWIN); step()
 mouse(px(hi0 * 1.5), cy, SHIFTWIN); step()
@@ -738,9 +738,9 @@ mouse(px(hi0 * 2), cy, 0); step(3)
 check(lastbend() >= hi0 * 1.9, "dragging the right edge makes the curve twice as long (" .. hi0 .. " -> " .. lastbend() .. ")")
 -- Win+Alt click hides the box and shows it again
 mouse(px(300), py(70), 1 | 16 | 32); step(); mouse(px(300), py(70), 0); step(3)
-check(REAMPE_TEST.box() == nil, "Win+Alt click hides the box")
+check(MPECREATOR_TEST.box() == nil, "Win+Alt click hides the box")
 mouse(px(300), py(70), 1 | 16 | 32); step(); mouse(px(300), py(70), 0); step(3)
-check(REAMPE_TEST.box() ~= nil, "and shows it again")
+check(MPECREATOR_TEST.box() ~= nil, "and shows it again")
 
 -- (18) the Flat command (the action script behind Ctrl+Delete) makes the content of the box flat
 W.ccs = {}
@@ -750,9 +750,9 @@ mouse(px(50), py(60), SHIFTWIN); step()
 for i = 1, 16 do mouse(px(50 + i * 25), py(60) - i * 3, SHIFTWIN); step() end
 mouse(px(450), py(60) - 48, 0); step(8)
 check(maxdev() > 100, "setup: a curve on the selected note")
-reaper.SetExtState("ReaMPE", "cmd", "flat_box", false); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "flat_box", false); step(8)
 check(maxdev() < 10, "the Flat command makes the box content flat (" .. maxdev() .. ")")
-check(reaper.GetExtState("ReaMPE", "cmd") == "", "the command is taken (cleared)")
+check(reaper.GetExtState("MPEcreator", "cmd") == "", "the command is taken (cleared)")
 
 -- (19) dots on the box edges: a double-click adds one, dragging sets the amplitude there; Apply writes, Cancel drops
 W.ccs = {}
@@ -767,7 +767,7 @@ local function dev_between(a, b)
     return m
 end
 local mid0, out0 = dev_between(300, 600), dev_between(0, 100)
-bx = REAMPE_TEST.box()
+bx = MPECREATOR_TEST.box()
 check(bx and bx.A > 400, "setup: a wavy curve (box height " .. tostring(bx and bx.A) .. ")")
 local cy2 = py(60)
 local hpx2 = bx.A / 8192 * 48 * ROWH
@@ -777,22 +777,22 @@ mouse(xdot, cy2 - hpx2, SHIFTWIN); step()                              -- one pr
 mouse(xdot, cy2 - hpx2 * 1.8, SHIFTWIN); step()
 mouse(xdot, cy2 - hpx2 * 2.5, SHIFTWIN); step()
 mouse(xdot, cy2 - hpx2 * 2.5, 0); step(3)
-local P = REAMPE_TEST.pend()
+local P = MPECREATOR_TEST.pend()
 check(P and #P.dots == 1 and P.dots[1].side == "t" and math.abs(P.dots[1].k - 2.5) < 0.2, "a press on the top line adds a dot that can be dragged (k " .. tostring(P and P.dots[1] and P.dots[1].k) .. ")")
 check(dev_between(300, 600) == mid0, "nothing is written while the edit waits")
-reaper.SetExtState("ReaMPE", "cmd", "apply_box", false); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 local mid1, out1 = dev_between(300, 600), dev_between(0, 100)
 check(mid1 > mid0 * 1.5, "Apply: the part under the dot is stronger (" .. mid0 .. " -> " .. mid1 .. ")")
 check(out1 < out0 * 1.45, "...and the ends hardly change (" .. out0 .. " -> " .. out1 .. ")")
-check(REAMPE_TEST.pend() == nil, "the waiting edit is gone after Apply")
+check(MPECREATOR_TEST.pend() == nil, "the waiting edit is gone after Apply")
 -- Cancel
-bx = REAMPE_TEST.box()
+bx = MPECREATOR_TEST.box()
 hpx2 = bx.A / 8192 * 48 * ROWH
 mouse(xdot, cy2 - hpx2, SHIFTWIN); step(); mouse(xdot, cy2 - hpx2 * 0.5, SHIFTWIN); step(); mouse(xdot, cy2 - hpx2 * 0.5, 0); step(3)
-check(REAMPE_TEST.pend() ~= nil, "a second edit is waiting")
+check(MPECREATOR_TEST.pend() ~= nil, "a second edit is waiting")
 local before_cancel = dev_between(300, 600)
-reaper.SetExtState("ReaMPE", "cmd", "cancel_box", false); step(8)
-check(REAMPE_TEST.pend() == nil and dev_between(300, 600) == before_cancel, "Cancel drops the waiting edit and writes nothing")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+check(MPECREATOR_TEST.pend() == nil and dev_between(300, 600) == before_cancel, "Cancel drops the waiting edit and writes nothing")
 
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

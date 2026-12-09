@@ -1,25 +1,25 @@
-# ReaMPE Linux prototype (7 Dec 2026)
+# MPEcreator (7 Dec 2026)
 
 Draw a pitch curve over one note in the MIDI editor: **Ctrl+Alt+left drag** over a note.
 
 1. Preferences > Editing Behavior > Mouse Modifiers > "MIDI piano roll": set Ctrl+Alt+left drag to **No action**.
 2. MIDI editor timebase = Beats.
-3. Run `ReaMPE_Linux.lua` from the Action List. Needs js_ReaScriptAPI and ReaImGui.
+3. Run `MPEcreator.lua` from the Action List. Needs js_ReaScriptAPI and ReaImGui.
 4. The grey dashed box is where the script thinks the note is. If it is off, move Offset X/Y until it fits (report the numbers).
 5. Result: pitch bends (+-48 semitones) on the note's channel (a free channel if another note overlaps), one undo step.
 
-`ReaMPE_core.lua` holds the testable logic (`lua5.4 tests_core.lua`). Mapping ideas follow reaper-mpe-main (not his code).
+`MPEcreator_core.lua` holds the testable logic (`lua5.4 tests_core.lua`). Mapping ideas follow reaper-mpe-main (not his code).
 
 ## Tools (window)
 
-**The box:** select one note and a white box appears around its curve (from the note start to the end of its release, as high as the curve's highest amplitude, at least two rows). Drag its left/right edges to stretch the content in time (the right edge may go into the release), its top/bottom edges to scale the amplitude around the pitch line; the new curve is written when you let go. Win+Alt click shows or hides the box. **Flat**, **Apply** and **Cancel** are buttons at the top edge of the roll (Shift+Win click); `ReaMPE_ApplyBox.lua`, `ReaMPE_CancelBox.lua` and `ReaMPE_FlatBox.lua` are tiny action scripts for the MIDI Editor section if you want shortcuts.
+**The box:** select one note and a white box appears around its curve (from the note start to the end of its release, as high as the curve's highest amplitude, at least two rows). Drag its left/right edges to stretch the content in time (the right edge may go into the release), its top/bottom edges to scale the amplitude around the pitch line; the new curve is written when you let go. Win+Alt click shows or hides the box. **Flat**, **Apply** and **Cancel** are buttons at the top edge of the roll (Shift+Win click); `MPEcreator_ApplyBox.lua`, `MPEcreator_CancelBox.lua` and `MPEcreator_FlatBox.lua` are tiny action scripts for the MIDI Editor section if you want shortcuts.
 
 **Same keys in every tool:** Shift+Win = whole note; Shift+Ctrl+Win drag = make the box over a stretch of the note, and Freehand, Reset to Flat and Vibrato then work only inside it; add Alt = the opposite (Freehand: smoothed, Vibrato: weaker, Smooth: delete a handle, Reset: the same). See the manual for the table.
 
 - **Freehand**: drag over a note to draw its pitch curve. The **Smoothing** slider (0-100%) smooths the stroke while you draw: the smoothed curve shows live in yellow next to your raw green stroke, and the smoothed one is written. It works together with the time selection and Shift+Ctrl+Win. **Hold Alt while drawing to smooth only that stretch** (by the slider, or 50% if the slider is at 0); the rest of the stroke stays raw. Needs the Shift+Win or Win choice (Alt is part of Ctrl+Alt).
 - **Reset to Flat**: click a note to delete all its pitch bends and its release tail (as far as the chain of its bends goes, up to the next note on the channel); one neutral bend goes just before note-on. With a time selection touching the note, only that range is made flat; with Shift+Ctrl+Win, drag across a stretch to flatten only that stretch.
 - **Vibrato**: a sine at the Rate with a depth envelope. Shift+Ctrl+Win drag across a note makes the box cover only that stretch (a click gives the whole note back). Shift+Win click = flat vibrato at the Depth over the box or the note; Shift+Win drag = draw the envelope (the line is the upper edge: height above the note's pitch line = depth, a row = 100 cents; only where you draw). Shift+Alt+Win click = weaker by one step (Weaker step slider). Depth 0-600 cents, Rate 2-10 Hz. The curve under the vibrato is remembered in the take.
-- **Smooth**: click a note to show its handles (white squares; remembered in the take with their segment shapes while the note's bends are as ReaMPE wrote them, otherwise built from the note's bends; at most 64). Drag a handle to move it in pitch and time (the two end handles keep their time). Drag the curve between two handles up/down to bow that segment (it stays between its end values unless it is flat). Double-click the curve to add a handle (keep dragging to place it). Alt-click a handle to delete it (the ends cannot be deleted). Drag away from the curve to draw a new one, which becomes a few handles. Segments are smoothed with a monotone cubic (no overshoot); "Straight segments" joins the handles with straight lines. Needs the Shift+Win or Win choice for Alt-click (Ctrl+Alt cannot).
+- **Smooth**: click a note to show its handles (white squares; remembered in the take with their segment shapes while the note's bends are as MPEcreator wrote them, otherwise built from the note's bends; at most 64). Drag a handle to move it in pitch and time (the two end handles keep their time). Drag the curve between two handles up/down to bow that segment (it stays between its end values unless it is flat). Double-click the curve to add a handle (keep dragging to place it). Alt-click a handle to delete it (the ends cannot be deleted). Drag away from the curve to draw a new one, which becomes a few handles. Segments are smoothed with a monotone cubic (no overshoot); "Straight segments" joins the handles with straight lines. Needs the Shift+Win or Win choice for Alt-click (Ctrl+Alt cannot).
 
 ## Only inside the time selection
 
@@ -53,5 +53,5 @@ The idea (a per-note pitch curve drawn over the piano roll, written as MPE pitch
 
 ## Files
 
-- `ReaMPE_Linux.lua`, `ReaMPE_core.lua`, `tests_core.lua`: the prototype and its core tests; `tests/mock_reaper.lua` runs the script against a fake REAPER (`lua5.4 tests/mock_reaper.lua`).
+- `MPEcreator.lua`, `MPEcreator_core.lua`, `tests_core.lua`: the prototype and its core tests; `tests/mock_reaper.lua` runs the script against a fake REAPER (`lua5.4 tests/mock_reaper.lua`).
 - `checks/`: the two scripts used on 7 Dec 2026 to find out what js_ReaScriptAPI can do on Linux (overlay and polled mouse work; message interception does not).

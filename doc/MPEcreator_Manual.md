@@ -1,12 +1,12 @@
-# ReaMPE
+# MPEcreator
 
-## What ReaMPE does
+## What MPEcreator does
 
-ReaMPE lets you draw the pitch of a single note, right on top of REAPER's own MIDI editor. You hold a key combination, press the left mouse button on a note and drag: the line you draw becomes the pitch curve of that note. Up raises the pitch, down lowers it, and the curve is stored as ordinary MIDI pitch bend. Nothing is added to the project that REAPER cannot play without ReaMPE.
+MPEcreator lets you draw the pitch of a single note, right on top of REAPER's own MIDI editor. You hold a key combination, press the left mouse button on a note and drag: the line you draw becomes the pitch curve of that note. Up raises the pitch, down lowers it, and the curve is stored as ordinary MIDI pitch bend. Nothing is added to the project that REAPER cannot play without MPEcreator.
 
-Every note gets its own pitch bend, because ReaMPE puts each note on its own MIDI channel when needed. This is how MPE (MIDI Polyphonic Expression) works: a chord can have one note gliding up while the others stay still. It needs an instrument that understands per-note pitch bend.
+Every note gets its own pitch bend, because MPEcreator puts each note on its own MIDI channel when needed. This is how MPE (MIDI Polyphonic Expression) works: a chord can have one note gliding up while the others stay still. It needs an instrument that understands per-note pitch bend.
 
-ReaMPE is a script for REAPER on **Linux**. It was written and tried on Linux with KDE. It has these tools:
+MPEcreator is a script for REAPER. It was written and tried on **Linux** with KDE; other systems are not tried yet (see the section on other systems). It was called ReaMPE until 9 December 2026. It has these tools:
 
 - **Freehand**: draw the curve with the mouse, with an optional smoothing.
 - **Reset to Flat**: remove all the bends of a note, with its release tail.
@@ -19,22 +19,22 @@ You can change a whole note, a part of a note given by REAPER's time selection, 
 
 - REAPER, with the **js_ReaScriptAPI** extension and **ReaImGui** (both from ReaPack).
 - The MIDI editor in the standard piano roll mode, with all pitch rows visible.
-- An instrument that plays per-note pitch bend, set up as an MPE lower zone: manager channel 1, member channels 2 to 16. ReaMPE writes bends on the member channels.
-- The pitch bend range of that instrument. ReaMPE assumes **48 semitones**. If your instrument uses another range, set it in the window (see Pitch bend range).
+- An instrument that plays per-note pitch bend, set up as an MPE lower zone: manager channel 1, member channels 2 to 16. MPEcreator writes bends on the member channels.
+- The pitch bend range of that instrument. MPEcreator assumes **48 semitones**. If your instrument uses another range, set it in the window (see Pitch bend range).
 
-ReaMPE does not set up the instrument. It only writes the MIDI.
+MPEcreator does not set up the instrument. It only writes the MIDI.
 
 ## Where it comes from
 
-The idea comes from **reaper-mpe**, a REAPER extension for Windows and macOS that draws per-note pitch curves in the MIDI editor. It cannot be built for Linux. ReaMPE is a new script in Lua, written for Linux, using the same idea and the same numbers for how the editor is laid out. None of the code of reaper-mpe is used. That project has no licence file, so ask its author before you pass ReaMPE on.
+The idea comes from **reaper-mpe**, a REAPER extension for Windows and macOS that draws per-note pitch curves in the MIDI editor. It cannot be built for Linux. MPEcreator is a new script in Lua, written for Linux, using the same idea and the same numbers for how the editor is laid out. None of the code of reaper-mpe is used. That project has no licence file, so ask its author before you pass MPEcreator on.
 
-ReaMPE has things that reaper-mpe does not have: the smoothing slider and Alt-smoothing, drawing inside a time selection or only where you draw, drawing past the end of the note for the release, an automatic return to neutral, a pitch bend range setting, and a faint preview of all curves.
+MPEcreator has things that reaper-mpe does not have: the smoothing slider and Alt-smoothing, drawing inside a time selection or only where you draw, drawing past the end of the note for the release, an automatic return to neutral, a pitch bend range setting, and a faint preview of all curves.
 
 ## The idea in one minute
 
-When ReaMPE is on, it draws a thin layer over the piano roll. You see three kinds of line:
+When MPEcreator is on, it draws a thin layer over the piano roll. You see three kinds of line:
 
-- **A cyan box** on the note under the mouse. It shows where ReaMPE thinks the note is. The line through the middle is the neutral pitch: a curve on this line means no bend.
+- **A cyan box** on the note under the mouse. It shows where MPEcreator thinks the note is. The line through the middle is the neutral pitch: a curve on this line means no bend.
 - **A green line** while you drag: your raw stroke.
 - **A yellow line** after you let go: the curve as it was written to the note. It stays until your next stroke or until you press Clear curve. It also shows for **every selected note** that has a bend, all the time: select a note (in REAPER, or by pressing on it with the gesture) and its curve, with the lead-in before the note and the release tail after it, shows in yellow, on top of the faint grey curves of the other notes.
 
@@ -46,7 +46,7 @@ A curve is measured in piano roll rows from the middle of the note: **one row up
 
 - **1. Check the keys.** The default gesture is Shift+Win with the left mouse button. Your window manager must leave it alone (see The modifier keys).
 - **2. Open a MIDI item** with a few notes in the MIDI editor.
-- **3. Run ReaMPE_Linux.lua** from the Action List. A small window opens and keeps running. Closing the window stops ReaMPE.
+- **3. Run MPEcreator.lua** from the Action List. A small window opens and keeps running. Closing the window stops MPEcreator.
 - **4. Hover over a note.** The cyan box must sit on the note. If not, move Offset X and Offset Y in the window until it does (Offset Y is 62 by default).
 - **5. Hold Shift and Win, press the left mouse button on the note and drag.** A green line follows the mouse. Let go: the curve is written and shows in yellow.
 - **6. Play the note.** You hear the pitch follow your line.
@@ -54,7 +54,7 @@ A curve is measured in piano roll rows from the middle of the note: **one row up
 
 ## The window
 
-- **On.** Switches ReaMPE on and off. When it is off the layer is removed and the MIDI editor works as before.
+- **On.** Switches MPEcreator on and off. When it is off the layer is removed and the MIDI editor works as before.
 - **The modifier.** Ctrl+Alt, Win key or Shift+Win. Shift+Win is the default. See The modifier keys.
 - **The tool.** Freehand, Reset to Flat, Vibrato or Smooth. The settings of the chosen tool appear below.
 - **Snap to the corners of the notes, Snap distance (px).** See Snapping to the corners of the notes.
@@ -108,7 +108,7 @@ Vibrato is a **sine wave at the Rate** you set, multiplied by a **depth envelope
 
 The last half cycle of every vibrato falls to zero depth, so the pitch ends on the curve under it and nothing odd is held after the note ends. The edges of a selection blend in over a few ticks.
 
-Vibrato is added on top of the curve that the note already has. Making vibrato again over the same stretch replaces the earlier vibrato and keeps the curve under it. The take remembers that curve (inside the take, saved with the project), so you can change the vibrato again after closing REAPER. The memory is used only while the note's bends are still exactly what ReaMPE wrote; after a native edit, an existing vibrato counts as the curve of the note.
+Vibrato is added on top of the curve that the note already has. Making vibrato again over the same stretch replaces the earlier vibrato and keeps the curve under it. The take remembers that curve (inside the take, saved with the project), so you can change the vibrato again after closing REAPER. The memory is used only while the note's bends are still exactly what MPEcreator wrote; after a native edit, an existing vibrato counts as the curve of the note.
 
 ### Smooth
 
@@ -121,9 +121,9 @@ Click a note to show its **handles**: white squares on the curve, at most 64. Th
 - **Draw a new curve.** Drag away from the curve and the handles. Your stroke is turned into a few smooth handles.
 - **Straight segments.** A checkbox. When it is ticked the handles are joined by straight lines instead of smooth curves.
 
-The curve between handles is smooth and never overshoots its handles. Each edit is written as ordinary pitch bend events, so the result plays without ReaMPE.
+The curve between handles is smooth and never overshoots its handles. Each edit is written as ordinary pitch bend events, so the result plays without MPEcreator.
 
-Handles, with their segment shapes (the bows), are remembered per note **inside the take**, saved with the project, so they are still there after closing REAPER. They are used only while the note's bends are still exactly what ReaMPE wrote, and they belong to a note by its start and pitch: if you move the note natively, or change its bends natively, they are built again from the MIDI. A very wavy curve then shows as fewer handles, and writing it again simplifies it.
+Handles, with their segment shapes (the bows), are remembered per note **inside the take**, saved with the project, so they are still there after closing REAPER. They are used only while the note's bends are still exactly what MPEcreator wrote, and they belong to a note by its start and pitch: if you move the note natively, or change its bends natively, they are built again from the MIDI. A very wavy curve then shows as fewer handles, and writing it again simplifies it.
 
 ## Editing part of a note
 
@@ -159,9 +159,9 @@ This lets one note flow into another. Draw a line that ends on the start corner 
 
 ## Channels and resets
 
-An MPE instrument gives each note its own pitch bend, so each sounding note needs its own channel. ReaMPE takes care of it.
+An MPE instrument gives each note its own pitch bend, so each sounding note needs its own channel. MPEcreator takes care of it.
 
-- **A score that is already MPE keeps its channels.** If the take has notes on at least two channels, some of them sound together, and on no channel two notes overlap, ReaMPE treats it as MPE: every note stays on its own channel, whatever its number, and the bends are written there. The window says so ("This take already looks like MPE"). The tick **Never move notes to another channel** forces this for any take.
+- **A score that is already MPE keeps its channels.** If the take has notes on at least two channels, some of them sound together, and on no channel two notes overlap, MPEcreator treats it as MPE: every note stays on its own channel, whatever its number, and the bends are written there. The window says so ("This take already looks like MPE"). The tick **Never move notes to another channel** forces this for any take.
 - Otherwise, with **MPE member channels only (2-16)** ticked (the default), a note keeps its channel if it is a member channel with no overlapping note on it. Otherwise it moves to a member channel with no notes and no channel events anywhere in the take. If none is left, the edit is refused and the window says so.
 - A note on channel 1 therefore moves to a member channel when you edit it, because a bend on the manager channel would bend every note.
 - Without the tick, a note keeps its own channel unless an overlapping note uses it, and then it moves to a free one. Use this for instruments that are not set up as MPE.
@@ -182,7 +182,7 @@ Every note in the take with a bend that is not neutral shows a thin grey curve. 
 
 Select one note, and a **white box** appears around its curve. The box shows what the tools work on and lets you scale it.
 
-- **When it shows.** Only when exactly one note is selected (REAPER selects the note you press on) and ReaMPE is on. With several notes selected there is no box. **Win+Alt click** on the piano roll shows or hides it, and the window has the same tick ("Show the box of the selected note"). The window button "Back to the default box" forgets a box you made smaller.
+- **When it shows.** Only when exactly one note is selected (REAPER selects the note you press on) and MPEcreator is on. With several notes selected there is no box. **Win+Alt click** on the piano roll shows or hides it, and the window has the same tick ("Show the box of the selected note"). The window button "Back to the default box" forgets a box you made smaller.
 - **How big it is.** It runs from the start of the note to the end of its release tail. It is as high as the highest amplitude of the curve around the note's pitch line, and at least two rows high, so a note without a curve also has a box.
 - **Scaling.** Drag an edge (the small squares mark them). The **left and right edges** change the time: the content is stretched or squeezed, and the right edge may go past the end of the note, up to the next note on the channel. The **top and bottom edges** change the height: all the content gets bigger or smaller by the same factor, around the pitch line. A yellow preview follows the drag and the status line shows the factors. When you let go, the new curve is written (one undo step). Wider content overwrites what is under the new box, on purpose; the edges blend in. Where the old box was and the new one is not, the pitch goes back to neutral.
 - **A box without a curve** can be resized too. Nothing is written, the box just has that size.
@@ -190,8 +190,8 @@ Select one note, and a **white box** appears around its curve. The box shows wha
 - **Dots: warping the content.** Press (Shift+Win) on the top or bottom line, away from the small square in the middle of the edge, and a **dot** is added there; keep the button down and drag it. The square in the middle of an edge scales the whole box; the rest of the line adds dots. (A double-click does not work: REAPER does its own thing with it and inserts a note.) Dragging a dot **up or down** sets how strong the content is at that moment (the top edge scales what lies above the pitch line, the bottom edge what lies below it, separately); the straight line between the dots is the scale over time, and the ends stay at 1. Dragging a dot **sideways** moves that moment in time: the content before and after it is stretched or squeezed, so it is a time warp. **Shift+Alt+Win click** on a dot removes it. The yellow preview shows the result, and the dots are cyan squares.
 - **Waiting, then apply.** As soon as a dot exists, nothing is written until you **Apply**: the box edit waits, and you can go on dragging dots and edges. The **Apply** button above the box applies it (one undo step). **Cancel** drops it. The status line reminds you. The edit also goes away if you select another note or the note's MIDI changes natively. After Apply the box is straight again on the new content.
 - **Flat.** **Flat** makes the content of the box flat: the box of the whole note does the same as Reset to Flat (with the release tail), a smaller box is made flat only inside.
-- **Buttons above the box.** In the top left corner of the roll, fixed, ReaMPE draws **Flat**, and while an edit waits also **Apply** and **Cancel**. Press them with the base gesture (Shift+Win and click), like everything else in the roll.
-- **Other ways.** The window has the same three commands as buttons, and the small scripts `ReaMPE_ApplyBox.lua`, `ReaMPE_CancelBox.lua` and `ReaMPE_FlatBox.lua` can be put in the MIDI Editor section of the Action List with a shortcut of your choice.
+- **Buttons above the box.** In the top left corner of the roll, fixed, MPEcreator draws **Flat**, and while an edit waits also **Apply** and **Cancel**. Press them with the base gesture (Shift+Win and click), like everything else in the roll.
+- **Other ways.** The window has the same three commands as buttons, and the small scripts `MPEcreator_ApplyBox.lua`, `MPEcreator_CancelBox.lua` and `MPEcreator_FlatBox.lua` can be put in the MIDI Editor section of the Action List with a shortcut of your choice.
 - A lead-in before the note start is not part of the box yet.
 
 ## The same keys in every tool
@@ -208,7 +208,7 @@ Two keys have the same meaning in all four tools. **Ctrl** makes the box: drag a
 
 ## The modifier keys
 
-ReaMPE listens for a mouse button together with modifier keys. Choose one in the window.
+MPEcreator listens for a mouse button together with modifier keys. Choose one in the window.
 
 | Choice | Keys | Notes |
 |---|---|---|
@@ -232,15 +232,15 @@ Every edit is one REAPER undo step: Ctrl+Z takes it back and Ctrl+Shift+Z brings
 
 ## Things to know
 
-- ReaMPE edits the **active take** of the MIDI editor.
-- The cyan box must sit on the note. If it does not, move Offset X and Offset Y. In the time view of the editor (View, Time base, Project time) ReaMPE follows the same mapping as in the beats view. The line "editor time base" in the window shows which one it reads.
-- The pitch bend range is the setting of your instrument. ReaMPE cannot read it, so set the same number in the window.
+- MPEcreator edits the **active take** of the MIDI editor.
+- The cyan box must sit on the note. If it does not, move Offset X and Offset Y. In the time view of the editor (View, Time base, Project time) MPEcreator follows the same mapping as in the beats view. The line "editor time base" in the window shows which one it reads.
+- The pitch bend range is the setting of your instrument. MPEcreator cannot read it, so set the same number in the window.
 - The window forgets everything except the pitch bend range when you close it.
 - A dense curve, such as a played-in bend, is simplified when you edit it with Smooth and commit.
-- Handles that were not drawn with ReaMPE are built from the MIDI and are an approximation.
+- Handles that were not drawn with MPEcreator are built from the MIDI and are an approximation.
 - The yellow line shows the whole curve of the note as it is stored: the lead-in before the note, the note itself and the release tail. When you correct a part with a time selection or Shift+Ctrl+Win, the lead-in and the tail stay as they are.
-- A curve before the note start or after its end belongs to that note: it is replaced when you draw the note again. ReaMPE stops it at the previous and the next note on the same channel.
-- The note you press on is selected, and stays selected afterwards, so you see which note you work on. A selected note is also the one ReaMPE uses when the mouse is not over a note.
+- A curve before the note start or after its end belongs to that note: it is replaced when you draw the note again. MPEcreator stops it at the previous and the next note on the same channel.
+- The note you press on is selected, and stays selected afterwards, so you see which note you work on. A selected note is also the one MPEcreator uses when the mouse is not over a note.
 - Looking at a note changes nothing. A note is only rewritten when you press on it with the gesture.
 
 ## If something goes wrong
@@ -258,3 +258,7 @@ Every edit is one REAPER undo step: Ctrl+Z takes it back and Ctrl+Shift+Z brings
 | The edit changes the whole note | Tick "Only inside the time selection" and set a selection, or make a box with Shift+Ctrl+Win. |
 | The time selection edit is refused | The selection does not touch the note. |
 | The window shows an error message | Copy it and report it. REAPER's ReaScript console shows more. |
+
+## Other systems
+
+MPEcreator is written for Linux and has only been tried there. It uses js_ReaScriptAPI and ReaImGui, which exist for Windows and macOS too, and its core is plain Lua. Not tried elsewhere, and probably different: the Win key as a modifier (Windows keeps it for itself, and on macOS the keys are numbered differently), the screen position of the piano roll (the Offset X/Y sliders were found on Linux), whether the overlay drawing (JS_Composite) behaves the same, and where REAPER keeps `reaper-mouse.ini` for the mouse modifier setting. Until it is tried there, treat it as Linux only.

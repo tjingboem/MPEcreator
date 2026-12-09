@@ -1,5 +1,5 @@
 --[[
-ReaMPE Linux prototype (7 Dec 2026)
+MPEcreator (7 Dec 2026)
 Draw a pitch curve over ONE note in REAPER's MIDI editor: hold Ctrl+Alt and drag with the left mouse button, starting over a note that is
 selected (or under the cursor). On release the curve is written as pitch bend on that note's channel (+-48 semitones, MPE style).
 Needs: js_ReaScriptAPI, ReaImGui, SWS not needed. Timebase of the MIDI editor must be Beats.
@@ -11,17 +11,17 @@ Overlay: green line = your stroke, dashed grey = the note as this script compute
 local info = debug.getinfo(1, "S")
 local dir = info.source:match("^@(.*[/\\])") or ""
 package.path = dir .. "?.lua;" .. package.path
-local C = require("ReaMPE_core")
+local C = require("MPEcreator_core")
 
 if not reaper.JS_Window_FindChildByID or not reaper.ImGui_CreateContext then
-    reaper.MB("This script needs js_ReaScriptAPI and ReaImGui (install both with ReaPack).", "ReaMPE", 0)
+    reaper.MB("This script needs js_ReaScriptAPI and ReaImGui (install both with ReaPack).", "MPEcreator", 0)
     return
 end
 
-local ctx = reaper.ImGui_CreateContext("ReaMPE Linux")
+local ctx = reaper.ImGui_CreateContext("MPEcreator")
 local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false, smooth_amt = 0, keep_channels = false, hold_on = true, hold_s = 2.0, vib_step = 0.4, show_box = true, show_sel = true, snap = true, snap_r = 10,
            vib = { depth = C.VIB_DEFAULT.depth, rate = C.VIB_DEFAULT.rate, start = C.VIB_DEFAULT.start, ramp = C.VIB_DEFAULT.ramp } }   -- tool 1 Freehand, 2 Flat, 3 Vibrato, 4 Smooth   -- mod 1 = Ctrl+Alt, 2 = Win, 3 = Shift+Win
-local saved_range = tonumber(reaper.GetExtState("ReaMPE", "range"))
+local saved_range = tonumber(reaper.GetExtState("MPEcreator", "range")) or tonumber(reaper.GetExtState("ReaMPE", "range"))   -- (the old name as fallback)
 if saved_range and saved_range >= 1 and saved_range <= 96 then S.range = math.floor(saved_range) end
 local ov = { bm = nil, roll = nil, w = 0, h = 0 }
 local stroke = nil          -- { pts = {}, note = {...}, view = ..., rect = {...} }
@@ -329,9 +329,11 @@ end
 -- the pitch the channel was left at. The take remembers (in its own P_EXT data, not in the MIDI) which channels this script has written, which
 -- resets stood there and where the notes started; a reset whose note start is gone, while a note start appeared on that channel, is moved
 -- along with it. A reset whose note was deleted is removed.
-local EXT = "P_EXT:ReaMPE_resets"
+local EXT = "P_EXT:MPEcreator_resets"
+local OLD_EXT = "P_EXT:ReaMPE_resets"            -- the name before 9 Dec 2026: read when the new key is empty
 local function load_reg(take)
     local _, str = reaper.GetSetMediaItemTakeInfo_String(take, EXT, "", false)
+    if str == "" then _, str = reaper.GetSetMediaItemTakeInfo_String(take, OLD_EXT, "", false) end
     local reg = { m = {}, r = {}, s = {} }
     for key, list in (str or ""):gmatch("(%a)=([^;]*)") do
         if key == "m" then for c in list:gmatch("%d+") do reg.m[tonumber(c)] = true end
@@ -422,9 +424,9 @@ local function reconcile_resets(take)
     if #orphans > 0 then
         reaper.Undo_BeginBlock2(0)
         if write_stream(take, st, keep, adds, 0) then
-            reaper.Undo_EndBlock2(0, "ReaMPE: resets follow their notes", -1)
+            reaper.Undo_EndBlock2(0, "MPEcreator: resets follow their notes", -1)
         else
-            reaper.Undo_EndBlock2(0, "ReaMPE: nothing written", -1)
+            reaper.Undo_EndBlock2(0, "MPEcreator: nothing written", -1)
             cur_r, cur_s = reg.r, reg.s
         end
         reaper.MIDI_Sort(take)
@@ -571,7 +573,7 @@ local function write_curve(take, note, events, label, lead)
     if jump then bend(jump, 8192) end
     if next_reset then bend(next_reset, 8192) end
     if stream and not write_stream(take, stream, keep, adds, ch) then
-        reaper.Undo_EndBlock2(0, "ReaMPE: nothing written", -1)
+        reaper.Undo_EndBlock2(0, "MPEcreator: nothing written", -1)
         S.status = "the take's MIDI did not come back as expected; the old MIDI was restored"
         return nil
     end
@@ -588,7 +590,7 @@ local function write_curve(take, note, events, label, lead)
     end
     reaper.MIDI_Sort(take)
     S.t_shape = (reaper.time_precise() - tp) * 1000
-    reaper.Undo_EndBlock2(0, "ReaMPE: " .. (label or "pitch curve") .. " on one note", -1)
+    reaper.Undo_EndBlock2(0, "MPEcreator: " .. (label or "pitch curve") .. " on one note", -1)
     S.t_write = (reaper.time_precise() - t0) * 1000
     return ch
 end
@@ -629,7 +631,7 @@ local function reset_note(take, note)
         if note.s > 0 then reaper.MIDI_InsertCC(take, false, false, note.s - 1, 0xE0, ch, 8192 & 0x7F, 8192 >> 7, false) end
     end
     reaper.MIDI_Sort(take)
-    reaper.Undo_EndBlock2(0, "ReaMPE: reset to flat on one note", -1)
+    reaper.Undo_EndBlock2(0, "MPEcreator: reset to flat on one note", -1)
     S.t_write = (reaper.time_precise() - t0) * 1000
     return removed
 end
@@ -969,7 +971,8 @@ end
 -- ---------- what the take remembers (handles, segment shapes, the curve under a vibrato) ----------
 -- Kept in the take's own P_EXT data (saved with the project, not MIDI). An entry is valid only while the note's bends are still exactly what the
 -- script wrote: it stores a hash of them, and a native edit makes the hash differ, so the entry is then ignored. Key = note start:pitch.
-local PEXT = "P_EXT:ReaMPE_memory"
+local PEXT = "P_EXT:MPEcreator_memory"
+local OLD_PEXT = "P_EXT:ReaMPE_memory"          -- the name before 9 Dec 2026
 local PERS = {}
 local function hashstr(str)
     local h = 2166136261
@@ -1001,6 +1004,7 @@ local function pers_load(take)
     if d then return d end
     d = { ctl = {}, vib = {} }
     local _, str = reaper.GetSetMediaItemTakeInfo_String(take, PEXT, "", false)
+    if str == "" then _, str = reaper.GetSetMediaItemTakeInfo_String(take, OLD_PEXT, "", false) end
     for rec in (str or ""):gmatch("[^%^]+") do
         local kind, key, hash, payload = rec:match("^(%a+)~([^~]*)~([^~]*)~(.*)$")
         if kind == "ctl" then
@@ -1414,10 +1418,10 @@ local function frame()
     local btn_cmd = nil
     if btn and not btn_was then btn_cmd = btn.cmd end
     btn_was = btn ~= nil
-    local cmd = reaper.GetExtState("ReaMPE", "cmd")
+    local cmd = reaper.GetExtState("MPEcreator", "cmd")
     if cmd == "" and btn_cmd then cmd = btn_cmd end
     if cmd ~= "" then
-        reaper.DeleteExtState("ReaMPE", "cmd", false)
+        reaper.DeleteExtState("MPEcreator", "cmd", false)
         if cmd == "flat_box" then
             if cur_box and not stroke then pend = nil; flat_box(st.take, cur_box) else S.status = "Flat: no box (select exactly one note)" end
         elseif cmd == "apply_box" then
@@ -1709,7 +1713,7 @@ end
 
 local function gui()
     reaper.ImGui_SetNextWindowSize(ctx, 540, 830, reaper.ImGui_Cond_FirstUseEver())
-    local visible, open = reaper.ImGui_Begin(ctx, "ReaMPE Linux prototype", true)
+    local visible, open = reaper.ImGui_Begin(ctx, "MPEcreator", true)
     if visible then
         local _, en = reaper.ImGui_Checkbox(ctx, "On (modifier + left drag over a note)", S.enabled); S.enabled = en
         if reaper.ImGui_RadioButton(ctx, "Ctrl+Alt", S.mod == 1) then S.mod = 1 end
@@ -1721,11 +1725,11 @@ local function gui()
         local _, sh = reaper.ImGui_Checkbox(ctx, "Show all curves (faint)", S.show); S.show = sh
         local _, ss = reaper.ImGui_Checkbox(ctx, "Yellow line for the selected notes", S.show_sel); S.show_sel = ss
         local _, sb = reaper.ImGui_Checkbox(ctx, "Show the box of the selected note (Win+Alt click)", S.show_box); S.show_box = sb
-        if reaper.ImGui_Button(ctx, "Apply") then reaper.SetExtState("ReaMPE", "cmd", "apply_box", false) end
+        if reaper.ImGui_Button(ctx, "Apply") then reaper.SetExtState("MPEcreator", "cmd", "apply_box", false) end
         reaper.ImGui_SameLine(ctx)
-        if reaper.ImGui_Button(ctx, "Cancel") then reaper.SetExtState("ReaMPE", "cmd", "cancel_box", false) end
+        if reaper.ImGui_Button(ctx, "Cancel") then reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false) end
         reaper.ImGui_SameLine(ctx)
-        if reaper.ImGui_Button(ctx, "Flat") then reaper.SetExtState("ReaMPE", "cmd", "flat_box", false) end
+        if reaper.ImGui_Button(ctx, "Flat") then reaper.SetExtState("MPEcreator", "cmd", "flat_box", false) end
         if reaper.ImGui_Button(ctx, "Back to the default box") then boxes = {} end
         if reaper.ImGui_CollapsingHeader(ctx, "Keys") then
             reaper.ImGui_Text(ctx, "Shift+Win: draw / click (the tool's main action). Drag an edge of the white box: scale.\nShift+Ctrl+Win drag (every tool): make the box over a stretch of the note (a click = the default box). Freehand and Reset to Flat then work only inside it.\nShift+Alt+Win: the opposite (Freehand: smooth, Vibrato: weaker, Smooth: delete a handle).\nWin+Alt click: show or hide the box. Dots: press on the top or bottom line (not on the middle square) to add one and drag it; Shift+Alt+Win click removes it.\nApply, Cancel and Flat: the buttons at the top edge of the roll (Shift+Win click).")
@@ -1772,7 +1776,7 @@ local function gui()
         local _, xo = reaper.ImGui_SliderInt(ctx, "Offset X", S.xoff, -100, 100); S.xoff = xo
         local _, yo = reaper.ImGui_SliderInt(ctx, "Offset Y", S.yoff, -150, 150); S.yoff = yo
         local _, rg = reaper.ImGui_SliderInt(ctx, "Pitch bend range (semitones)", S.range, 1, 96); S.range = rg
-        if rg ~= saved_range then saved_range = rg; reaper.SetExtState("ReaMPE", "range", tostring(rg), true) end
+        if rg ~= saved_range then saved_range = rg; reaper.SetExtState("MPEcreator", "range", tostring(rg), true) end
         local _, ho = reaper.ImGui_Checkbox(ctx, "Back to neutral after the release", S.hold_on); S.hold_on = ho
         if S.hold_on then
             local _, hs = reaper.ImGui_SliderDouble(ctx, "Release time (s)", S.hold_s, 0.2, 8, "%.1f"); S.hold_s = hs
@@ -1795,7 +1799,7 @@ local function main()
     if open then reaper.defer(main) else remove_overlay() end
 end
 reaper.atexit(remove_overlay)
-if REAMPE_TEST then REAMPE_TEST.written = function() return written end; REAMPE_TEST.sel = function() return sel_cache.list end
-    REAMPE_TEST.active = function() return active end; REAMPE_TEST.box = function() return box_view end; REAMPE_TEST.pend = function() return pend end; REAMPE_TEST.forget = function() PERS = {} end
-    REAMPE_TEST.roundtrip = function(ctl) return dec_ctl(enc_ctl(ctl)) end; REAMPE_TEST.activate = function(take, note) activate(take, note) return active.ctl end end   -- for tests/mock_reaper.lua only
+if MPECREATOR_TEST then MPECREATOR_TEST.written = function() return written end; MPECREATOR_TEST.sel = function() return sel_cache.list end
+    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end
+    MPECREATOR_TEST.roundtrip = function(ctl) return dec_ctl(enc_ctl(ctl)) end; MPECREATOR_TEST.activate = function(take, note) activate(take, note) return active.ctl end end   -- for tests/mock_reaper.lua only
 main()
