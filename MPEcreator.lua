@@ -1806,12 +1806,12 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             local len = math.sqrt(dx * dx + dy * dy)
             if len > 30 then
                 local ux, uy = dx / len, dy / len
-                local mx, my = (x1 + x2) / 2, (y1 + y2) / 2
+                local mx, my = x1 + (x2 - x1) * 2 / 3, y1 + (y2 - y1) * 2 / 3          -- at 2/3 of the line
                 for _, off in ipairs({ 0 }) do
                     local tx, ty = mx + ux * off, my + uy * off          -- the tip of this chevron
                     for _, sgn in ipairs({ -1, 1 }) do
                         local c, sn = math.cos(0.7), math.sin(0.7) * sgn
-                        local bx, by = -(ux * c - uy * sn) * 11, -(ux * sn + uy * c) * 11          -- back from the tip, turned by 0.7 rad
+                        local bx, by = -(ux * c - uy * sn) * 8, -(ux * sn + uy * c) * 8          -- back from the tip, turned by 0.7 rad
                         thick(ov.bm, math.floor(tx), math.floor(ty), math.floor(tx + bx), math.floor(ty + by), 0xFFFFFFFF)
                     end
                 end
