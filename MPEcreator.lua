@@ -126,7 +126,9 @@ local function refresh_cache(take)
         if ok and cmsg == 0xE0 then
             local l = cache.ev[cch]
             if not l then l = {}; cache.ev[cch] = l end
-            l[#l + 1] = { ppq = ppq, value = m2 | (m3 << 7) }
+            local sq = false
+            if reaper.MIDI_GetCCShape then local _, sh = reaper.MIDI_GetCCShape(take, i); sq = (sh == 0) end          -- a held value: the faint line draws a step
+            l[#l + 1] = { ppq = ppq, value = m2 | (m3 << 7), square = sq }
         end
     end
     for _, l in pairs(cache.ev) do table.sort(l, function(a, b) return a.ppq < b.ppq end) end
@@ -163,11 +165,14 @@ local function refresh_cache(take)
     S.n_events = ncc
 end
 -- the faint curves of the notes in view: list of { note, pts }
-local function faint_curves(take, mapper, w)
+local faint_skip          -- (set below) for the Glide tool: true for a note that has a red line, so its written bends are not drawn twice
+local function faint_curves(take, mapper, w, glide_mode)
     refresh_cache(take)
     local out = {}
+    local skip = glide_mode and faint_skip and faint_skip(take) or nil
     for _, n in ipairs(cache.notes) do
         local l = cache.ev[n.ch]
+        if skip and skip[n.s .. ":" .. n.pitch] then l = nil end
         local tail_end = n.e
         if l and n.gap then
             -- bends after note-off (the release tail) belong to the note: the chain of events up to the neutral jump, or the next note's reset
@@ -176,7 +181,14 @@ local function faint_curves(take, mapper, w)
         end
         if l and mapper.x(tail_end) >= 0 and mapper.x(n.s) <= w then
             local pts = C.curve_points(l, n.s, tail_end)
-            if pts then out[#out + 1] = { note = n, pts = pts } end
+            if pts then
+                local k = 0
+                for _, p in ipairs(pts) do          -- every point takes the shape of the last event at or before it
+                    while l[k + 1] and l[k + 1].ppq <= p.ppq do k = k + 1 end
+                    p.square = k > 0 and l[k].square or false
+                end
+                out[#out + 1] = { note = n, pts = pts }
+            end
         end
     end
     return out
@@ -1438,6 +1450,11 @@ local function glide_notes(take)
     flush()
     return res
 end
+faint_skip = function(take)
+    local set = {}
+    for _, n in ipairs(glide_notes(take)) do set[n.key] = true end
+    return set
+end
 local function glide_sig(notes)
     local t = {}
     for i, n in ipairs(notes) do t[i] = n.s .. ":" .. n.pitch end
@@ -1468,11 +1485,10 @@ local function assign_channels(take)
     local sel = glide_notes(take)
     if #sel < 2 then S.status = "Assign channels: select two or more notes"; return end
     refresh_cache(take)
+    local nxt_s = {}          -- no release time in Glide: a note's channel is busy until its glide has arrived (the start of the next note in the glide order)
+    for i, n in ipairs(sel) do nxt_s[n.key] = sel[i + 1] and sel[i + 1].s or nil end
     local function occ_end(n)
-        if S.hold_on then
-            return math.floor(reaper.MIDI_GetPPQPosFromProjTime(take, reaper.MIDI_GetProjTimeFromPPQPos(take, n.e) + S.hold_s) + 0.5)
-        end
-        return n.e + 2
+        return math.max(n.e, nxt_s[n.key] or 0) + 2
     end
     local chans = {}
     for c = (S.members_only and 1 or 0), 15 do chans[#chans + 1] = c end
@@ -1581,6 +1597,8 @@ local function glide_trial(take)
     G.snap = G.snap or take_snapshot(take)
     G.written = false
     local any = false
+    local hold_was = S.hold_on
+    S.hold_on = false          -- Glide has no release time: back to neutral right after the glide has arrived
     for _, it in ipairs(G.items) do
         if it.touched then
             refresh_cache(take)
@@ -1588,10 +1606,11 @@ local function glide_trial(take)
             local events = glide_events(it)
             local out = n and limited(take, n, events, { it.sx, it.gx + 1 }, true, 0)          -- no blend at the ends: the glide must arrive exactly
             local ch = out and write_curve(take, n, out, "glide (waiting)", false)
-            if not ch then S.status = S.lim_note or "glide: nothing to write"; return false end
+            if not ch then S.hold_on = hold_was; S.status = S.lim_note or "glide: nothing to write"; return false end
             any = true
         end
     end
+    S.hold_on = hold_was
     G.written = any
     written = nil
     local _, h = reaper.MIDI_GetHash(take, false, "")
@@ -1680,15 +1699,20 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
         local rh = mapper.view.rowHeight
         for _, f in ipairs(faint) do
             local base = mapper.y(f.note.pitch)
-            local px, py
+            local px, py, pp
             for _, p in ipairs(f.pts) do
                 local x, y = mapper.x(p.ppq), C.y_from_value(p.value, base, rh)
                 if px then
                     local a = f.note.muted and 0.35 or 0.8
+                    if pp and pp.square and y ~= py then          -- a held value: flat, then the step (as REAPER draws it)
+                        reaper.JS_LICE_Line(ov.bm, px, py, x, py, 0xFFAAAAAA, a, "COPY", true)
+                        reaper.JS_LICE_Line(ov.bm, px, py + 1, x, py + 1, 0xFFAAAAAA, a, "COPY", true)
+                        px = x
+                    end
                     reaper.JS_LICE_Line(ov.bm, px, py, x, y, 0xFFAAAAAA, a, "COPY", true)
                     reaper.JS_LICE_Line(ov.bm, px, py + 1, x, y + 1, 0xFFAAAAAA, a, "COPY", true)
                 end
-                px, py = x, y
+                px, py, pp = x, y, p
             end
         end
     end
@@ -2691,7 +2715,7 @@ local function frame()
         green_range, green_note = nil, nil
         if pend and pend.pre and pend.pre.glo and (preview == nil or preview == pend.pre) then green_range, green_note = { pend.pre.glo, pend.pre.ghi }, pend.pre.note
         elseif pstroke and cur_box then green_range, green_note = { cur_box.lo, cur_box.hi }, cur_box.note end
-        draw(st, mapper, show, stroke and (stroke.tool == 1 or stroke.kind == "draw" or (stroke.tool == 3 and not S.bypass and not stroke.weaker)) and stroke.pts or nil, S.tool ~= 6 and (preview or (pend and pend.pre) or (S.tool == 4 and active and active.reduced and active.take == st.take and active.pre) or written) or nil, S.show and S.tool ~= 6 and faint_curves(st.take, mapper, st.w) or nil,
+        draw(st, mapper, show, stroke and (stroke.tool == 1 or stroke.kind == "draw" or (stroke.tool == 3 and not S.bypass and not stroke.weaker)) and stroke.pts or nil, S.tool ~= 6 and (preview or (pend and pend.pre) or (S.tool == 4 and active and active.reduced and active.take == st.take and active.pre) or written) or nil, S.show and faint_curves(st.take, mapper, st.w, S.tool == 6) or nil,
              S.tool == 4 and active and active.take == st.take and active or nil,
              S.show_sel and S.tool ~= 6 and selected_curves(st.take, (stroke and stroke.note) or (pend and find_note(st.take, pend.b.note))) or nil,
              S.snap and inside and snap_dots(mapper, rx, ry, 50) or nil, stroke and snap_hit or nil)
@@ -2821,6 +2845,7 @@ local function gui()
                 local _, ho = reaper.ImGui_Checkbox(ctx, "Back to neutral after the release", S.hold_on); S.hold_on = ho
                 if S.hold_on then
                     local _, hs = reaper.ImGui_SliderDouble(ctx, "Release time (s)", S.hold_s, 0.2, 8, "%.1f"); S.hold_s = hs
+                    reaper.ImGui_TextDisabled(ctx, "Not used by Glide: a glide goes back to neutral right after it has arrived.")
                 end
                 local _, mt = reaper.ImGui_SliderInt(ctx, "Min ticks", S.min_ticks, 1, 60); S.min_ticks = mt
                 reaper.ImGui_Separator(ctx)
