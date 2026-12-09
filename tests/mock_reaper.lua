@@ -39,7 +39,7 @@ R.MIDI_DeleteCC = function(_, i) table.remove(W.ccs, i + 1) end
 R.MIDI_InsertCC = function(_, sel, mut, ppq, msg, ch, m2, m3) W.ccs[#W.ccs + 1] = { ppq = ppq, msg = msg, ch = ch, m2 = m2, m3 = m3 }; return true end
 R.MIDI_GetCCShape = function(_, i) local c = W.ccs[i + 1]; return true, c and c.shape or 0, 0 end
 R.MIDI_SetCCShape = function(_, i, shape) W.ccs[i + 1].shape = shape end
-R.MIDI_Sort = function() table.sort(W.ccs, function(a, b) return a.ppq < b.ppq end) end
+R.MIDI_Sort = function() table.sort(W.ccs, function(a, b) if a.ppq ~= b.ppq then return a.ppq < b.ppq end if a.ch ~= b.ch then return a.ch < b.ch end return (a.m2 | (a.m3 << 7)) < (b.m2 | (b.m3 << 7)) end) end
 R.MIDI_GetHash = function() local t = {} for _, c in ipairs(W.ccs) do t[#t + 1] = c.ppq .. c.ch .. c.m2 .. c.m3 end for _, n in ipairs(W.notes) do t[#t + 1] = "n" .. n.s .. "-" .. n.e .. "-" .. n.ch .. "-" .. n.pitch end return true, table.concat(t, ",") end
 local KEYS = {}
 R.JS_VKeys_GetState = function() local b = {} for i = 1, 255 do b[i] = string.char(KEYS[i] and 1 or 0) end return table.concat(b) end
@@ -1410,6 +1410,51 @@ for _, c in ipairs(ccs_on(1)) do if math.abs((c.m2 | (c.m3 << 7)) - 8192) > 100 
 for _, c in ipairs(ccs_on(2)) do if math.abs((c.m2 | (c.m3 << 7)) - 8192) > 100 then c2 = c2 + 1 end end
 check(g and g.written and c2 > 0 and c1 == 0, "only the touched glide is written (note 2: " .. c2 .. " bends, note 1: " .. c1 .. ")")
 reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+want_tool = 1; step(8)
+end
+
+
+do
+-- (38) Assign channels: notes whose releases would overlap on one channel get separate channels, with their bends
+MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 0, e = 300, ch = 1, pitch = 60, sel = true }, { s = 400, e = 700, ch = 1, pitch = 64, sel = true }, { s = 9000, e = 9300, ch = 1, pitch = 62, sel = true } }
+want_tool = 6; step(8)
+-- a curve on the second note (all on channel 1)
+for i = 0, 5 do W.ccs[#W.ccs + 1] = { ppq = 420 + i * 40, ch = 1, m2 = (8192 + i * 300) & 0x7F, m3 = (8192 + i * 300) >> 7, msg = 0xE0, shape = 1 } end
+table.sort(W.ccs, function(a, b) return a.ppq < b.ppq end)
+step(4)
+MPECREATOR_TEST.assign(); step(8)
+local c0, c1 = W.notes[1].ch, W.notes[2].ch
+check(c0 == 1 and c1 ~= 1, "the second note leaves channel 1 (its release would be cut): " .. c0 .. ", " .. c1)
+check(W.notes[3].ch == 1, "the third note starts after the release: it may stay on channel 1 (" .. W.notes[3].ch .. ")")
+local on_new, on_old = 0, 0
+for _, c in ipairs(ccs_on(c1)) do if c.ppq >= 420 and c.ppq <= 700 then on_new = on_new + 1 end end
+for _, c in ipairs(ccs_on(1)) do if c.ppq >= 420 and c.ppq <= 700 then on_old = on_old + 1 end end
+check(on_new >= 6 and on_old == 0, "its bends moved with it (" .. on_new .. " on channel " .. c1 .. ", " .. on_old .. " left on channel 1)")
+want_tool = 1; step(8)
+end
+
+
+do
+-- (39) the Glide! button: every selected note glides to the next one at once
+MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 0, e = 400, ch = 1, pitch = 60, sel = true }, { s = 400, e = 900, ch = 2, pitch = 64, sel = true }, { s = 600, e = 900, ch = 3, pitch = 55, sel = true }, { s = 900, e = 1300, ch = 4, pitch = 62, sel = true } }
+want_tool = 6; step(8)
+MPECREATOR_TEST.glide_all(); step(8)
+local g = MPECREATOR_TEST.glide()
+check(g and g.written and #g.items == 3, "Glide! writes one glide for each note except the last (" .. tostring(g and #g.items) .. ")")
+local function val_at(ch, ppq) local v; for _, c in ipairs(ccs_on(ch)) do if c.ppq == ppq then v = c.m2 | (c.m3 << 7) end end return v end
+local v1, v2, v3 = val_at(1, 400), val_at(2, 900), val_at(3, 900)
+check(v1 and math.abs(v1 - (8192 + 4 / 48 * 8192)) < 6, "note 1 ends on the pitch of note 2 (+4 semitones): " .. tostring(v1))
+check(v2 and math.abs(v2 - (8192 - 9 / 48 * 8192)) < 6, "note 2 ends on the pitch of note 3 (-9 semitones): " .. tostring(v2))
+check(v3 and math.abs(v3 - (8192 + 7 / 48 * 8192)) < 6, "note 3 ends on the pitch of note 4 (+7 semitones): " .. tostring(v3))
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+check(MPECREATOR_TEST.glide() == nil and first_nonneutral() == nil, "Cancel takes all glides back")
+MPECREATOR_TEST.glide_all(); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+check(MPECREATOR_TEST.glide() == nil and val_at(1, 400) ~= nil, "Apply keeps them")
 want_tool = 1; step(8)
 end
 

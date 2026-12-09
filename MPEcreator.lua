@@ -22,6 +22,8 @@ local ReaCatRx = (function()
     if not ok2 or type(Picker) ~= "table" then return nil end
     return { Cat = Cat, Picker = Picker, st = Picker.new() }
 end)()
+local assign_req = false
+local glide_req = false
 local import_req = nil          -- a curve taken from ReaCat, waiting for the next frame (which knows the box)
 
 if not reaper.JS_Window_FindChildByID or not reaper.ImGui_CreateContext then
@@ -40,9 +42,10 @@ do
     end
 end
 local ctx = reaper.ImGui_CreateContext("MPEcreator")
-local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false, smooth_amt = 0, keep_channels = false, hold_on = true, hold_s = 2.0, vib_step = 0.4, show_box = true, write_now = false, reduce = 0, smooth_btn = 30, show_sel = true, snap = true, snap_r = 10,
+local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false, smooth_amt = 0, keep_channels = false, hold_on = true, hold_s = 2.0, vib_step = 0.4, show_box = true, write_now = false, reduce = 0, glide_order = "pitch", smooth_btn = 30, show_sel = true, snap = true, snap_r = 10,
            vib = { depth = C.VIB_DEFAULT.depth, rate = C.VIB_DEFAULT.rate, start = C.VIB_DEFAULT.start, ramp = C.VIB_DEFAULT.ramp } }   -- tool 1 Freehand, 2 Flat, 3 Vibrato, 4 Smooth   -- mod 1 = Ctrl+Alt, 2 = Win, 3 = Shift+Win
 local saved_range = tonumber(reaper.GetExtState("MPEcreator", "range")) or tonumber(reaper.GetExtState("ReaMPE", "range"))   -- (the old name as fallback)
+do local go = reaper.GetExtState("MPEcreator", "glide_order"); if go == "pitch" or go == "sequence" then S.glide_order = go end end
 if saved_range and saved_range >= 1 and saved_range <= 96 then S.range = math.floor(saved_range) end
 local ov = { bm = nil, roll = nil, w = 0, h = 0 }
 local stroke = nil          -- { pts = {}, note = {...}, view = ..., rect = {...} }
@@ -1397,17 +1400,43 @@ local function glide_item(take, A, B)
     local tv = math.max(0, math.min(16383, math.floor(8192 + (absB - A.pitch) / S.range * 8192 + 0.5)))
     return { note = A, B = B, sx = A.s, sv = math.floor(sv + 0.5), gx = math.ceil(A.e), gv = math.floor(gv + 0.5), tx = B.s, tv = tv }
 end
--- the selected notes in time order (Glide works on several: every note is a note to glide to and a note to glide from)
+-- the selected notes in glide order (Glide works on several: every note is a note to glide to and a note to glide from).
+-- S.glide_order "pitch": by start time, notes that start together (within min_ticks) by pitch, low to high.
+-- S.glide_order "sequence": in the order they were selected (REAPER does not tell that, so the script remembers it from frame to frame).
+local sel_seq = {}
 local function glide_notes(take)
     local out, i = {}, -1
     while true do
         i = reaper.MIDI_EnumSelNotes(take, i)
         if not i or i < 0 then break end
         local n = note_info(take, i)
-        if n then out[#out + 1] = n end
+        if n then n.key = n.s .. ":" .. n.pitch; out[#out + 1] = n end
     end
     table.sort(out, function(a, b) if a.s ~= b.s then return a.s < b.s end return a.pitch < b.pitch end)
-    return out
+    -- keep the selection order: still selected notes keep their place, new ones go to the end (a box selection: in time order)
+    local by, seq = {}, {}
+    for _, n in ipairs(out) do by[n.key] = n end
+    for _, k in ipairs(sel_seq) do if by[k] then seq[#seq + 1] = k; by[k] = nil end end
+    for _, n in ipairs(out) do if by[n.key] then seq[#seq + 1] = n.key end end
+    sel_seq = seq
+    if S.glide_order == "sequence" then
+        local pos = {}
+        for r, k in ipairs(seq) do pos[k] = r end
+        table.sort(out, function(a, b) return pos[a.key] < pos[b.key] end)
+        return out
+    end
+    local res, g = {}, {}
+    local function flush()
+        table.sort(g, function(a, b) return a.pitch < b.pitch end)
+        for _, n in ipairs(g) do res[#res + 1] = n end
+        g = {}
+    end
+    for _, n in ipairs(out) do
+        if #g > 0 and n.s - g[#g].s > S.min_ticks then flush() end
+        g[#g + 1] = n
+    end
+    flush()
+    return res
 end
 local function glide_sig(notes)
     local t = {}
@@ -1431,6 +1460,104 @@ local function glide_items(take, notes)
     end
     return items
 end
+-- ---------- Assign channels: the selected notes get channels so that no release is cut off ----------
+-- A note keeps its channel while it needs it: from its start until its end plus the release time (the last pitch is held that long). A later
+-- note may take that channel only after that. The channels already used by the other notes of the take are respected. A note that changes
+-- channel takes its pitch bends (reset, curve and tail) along. One undo step.
+local function assign_channels(take)
+    local sel = glide_notes(take)
+    if #sel < 2 then S.status = "Assign channels: select two or more notes"; return end
+    refresh_cache(take)
+    local function occ_end(n)
+        if S.hold_on then
+            return math.floor(reaper.MIDI_GetPPQPosFromProjTime(take, reaper.MIDI_GetProjTimeFromPPQPos(take, n.e) + S.hold_s) + 0.5)
+        end
+        return n.e + 2
+    end
+    local chans = {}
+    for c = (S.members_only and 1 or 0), 15 do chans[#chans + 1] = c end
+    local isel = {}
+    for _, n in ipairs(sel) do isel[n.idx] = true end
+    local busy = {}          -- the notes that stay where they are: busy[ch] = { {s, e_occ}, ... }
+    local _, nnotes = reaper.MIDI_CountEvts(take)
+    for i = 0, nnotes - 1 do
+        local n = note_info(take, i)
+        if n and not isel[i] then
+            busy[n.ch] = busy[n.ch] or {}
+            busy[n.ch][#busy[n.ch] + 1] = { n.s, occ_end(n) }
+        end
+    end
+    local last_end = {}
+    local function free(ch, n, e_occ)
+        if (last_end[ch] or -1) >= n.s then return false end
+        for _, b in ipairs(busy[ch] or {}) do
+            if b[1] <= e_occ and n.s <= b[2] then return false end
+        end
+        return true
+    end
+    local plan, failed = {}, {}
+    for _, n in ipairs(sel) do
+        local e_occ = occ_end(n)
+        local pick
+        if free(n.ch, n, e_occ) then
+            for _, c in ipairs(chans) do if c == n.ch then pick = c end end          -- keeps its channel (a member channel)
+        end
+        if not pick then
+            local best
+            for _, c in ipairs(chans) do
+                if free(c, n, e_occ) and (not best or (last_end[c] or -1) < (last_end[best] or -1)) then best = c end
+            end
+            pick = best
+        end
+        if pick then
+            last_end[pick] = e_occ
+            if pick ~= n.ch then plan[#plan + 1] = { note = n, to = pick } end
+        else
+            failed[#failed + 1] = n
+        end
+    end
+    if #plan == 0 then
+        S.status = #failed > 0 and string.format("Assign channels: %d notes could not be placed (no free channel)", #failed) or "Assign channels: the notes are already on separate channels"
+        return
+    end
+    -- where each moving note's bends are, on its old channel (found before anything changes)
+    local ranges = {}
+    for _, pl_ in ipairs(plan) do
+        local n = pl_.note
+        local lim = chan_limit(n)
+        local lo = (find_leadin(take, n, n.ch) or n.s) - 1
+        local stop = math.min(lim, C.tail_chain(cache.ev[n.ch] or {}, n.e, lim, gap_ppq(take, n.e)) or n.e)
+        ranges[#ranges + 1] = { lo = lo, hi = stop, from = n.ch, to = pl_.to }
+    end
+    reaper.Undo_BeginBlock2(0)
+    for _, pl_ in ipairs(plan) do
+        reaper.MIDI_SetNote(take, pl_.note.idx, nil, nil, nil, nil, pl_.to, nil, nil, true)
+    end
+    reaper.MIDI_Sort(take)
+    local stream = read_stream(take)
+    local moved = 0
+    if stream then
+        for _, e in ipairs(stream.evs) do
+            for _, r in ipairs(ranges) do
+                if e.ppq >= r.lo and e.ppq <= r.hi and is_bend(e, r.from) then
+                    e.msg = string.char(0xE0 | r.to, e.msg:byte(2), e.msg:byte(3))
+                    moved = moved + 1
+                    break
+                end
+            end
+        end
+        local _, n0, c0, t0 = reaper.MIDI_CountEvts(take)
+        reaper.MIDI_SetAllEvts(take, stream_to_buf(stream.evs))
+        local _, n1, c1, t1 = reaper.MIDI_CountEvts(take)
+        if n1 ~= n0 or c1 ~= c0 or t1 ~= t0 then reaper.MIDI_SetAllEvts(take, stream.buf); moved = -1 end
+    end
+    reaper.MIDI_Sort(take)
+    for _, r in ipairs(ranges) do mark_managed(take, r.to) end
+    reaper.Undo_EndBlock2(0, "MPEcreator: assign channels", -1)
+    S.raw_key = nil
+    S.status = string.format("Assign channels: %d notes moved, %d bends carried along%s", #plan, math.max(moved, 0), #failed > 0 and string.format("; %d notes could not be placed (no free channel)", #failed) or "")
+end
+
 local function glide_trial(take)
     local G = glide
     if G.snap and G.written then restore_snapshot(take, G.snap) end
@@ -1671,14 +1798,32 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
         local x1, y1 = mapper.x(g.sx), C.y_from_value(g.sv, base, rh)
         local x2, y2 = mapper.x(g.gx), C.y_from_value(g.gv, base, rh)
         local xt, yt = mapper.x(g.tx), C.y_from_value(g.tv, base, rh)
-        thick(ov.bm, x1, y1, x2, y2, 0xFFE53935)
+        x1, y1, x2, y2 = math.floor(x1), math.floor(y1), math.floor(x2), math.floor(y2)
+        reaper.JS_LICE_Line(ov.bm, x1, y1, x2, y2, 0xFFE53935, 1, "COPY", true)          -- (a thin line: half of the old one)
+        reaper.JS_LICE_Line(ov.bm, x1, y1 + 1, x2, y2 + 1, 0xFFE53935, 1, "COPY", true)
+        do          -- ">" in the middle of the line: the direction of the glide (from the note's start to its end); white, so it shows on the red line
+            local dx, dy = x2 - x1, y2 - y1
+            local len = math.sqrt(dx * dx + dy * dy)
+            if len > 30 then
+                local ux, uy = dx / len, dy / len
+                local mx, my = (x1 + x2) / 2, (y1 + y2) / 2
+                for _, off in ipairs({ 0 }) do
+                    local tx, ty = mx + ux * off, my + uy * off          -- the tip of this chevron
+                    for _, sgn in ipairs({ -1, 1 }) do
+                        local c, sn = math.cos(0.7), math.sin(0.7) * sgn
+                        local bx, by = -(ux * c - uy * sn) * 11, -(ux * sn + uy * c) * 11          -- back from the tip, turned by 0.7 rad
+                        thick(ov.bm, math.floor(tx), math.floor(ty), math.floor(tx + bx), math.floor(ty + by), 0xFFFFFFFF)
+                    end
+                end
+            end
+        end
         if reaper.JS_LICE_FillCircle then
             local function spot(x, y, r, fill)
                 x, y = math.floor(x), math.floor(y)
                 reaper.JS_LICE_FillCircle(ov.bm, x, y, r + 1, 0xFF000000, 1, "COPY", true)
                 reaper.JS_LICE_FillCircle(ov.bm, x, y, r, fill, 1, "COPY", true)
             end
-            spot(xt, yt, 8, 0xFFE53935); spot(xt, yt, 4, 0xFF202020)          -- the ring: where the next curve starts
+            spot(xt, yt, 4, 0xFFE53935); spot(xt, yt, 2, 0xFF202020)          -- the ring: where the next curve starts
             local function open_spot(x, y, r)          -- an open circle: half the old size, only the outline
                 x, y = math.floor(x), math.floor(y)
                 if reaper.JS_LICE_Circle then
@@ -1686,7 +1831,7 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
                     reaper.JS_LICE_Circle(ov.bm, x, y, r - 1, 0xFFE53935, 1, "COPY", true)
                 else spot(x, y, r, 0xFFE53935) end
             end
-            open_spot(x1, y1, 3)
+            open_spot(x1, y1, 2)
             open_spot(x2, y2, 4)
         end
     end
@@ -1996,6 +2141,29 @@ local function frame()
     if pstroke and (not cur_box or pstroke.key ~= bkey(st.take, cur_box.note) or (pstroke.hash ~= cache.hash and not stroke)) then
         pstroke = nil
         S.status = "the waiting stroke was dropped (the note or its MIDI changed)"
+    end
+    if glide_req then
+        glide_req = false
+        if not stroke then
+            local gnotes = glide_notes(st.take)
+            local items, why
+            if glide then items = glide.items else items, why = glide_items(st.take, gnotes) end
+            if not items then S.status = why or "Glide!: nothing to glide"
+            else
+                refresh_cache(st.take)
+                if not glide then glide = { items = items, key = glide_sig(gnotes), hash = cache.hash } end
+                for _, it in ipairs(items) do it.touched = true; it.gv = it.tv end          -- every end spot onto the next note's pitch
+                local okg = glide_trial(st.take)
+                refresh_cache(st.take)          -- (this frame's checks compare with the take as it is now)
+                if okg then S.status = string.format("Glide!: %d glides written, still waiting: Apply to finish, Cancel to take them back", #items) end
+            end
+        end
+    end
+    if assign_req then
+        assign_req = false
+        if stroke then
+        elseif (glide and glide.written) or pstroke or pend then S.status = "Assign channels: something waits for Apply or Cancel (a glide, a stroke or a box edit); finish it first"
+        else assign_channels(st.take) end
     end
     if import_req then
         local tk = import_req
@@ -2533,6 +2701,17 @@ local function gui()
                     reaper.ImGui_Text(ctx, "Draw with Shift+Win. Alt while drawing smooths only that stretch.\nThe Smooth button on the roll has its own slider.")
                 end
                 if S.tool == 6 then
+                    if reaper.ImGui_Button(ctx, "Assign channels") then assign_req = true end
+                    reaper.ImGui_SameLine(ctx)
+                    reaper.ImGui_TextDisabled(ctx, "(selected notes: no release is cut off)")
+                    if reaper.ImGui_Button(ctx, "Glide!") then glide_req = true end
+                    reaper.ImGui_SameLine(ctx)
+                    reaper.ImGui_TextDisabled(ctx, "(every selected note glides to the next one)")
+                    reaper.ImGui_Text(ctx, "Order of the glides:")
+                    reaper.ImGui_SameLine(ctx)
+                    if reaper.ImGui_RadioButton(ctx, "by pitch (notes that start together)", S.glide_order == "pitch") then S.glide_order = "pitch"; reaper.SetExtState("MPEcreator", "glide_order", "pitch", true) end
+                    reaper.ImGui_SameLine(ctx)
+                    if reaper.ImGui_RadioButton(ctx, "by selection order", S.glide_order == "sequence") then S.glide_order = "sequence"; reaper.SetExtState("MPEcreator", "glide_order", "sequence", true) end
                     reaper.ImGui_Text(ctx, "Select a note (Shift+Win click). Red line: from the end of its curve to the start of the\nnext note. Drag the red end spot; click it, or drag it near the ring, to snap it to the pitch\nwhere the next curve starts. Apply or Cancel.")
                 end
                 if S.tool == 2 then
@@ -2625,6 +2804,6 @@ local function main()
 end
 reaper.atexit(remove_overlay)
 if MPECREATOR_TEST then MPECREATOR_TEST.written = function() return written end; MPECREATOR_TEST.sel = function() return sel_cache.list end
-    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
+    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
     MPECREATOR_TEST.roundtrip = function(ctl) return dec_ctl(enc_ctl(ctl)) end; MPECREATOR_TEST.activate = function(take, note) activate(take, note) return active.ctl end end   -- for tests/mock_reaper.lua only
 main()
