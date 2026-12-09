@@ -1,7 +1,7 @@
 # MPEcreator — working handover
 
 Started 21 October 2026. A planned Lua/ReaImGui script for REAPER that highly automates adding MPE to the notes of a MIDI item.
-Status: idea phase, no code yet. Everything decided so far is in `MPEcreator_idea.md` (read it first); this file is the short form.
+Status (updated 9 Dec 2026): the Linux ReaMPE script (hand-shaping half) lives in this repo, history merged in; the rule-based generator is still idea only. Everything decided so far is in `MPEcreator_idea.md` (read it first); this file is the short form.
 
 ## Who and how
 
@@ -47,3 +47,11 @@ engine (`Curve.lua`), DRAW, OSC, RAND, `CurveOut.commitLift` for the note-off ve
 
 The combining rule for up and down. Which bend range ReaSamp's MPE Tabs use in practice (the tool assumes up to 96). The licence of
 MPElodyne. Whether the DRAW code is shared as a library or copied. A build order is at the end of `MPEcreator_idea.md`.
+
+## 9 Dec 2026: ReaMPE joins this repo (his decision)
+
+The repo becomes MPEcreator and keeps the history of the Linux ReaMPE (github.com/tjingboem/ReaMPE, left as it is). Two halves of one tool: DRAW (what exists now:
+`ReaMPE_Linux.lua`, `ReaMPE_core.lua`, per-note pitch curves, white box, Freehand / Reset to Flat / Vibrato / Smooth, tests `lua5.4 tests_core.lua`,
+`lua5.4 tests/mock_reaper.lua`, manual in `doc/ReaMPE_Manual.md`) and GENERATE (the rules and masks of `MPEcreator_idea.md`, not built). Generated curves become one more
+source next to Freehand, Vibrato and ReaCat shapes; the lanes (Smoothing, Scale, Depth, Rate) mould any of them. Direction: non-destructive "clay"
+(see the memory note project-reampe-clay-vision). File names still say ReaMPE; renaming files and the take keys (ReaMPE_memory, ReaMPE_resets) needs a migration, not done.
