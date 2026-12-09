@@ -57,3 +57,5 @@ The idea (a per-note pitch curve drawn over the piano roll, written as MPE pitch
 - `checks/`: the two scripts used on 7 Dec 2026 to find out what js_ReaScriptAPI can do on Linux (overlay and polled mouse work; message interception does not).
 
 **Import from ReaCat / ReaNvelopes:** the *Import curve* menu in the Tools tab puts a catalogue curve into the white box of the selected note (waits for Apply). Needs ReaCat.lua and ReaCatPicker.lua next to MPEcreator.lua (copies of the ReaCat library).
+
+**Glide** (fifth tool): select a note; a red line runs over it: the start spot (note start) is anchored, the end spot (note end) moves up and down and clicks onto the ring, the pitch where the next note starts. Apply. Written on the first note's channel.

@@ -200,7 +200,7 @@ local function time_range(take, note)
     return lo, hi
 end
 -- the events a tool made for the whole note -> only the part inside the time selection changes (the rest stays as it is); nil = refused
-local function limited(take, note, events, drawn, forced)
+local function limited(take, note, events, drawn, forced, edge)
     refresh_cache(take)
     -- events may go on after note-off (a Freehand stroke drawn past the note end): the edit then covers that tail as well
     local tail = events[#events] and events[#events].ppq >= note.e and events[#events].ppq or nil
@@ -224,7 +224,7 @@ local function limited(take, note, events, drawn, forced)
     refresh_cache(take)
     local existing = cache.ev[note.ch] or {}
     S.lim_note = string.format("%s ticks %.0f-%.0f of note %.0f-%.0f; %d existing bends kept as base", (S.bypass or forced) and "only the stretch:" or "limited to", lo, hi, note.s, note.e, #existing)
-    return C.limit_events(existing, events, note.s, note.e, lo, hi, 60, tail, math.min(note.s, lo))
+    return C.limit_events(existing, events, note.s, note.e, lo, hi, edge or 60, tail, math.min(note.s, lo))
 end
 
 -- CC events are kept in ppq order (after MIDI_Sort): the index of the first event at or after `ppq`, by binary search, so edits only touch
@@ -682,7 +682,11 @@ local function written_events(take, note, ch, first_ppq)
     local lo, hi = cc_lower_bound(take, start), cc_lower_bound(take, stop + 1)
     for i = lo, hi - 1 do
         local ok, _, _, ppq, cmsg, cch, m2, m3 = reaper.MIDI_GetCC(take, i)
-        if ok and cmsg == 0xE0 and cch == ch then out[#out + 1] = { ppq = ppq, value = m2 | (m3 << 7) } end
+        if ok and cmsg == 0xE0 and cch == ch then
+            local e = { ppq = ppq, value = m2 | (m3 << 7) }
+            if reaper.MIDI_GetCCShape then local _, sh = reaper.MIDI_GetCCShape(take, i); e.square = (sh == 0) end          -- a held value: drawn as a step
+            out[#out + 1] = e
+        end
     end
     return out
 end
@@ -912,6 +916,8 @@ local function box_events(b, lo2, hi2, ky)
     return pend_events({ b = b, lo2 = lo2, hi2 = hi2, kt = ky, kb = ky, dots = {} })
 end
 local pend = nil          -- the waiting edit of the box (see above), nil when none
+local glide = nil          -- Glide mode, a glide that is being set: { note, B, sx, sv, gx, gv, tx, tv, maxx, snap, written, hash, key }
+local glide_draw = nil     -- what draw() shows for the Glide tool: the same table (waiting) or a fresh one
 local pstroke = nil       -- the waiting Freehand stroke(s) of the selected note: { take, key, hash, note, pts = { {ppq, value, alt} } }, nil when none
 -- where the box is drawn: geometry of the box with a waiting edit applied
 local function box_geom(mapper, b, P)
@@ -939,7 +945,7 @@ local function box_buttons(mapper, b, P, roll_w, waiting)
     for _, kn in ipairs(g.tk) do ytop = math.min(ytop, g.top(kn[1])) end
     local total, list = 0, {}
     for _, d in ipairs(BTN) do
-        if P or waiting or not d[4] then list[#list + 1] = d; total = total + d[3] + 4 end
+        if (S.tool ~= 6 and (P or waiting or not d[4])) or (S.tool == 6 and waiting and d[4]) then list[#list + 1] = d; total = total + d[3] + 4 end          -- Glide mode: no box, only Apply and Cancel while a glide waits
     end
     local x = 6                        -- fixed in the top left corner: it does not move with zoom or scrolling
     local y = 4                      -- a row at the top edge of the roll
@@ -1377,9 +1383,63 @@ local function do_import(take, b, taken)
         S.status = string.format("imported \"%s\" (%d points) into the box: Apply to finish, Cancel to take it back", e.name or "curve", #pts)
     else pstroke = nil end
 end
+-- ---------- Glide: the first note glides to the pitch where the next note starts ----------
+-- The line runs over the first note (start spot anchored at the note start, end spot at the note end, moving up and down; it clicks onto the pitch where
+-- the next note starts). It is written on the first note's own channel, relative to that note's pitch; the last value then holds (the usual tail).
+local function glide_info(take, A)
+    refresh_cache(take)
+    C.RANGE = S.range
+    local B
+    for _, n in ipairs(cache.notes) do
+        if n.s > A.s and (not B or n.s < B.s) then B = n end
+    end
+    if not B then return nil, "Glide: there is no next note to glide to" end
+    local ev = cache.ev[A.ch] or {}
+    -- the glide runs over the first note: the start spot sits at the note start (anchored), the end spot at the note end (up/down only)
+    local sv = C.value_at(ev, A.s)
+    local gv = C.value_at(ev, math.max(A.s, math.ceil(A.e) - 1))
+    local vB = C.value_at(cache.ev[B.ch] or {}, B.s)
+    local absB = B.pitch + (vB - 8192) / 8192 * S.range
+    local tv = math.max(0, math.min(16383, math.floor(8192 + (absB - A.pitch) / S.range * 8192 + 0.5)))
+    return { note = A, B = B, sx = A.s, sv = math.floor(sv + 0.5), gx = math.ceil(A.e), gv = math.floor(gv + 0.5), tx = B.s, tv = tv }
+end
+local function glide_trial(take)
+    local G = glide
+    if G.snap and G.written then restore_snapshot(take, G.snap) end
+    G.snap = G.snap or take_snapshot(take)
+    G.written = false
+    local n = find_note(take, G.note)
+    local events = { { ppq = G.sx, value = math.floor(G.sv + 0.5) }, { ppq = G.gx, value = G.gv } }
+    local out = n and limited(take, n, events, { G.sx, G.gx + 1 }, true, 0)          -- no blend at the ends: the glide must arrive exactly
+    local ch = out and write_curve(take, n, out, "glide (waiting)", false)
+    if not ch then S.status = S.lim_note or "glide: nothing to write"; return false end
+    G.written = true
+    written = nil
+    local _, h = reaper.MIDI_GetHash(take, false, "")
+    G.hash = h
+    return true
+end
 cancel_stroke = function(take)
     if pstroke and pstroke.snap and pstroke.written then restore_snapshot(take, pstroke.snap); S.status = "cancelled: the take is as it was" end
     pstroke = nil
+end
+
+local function glide_press(st, mapper, rx, ry)
+    local note = sel_note(st.take)
+    if not note then S.status = "Glide: select one note first (Shift+Win click)"; return nil end
+    local G = glide
+    if not G then
+        local info, why = glide_info(st.take, note)
+        if not info then S.status = why; return nil end
+        G = info
+    end
+    C.RANGE = S.range
+    local base, rh = mapper.y(note.pitch), mapper.view.rowHeight
+    local ex, ey = mapper.x(G.gx), C.y_from_value(G.gv, base, rh)
+    if (rx - ex) ^ 2 + (ry - ey) ^ 2 > 169 then S.status = "Glide: grab the red end spot at the end of the note (it moves up and down)"; return nil end
+    local which = "end"
+    if not glide then G.key = bkey(st.take, note); G.hash = cache.hash; glide = G end
+    return { tool = 6, kind = "glide", which = which, x0 = rx, y0 = ry, moved = false, pts = {} }
 end
 
 -- ---------- overlay ----------
@@ -1478,6 +1538,10 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             local x, y = mapper.x(e.ppq), C.y_from_value(e.value, base, mapper.view.rowHeight)
             if px then
                 if not dashed then
+                    if pe.square and y ~= py then          -- a held value (square shape): flat, then the step
+                        thick(ov.bm, px, py, x, py, (gr and (pe.ppq + e.ppq) / 2 >= gr[1] and (pe.ppq + e.ppq) / 2 <= gr[2]) and 0xFF40FF70 or 0xFFFFD040)
+                        px = x
+                    end
                     local mid = (pe.ppq + e.ppq) / 2
                     thick(ov.bm, px, py, x, y, (gr and mid >= gr[1] and mid <= gr[2]) and 0xFF40FF70 or 0xFFFFD040)
                 else          -- the old curve while a new one is shown: 8 px on, 6 px off
@@ -1520,7 +1584,7 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             reaper.JS_LICE_FillRect(ov.bm, x - 4, y - 4, 9, 9, 0xFFFFFFFF, 1, "COPY")
         end
     end
-    if box_view then                 -- the white box of the selected note (with its dots when an edit is waiting)
+    if box_view and not box_view.hidden then                 -- the white box of the selected note (with its dots when an edit is waiting)
         local bv = box_view
         local g = box_geom(mapper, bv.b, bv.P)
         local col, a_ = 0xFFFFFFFF, (bv.dragging or bv.P) and 1 or 0.85
@@ -1561,6 +1625,24 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
                 local off = d.side == "t" and -14 or 14
                 seg(dx, dl, dx, dl + off / 14 * 8); square(dx, dl + off, 0xFF40C8FF)
             end
+        end
+    end
+    if glide_draw then          -- Glide: the red line and spots (start = end of the curve, end = movable, ring = start pitch of the next note)
+        local g = glide_draw
+        local base, rh = mapper.y(g.note.pitch), mapper.view.rowHeight
+        local x1, y1 = mapper.x(g.sx), C.y_from_value(g.sv, base, rh)
+        local x2, y2 = mapper.x(g.gx), C.y_from_value(g.gv, base, rh)
+        local xt, yt = mapper.x(g.tx), C.y_from_value(g.tv, base, rh)
+        thick(ov.bm, x1, y1, x2, y2, 0xFFE53935)
+        if reaper.JS_LICE_FillCircle then
+            local function spot(x, y, r, fill)
+                x, y = math.floor(x), math.floor(y)
+                reaper.JS_LICE_FillCircle(ov.bm, x, y, r + 1, 0xFF000000, 1, "COPY", true)
+                reaper.JS_LICE_FillCircle(ov.bm, x, y, r, fill, 1, "COPY", true)
+            end
+            spot(xt, yt, 8, 0xFFE53935); spot(xt, yt, 4, 0xFF202020)          -- the ring: where the next curve starts
+            spot(x1, y1, 5, 0xFFE53935)
+            spot(x2, y2, 7, 0xFFE53935)
         end
     end
     if box_view then
@@ -1871,8 +1953,17 @@ local function frame()
         import_req = nil
         if cur_box and not stroke then do_import(st.take, cur_box, tk) else S.status = "import: select exactly one note (Shift+Win click) so its white box shows" end
     end
+    if glide and (not cur_box or glide.key ~= bkey(st.take, cur_box.note) or (glide.hash ~= cache.hash and not stroke)) then
+        glide = nil
+        S.status = "the glide was dropped (the note or its MIDI changed)"
+    end
+    glide_draw = glide
+    if not glide_draw and S.tool == 6 and S.enabled and cur_box and not stroke then
+        local info, why = glide_info(st.take, cur_box.note)
+        if info then glide_draw = info elseif why and not pstroke and not pend then S.status = why end
+    end
     if pstroke and not stroke and not pstroke.exact and pstroke.amt ~= S.smooth_amt then pstroke_trial(st.take) end        -- the Smoothing slider moved
-    local btn = cur_box and gesture and not stroke and inside and not S.bypass and button_at(mapper, cur_box, pend, st.w, rx, ry, pstroke ~= nil or (active and active.reduced and S.tool == 4) or false) or nil
+    local btn = cur_box and gesture and not stroke and inside and not S.bypass and button_at(mapper, cur_box, pend, st.w, rx, ry, pstroke ~= nil or (active and active.reduced and S.tool == 4) or (glide and glide.written) or false) or nil
     local btn_cmd = nil
     if btn and not btn_was then btn_cmd = btn.cmd end
     btn_was = btn ~= nil
@@ -1883,20 +1974,24 @@ local function frame()
         if cmd == "flat_box" then
             if cur_box and not stroke then drop_pend(st.take); cur_box = get_box(st.take); flat_box(st.take, cur_box) else S.status = "Flat: no box (select exactly one note)" end
         elseif cmd == "apply_box" then
-            if pstroke and not stroke then apply_stroke(st.take)
+            if glide and glide.written and not stroke then glide = nil; S.status = "glide applied"
+            elseif pstroke and not stroke then apply_stroke(st.take)
             elseif pend and not stroke then apply_pend(st.take)
             elseif active and active.reduced and not stroke then commit_ctl(st.take); S.status = "points reduced and written"
             else S.status = "Apply arrived, but nothing is waiting" end
         elseif cmd == "redo_raw" or cmd == "smooth_box" then
             if not stroke then redo_raw(st.take) end
         elseif cmd == "cancel_box" then
-            if active and active.reduced then reduce_cancel(); S.status = "cancelled: the points are back"
+            if glide then
+                if glide.written and glide.snap then restore_snapshot(st.take, glide.snap) end
+                glide = nil; S.status = "glide cancelled"
+            elseif active and active.reduced then reduce_cancel(); S.status = "cancelled: the points are back"
             elseif pstroke or pend then cancel_stroke(st.take); drop_pend(st.take); S.status = "cancelled" else S.status = "Cancel arrived, but nothing is waiting" end
         else
             S.status = "unknown command: " .. cmd
         end
     end
-    local bh = cur_box and gesture and not stroke and inside and not btn and box_hit(mapper, cur_box, rx, ry) or nil
+    local bh = cur_box and S.tool ~= 6 and gesture and not stroke and inside and not btn and box_hit(mapper, cur_box, rx, ry) or nil          -- (no box in Glide mode)
     if S.bypass and bh and not (bh.kind == "edge" and not bh.line) then bh = nil end          -- Ctrl: only the edge handles (they move the box alone)
 
     local preview = nil
@@ -1943,6 +2038,8 @@ local function frame()
         end
     elseif btn then
         -- a press on one of the buttons above the box: handled above, no stroke
+    elseif gesture and not stroke and inside and S.tool == 6 then
+        stroke = glide_press(st, mapper, rx, ry)
     elseif gesture and not stroke and inside and S.tool == 4 then
         stroke = smooth_press(st, mapper, rx, ry, (state & 16) ~= 0)
         if not stroke then S.status = "no note under the cursor and none selected" end
@@ -1962,7 +2059,20 @@ local function frame()
         end
     elseif gesture and stroke then
         local rxx = math.max(0, math.min(st.w, rx)); local ryy = math.max(0, math.min(st.h, ry))
-        if stroke.tool == 1 and not S.bypass then
+        if stroke.tool == 6 then
+            local G = glide
+            if G then
+                C.RANGE = S.range
+                local base, rh = mapper.y(G.note.pitch), mapper.view.rowHeight
+                -- the end spot moves up and down only; it clicks onto the pitch where the next note starts (the ring)
+                local gv = math.max(0, math.min(16383, math.floor(C.value_from_y(ryy, base, rh) + 0.5)))
+                if math.abs(ryy - C.y_from_value(G.tv, base, rh)) <= 10 then gv = G.tv end
+                G.gv = gv
+                local gx = G.gx
+                if math.abs(rxx - stroke.x0) > 3 or math.abs(ryy - stroke.y0) > 3 then stroke.moved = true end
+                S.status = string.format("glide: the note ends %+.2f semitones from its pitch%s", (G.gv - 8192) / 8192 * S.range, G.gv == G.tv and " (on the next note's pitch)" or "")
+            end
+        elseif stroke.tool == 1 and not S.bypass then
             local last = stroke.pts[#stroke.pts]
             local sx, sy = snap_point(mapper, rxx, ryy)
             if math.abs(last.x - sx) >= 1 or math.abs(last.y - sy) >= 1 then stroke.pts[#stroke.pts + 1] = { x = sx, y = sy, alt = (state & 16) ~= 0 } end
@@ -2114,6 +2224,12 @@ local function frame()
                     S.status = S.lim_note or "nothing to change here"
                 end
             end
+        end
+        stroke = nil
+    elseif stroke and not gesture and stroke.tool == 6 then
+        if glide then
+            if not stroke.moved then glide.gv = glide.tv end          -- a click puts the end spot on the next note's start pitch
+            if glide_trial(st.take) then S.status = "glide written to the pitch bends, still waiting: Apply to finish, Cancel to take it back" end
         end
         stroke = nil
     elseif stroke and not gesture and stroke.tool == 4 then
@@ -2284,7 +2400,7 @@ local function frame()
         if stroke then written = nil end
         box_view = nil
         if cur_box then
-            box_view = { note = cur_box.note, lo = cur_box.lo, hi = cur_box.hi, A = cur_box.A, At = cur_box.At, Ab = cur_box.Ab, b = cur_box, P = pend, waiting = pstroke ~= nil or (active and active.reduced and S.tool == 4) or false }
+            box_view = { note = cur_box.note, lo = cur_box.lo, hi = cur_box.hi, A = cur_box.A, At = cur_box.At, Ab = cur_box.Ab, b = cur_box, P = pend, hidden = S.tool == 6, waiting = pstroke ~= nil or (active and active.reduced and S.tool == 4) or (glide and glide.written) or false }
             if stroke and stroke.tool == 5 and stroke.p and not pend then
                 local pp = stroke.p
                 box_view.P = { b = cur_box, lo2 = pp.lo2, hi2 = pp.hi2, kt = pp.ky, kb = pp.ky, dots = {} }
@@ -2297,10 +2413,11 @@ local function frame()
         if show and S.limit then local lo, hi = time_range(st.take, show); if lo then S.rng = { lo, hi } end end
         green_range, green_note = nil, nil
         if pend and pend.pre and pend.pre.glo and (preview == nil or preview == pend.pre) then green_range, green_note = { pend.pre.glo, pend.pre.ghi }, pend.pre.note
+        elseif glide and glide.written then green_range, green_note = { glide.sx, glide.gx }, glide.note
         elseif pstroke and cur_box then green_range, green_note = { cur_box.lo, cur_box.hi }, cur_box.note end
-        draw(st, mapper, show, stroke and (stroke.tool == 1 or stroke.kind == "draw" or (stroke.tool == 3 and not S.bypass and not stroke.weaker)) and stroke.pts or nil, preview or (pend and pend.pre) or (S.tool == 4 and active and active.reduced and active.take == st.take and active.pre) or written, S.show and faint_curves(st.take, mapper, st.w) or nil,
+        draw(st, mapper, show, stroke and (stroke.tool == 1 or stroke.kind == "draw" or (stroke.tool == 3 and not S.bypass and not stroke.weaker)) and stroke.pts or nil, S.tool ~= 6 and (preview or (pend and pend.pre) or (S.tool == 4 and active and active.reduced and active.take == st.take and active.pre) or written) or nil, S.show and S.tool ~= 6 and faint_curves(st.take, mapper, st.w) or nil,
              S.tool == 4 and active and active.take == st.take and active or nil,
-             S.show_sel and selected_curves(st.take, (stroke and stroke.note) or (pend and find_note(st.take, pend.b.note))) or nil,
+             S.show_sel and S.tool ~= 6 and selected_curves(st.take, (stroke and stroke.note) or (pend and find_note(st.take, pend.b.note))) or nil,
              S.snap and inside and snap_dots(mapper, rx, ry, 50) or nil, stroke and snap_hit or nil)
     end
 end
@@ -2354,10 +2471,15 @@ local function gui()
                 if reaper.ImGui_RadioButton(ctx, "Vibrato", S.tool == 3) then S.tool = 3 end
                 reaper.ImGui_SameLine(ctx)
                 if reaper.ImGui_RadioButton(ctx, "Points", S.tool == 4) then S.tool = 4 end
+                reaper.ImGui_SameLine(ctx)
+                if reaper.ImGui_RadioButton(ctx, "Glide", S.tool == 6) then S.tool = 6 end
                 reaper.ImGui_Separator(ctx)
                 if S.tool == 1 then
                     local _, sa = reaper.ImGui_SliderInt(ctx, "Smoothing (%)", S.smooth_amt, 0, 100); S.smooth_amt = sa
                     reaper.ImGui_Text(ctx, "Draw with Shift+Win. Alt while drawing smooths only that stretch.\nThe Smooth button on the roll has its own slider.")
+                end
+                if S.tool == 6 then
+                    reaper.ImGui_Text(ctx, "Select a note (Shift+Win click). Red line: from the end of its curve to the start of the\nnext note. Drag the red end spot; click it, or drag it near the ring, to snap it to the pitch\nwhere the next curve starts. Apply or Cancel.")
                 end
                 if S.tool == 2 then
                     reaper.ImGui_Text(ctx, "Click a note: its bends and its release tail are removed.\nWith a box (Shift+Ctrl+Win drag): flat only inside the box.")
@@ -2449,6 +2571,6 @@ local function main()
 end
 reaper.atexit(remove_overlay)
 if MPECREATOR_TEST then MPECREATOR_TEST.written = function() return written end; MPECREATOR_TEST.sel = function() return sel_cache.list end
-    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end
+    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
     MPECREATOR_TEST.roundtrip = function(ctl) return dec_ctl(enc_ctl(ctl)) end; MPECREATOR_TEST.activate = function(take, note) activate(take, note) return active.ctl end end   -- for tests/mock_reaper.lua only
 main()

@@ -56,7 +56,7 @@ A curve is measured in piano roll rows from the middle of the note: **one row up
 
 The window has three tabs and a status area. **Tools** holds what you use while you work. **Settings** holds what you set once. **Help** has the key summary and the lines for finding problems. The **On** tick at the top and the status lines at the bottom are always there.
 
-- **Tools tab:** the tool (Freehand, Reset to Flat, Vibrato, Points) with the settings of the chosen tool (Smoothing, Depth, Rate, Weaker step, Reduce points), the tick "Show the box of the selected note" and "Back to the default box".
+- **Tools tab:** the tool (Freehand, Reset to Flat, Vibrato, Points, Glide) with the settings of the chosen tool (Smoothing, Depth, Rate, Weaker step, Reduce points), the tick "Show the box of the selected note" and "Back to the default box".
 - **Settings tab:** the keys for the mouse gestures (the modifier), what is shown, behaviour (snap, time selection, channels), pitch bend range, release and Min ticks, and the Offset X and Y of the overlay.
 - **Help tab:** the key summary and the diagnostic lines (mouse state, time base, write times).
 
@@ -122,6 +122,20 @@ Vibrato is a **sine wave at the Rate** you set, multiplied by a **depth envelope
 The last half cycle of every vibrato falls to zero depth, so the pitch ends on the curve under it and nothing odd is held after the note ends. The edges of a selection blend in over a few ticks.
 
 Vibrato is added on top of the curve that the note already has. Making vibrato again over the same stretch replaces the earlier vibrato and keeps the curve under it. The take remembers that curve (inside the take, saved with the project), so you can change the vibrato again after closing REAPER. The memory is used only while the note's bends are still exactly what MPEcreator wrote; after a native edit, an existing vibrato counts as the curve of the note.
+
+### Glide
+
+The fifth tool, **Glide**, makes a note glide to the pitch where the next note starts. The two notes are on different channels, so the glide is independent of the next note: it never matters whether the notes touch, overlap or have a gap.
+
+1. Select the first note with Shift+Win click and choose **Glide** in the Tools tab.
+2. A **red line** appears over the note, with red spots:
+   - the **start spot**, at the start of the note, is anchored (it stays at the note's own pitch);
+   - the **end spot**, at the end of the note, moves **up and down** only;
+   - the **ring** marks the pitch where the next note starts.
+3. **Drag the end spot** up or down. Near the ring's pitch it **clicks** onto it. A plain **click** on the end spot puts it on the ring's pitch at once.
+4. When you let go, the line is written to the pitch bends of the first note's channel (relative to that note's own pitch) and shown green. After the end of the note the last pitch holds, as with every curve (the Hold setting). **Apply** makes it final and **Cancel** takes it back.
+
+In Glide mode there are **no yellow lines** either (the glide is the red line; the yellow line belongs to the other system and returns when you choose another tool). There is **no white box** (it is hidden and its handles do not react); only the red spots, and Apply and Cancel while a glide waits. The glide replaces the bends of the first note. It is a straight line for now; Bezier handles to shape it are planned. The "next note" is the next note in time after the selected one, on any channel.
 
 ### Import a curve from ReaCat or ReaNvelopes
 

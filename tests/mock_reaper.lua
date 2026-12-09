@@ -37,6 +37,7 @@ R.MIDI_SetNote = function(_, i, sel, mut, s, e, ch, pitch) local n = W.notes[i +
 R.MIDI_GetCC = function(_, i) local c = W.ccs[i + 1]; if not c then return false end return true, false, false, c.ppq, c.msg, c.ch, c.m2, c.m3 end
 R.MIDI_DeleteCC = function(_, i) table.remove(W.ccs, i + 1) end
 R.MIDI_InsertCC = function(_, sel, mut, ppq, msg, ch, m2, m3) W.ccs[#W.ccs + 1] = { ppq = ppq, msg = msg, ch = ch, m2 = m2, m3 = m3 }; return true end
+R.MIDI_GetCCShape = function(_, i) local c = W.ccs[i + 1]; return true, c and c.shape or 0, 0 end
 R.MIDI_SetCCShape = function(_, i, shape) W.ccs[i + 1].shape = shape end
 R.MIDI_Sort = function() table.sort(W.ccs, function(a, b) return a.ppq < b.ppq end) end
 R.MIDI_GetHash = function() local t = {} for _, c in ipairs(W.ccs) do t[#t + 1] = c.ppq .. c.ch .. c.m2 .. c.m3 end for _, n in ipairs(W.notes) do t[#t + 1] = "n" .. n.s .. "-" .. n.e .. "-" .. n.ch .. "-" .. n.pitch end return true, table.concat(t, ",") end
@@ -102,6 +103,7 @@ R.ImGui_RadioButton = function(_, label, on)
     if label == "Reset to Flat" and want_tool == 2 and not on then return true end
     if label == "Vibrato" and want_tool == 3 and not on then return true end
     if label == "Points" and want_tool == 4 and not on then return true end
+    if label == "Glide" and want_tool == 6 and not on then return true end
     return false
 end
 R.ImGui_Begin = function() return true, true end
@@ -1357,6 +1359,40 @@ check(MPECREATOR_TEST.pstroke() == nil and first_nonneutral() == nil, "Cancel ta
 MPECREATOR_TEST.import({ entry = entry }); step(8)
 reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 check(MPECREATOR_TEST.pstroke() == nil and first_nonneutral() ~= nil, "Apply keeps it")
+end
+
+
+do
+-- (36) Glide: the line runs over the first note: start spot anchored at the note start, end spot at the note end (up/down), clicks onto the next note's pitch
+MPECREATOR_TEST.write_now(true)
+for _, second in ipairs({ 800, 400, 300 }) do
+    W.ccs = {}
+    W.notes = { { s = 0, e = 400, ch = 1, pitch = 60, sel = true }, { s = second, e = second + 400, ch = 2, pitch = 64, sel = false } }
+    want_tool = 6; step(8)
+    local _, gd = MPECREATOR_TEST.glide()
+    check(gd and gd.sx == 0 and gd.gx == 400 and gd.tx == second and gd.tv > 8192 + 600, "next note at " .. second .. ": start spot at the note start, end spot at the note end, ring at the next start")
+    local base = py(60)
+    local function yv(v) return base - (v - 8192) / 8192 * 48 * ROWH end
+    -- a drag moves the end spot up and down only
+    mouse(px(gd.gx), yv(gd.gv), SHIFTWIN); step(); mouse(px(gd.gx + 80), yv(gd.gv) - 8, SHIFTWIN); step(); mouse(px(gd.gx + 80), yv(gd.gv) - 16, SHIFTWIN); step()
+    mouse(px(gd.gx + 80), yv(gd.gv) - 16, 0); step(8)
+    local g1 = MPECREATOR_TEST.glide()
+    check(g1 and g1.gx == 400 and g1.gv > 8192 + 100 and g1.gv ~= g1.tv and g1.written, "dragging moves the end spot up, not sideways (" .. tostring(g1 and g1.gv) .. ")")
+    -- a click snaps it to the next note's pitch
+    mouse(px(g1.gx), yv(g1.gv), SHIFTWIN); step(); mouse(px(g1.gx), yv(g1.gv), 0); step(8)
+    local g2 = MPECREATOR_TEST.glide()
+    check(g2 and g2.gv == g2.tv, "a click puts the end spot on the next note's pitch")
+    local at_end, at_mid = nil, nil
+    for _, c in ipairs(ccs_on(1)) do
+        local v = c.m2 | (c.m3 << 7)
+        if c.ppq == 400 then at_end = v end
+        if c.ppq >= 190 and c.ppq <= 210 then at_mid = v end
+    end
+    check(at_end and math.abs(at_end - g2.tv) < 5, "channel 1 reaches the next note's pitch at the end of its own note (" .. tostring(at_end) .. " vs " .. g2.tv .. ")")
+    reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+    check(MPECREATOR_TEST.glide() == nil and first_nonneutral() == nil, "Cancel takes the glide back")
+end
+want_tool = 1; step(8)
 end
 
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
