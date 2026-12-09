@@ -2199,8 +2199,26 @@ end
 
 local function gui()
     reaper.ImGui_SetNextWindowSize(ctx, 540, 640, reaper.ImGui_Cond_FirstUseEver())
+    -- the title bar is the yellow of the written line while MPEcreator is ON (dark text on it)
+    local pushed = 0
+    if S.enabled then
+        for _, c in ipairs({ reaper.ImGui_Col_TitleBg(), reaper.ImGui_Col_TitleBgActive(), reaper.ImGui_Col_TitleBgCollapsed() }) do
+            reaper.ImGui_PushStyleColor(ctx, c, 0xD9BE6AFF); pushed = pushed + 1
+        end
+        reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), 0x202020FF); pushed = pushed + 1
+    end
     local visible, open = reaper.ImGui_Begin(ctx, "MPEcreator", true)
+    if pushed > 0 then reaper.ImGui_PopStyleColor(ctx, pushed) end
     if visible then
+        do          -- "tjingboem productions" in grey at the right of the title bar, like the other tools
+            local label = "tjingboem productions"
+            local dl = reaper.ImGui_GetForegroundDrawList(ctx)
+            local wx, wy = reaper.ImGui_GetWindowPos(ctx)
+            local ww = reaper.ImGui_GetWindowWidth(ctx)
+            local lw, lh = reaper.ImGui_CalcTextSize(ctx, label)
+            local th = reaper.ImGui_GetFrameHeight(ctx)
+            reaper.ImGui_DrawList_AddText(dl, wx + ww - lw - 30, wy + (th - lh) * 0.5, S.enabled and 0x5A4A10FF or 0x8C8C8CFF, label)
+        end
         local _, en = reaper.ImGui_Checkbox(ctx, "On", S.enabled); S.enabled = en
         if reaper.ImGui_BeginTabBar(ctx, "mpc_tabs") then
             -- ---------- Tools: what you use while working ----------

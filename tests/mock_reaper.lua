@@ -104,6 +104,10 @@ R.ImGui_RadioButton = function(_, label, on)
     return false
 end
 R.ImGui_Begin = function() return true, true end
+for _, nme in ipairs({ "Col_TitleBg", "Col_TitleBgActive", "Col_TitleBgCollapsed", "Col_Text" }) do R["ImGui_" .. nme] = function() return 1 end end
+R.ImGui_PushStyleColor = function() end; R.ImGui_PopStyleColor = function() end
+R.ImGui_GetForegroundDrawList = function() return 1 end; R.ImGui_GetWindowPos = function() return 0, 0 end; R.ImGui_GetWindowWidth = function() return 500 end
+R.ImGui_CalcTextSize = function() return 100, 12 end; R.ImGui_GetFrameHeight = function() return 20 end; R.ImGui_DrawList_AddText = function() end
 R.ImGui_Button = function() return false end
 R.ImGui_CollapsingHeader = function() return false end
 R.ImGui_BeginTabBar = function() return true end
