@@ -731,10 +731,10 @@ check(dev1 > dev0 * 1.8 and dev1 < dev0 * 2.2, "dragging the top edge up doubles
 -- the right edge: twice as wide in time
 bx = MPECREATOR_TEST.box()
 local lo0, hi0 = bx.lo, bx.hi
-mouse(px(hi0), cy, SHIFTWIN); step()
-mouse(px(hi0 * 1.5), cy, SHIFTWIN); step()
-mouse(px(hi0 * 2), cy, SHIFTWIN); step()
-mouse(px(hi0 * 2), cy, 0); step(3)
+mouse(px(hi0) + 14, cy, SHIFTWIN); step()                       -- the square handle sits 14 px outside the right edge
+mouse(px(hi0 * 1.5) + 14, cy, SHIFTWIN); step()
+mouse(px(hi0 * 2) + 14, cy, SHIFTWIN); step()
+mouse(px(hi0 * 2) + 14, cy, 0); step(3)
 check(lastbend() >= hi0 * 1.9, "dragging the right edge makes the curve twice as long (" .. hi0 .. " -> " .. lastbend() .. ")")
 -- Win+Alt click hides the box and shows it again
 mouse(px(300), py(70), 1 | 16 | 32); step(); mouse(px(300), py(70), 0); step(3)
@@ -899,8 +899,8 @@ want_tool = 1; want_smooth = 0; step(8)
 mouse(px(100), py(60), SHIFTWIN | 4); step()
 for i = 1, 8 do mouse(px(100 + i * 70), py(60), SHIFTWIN | 4); step() end
 mouse(px(660), py(60), 0); step(3)
-mouse(px(60), py(60), SHIFTWIN); step()
-for i = 1, 40 do mouse(px(60 + i * 20), py(60) - 30 * ((i % 2 == 0) and 1 or -1), SHIFTWIN); step() end
+mouse(px(40), py(60), SHIFTWIN); step()
+for i = 1, 40 do mouse(px(40 + i * 20), py(60) - 30 * ((i % 2 == 0) and 1 or -1), SHIFTWIN); step() end
 mouse(px(860), py(60), 0); step(8)
 local function rb(a, b)
     local r, prev = 0, nil
@@ -957,6 +957,24 @@ check(rec:find(",20;", 1, true) and not rec:find(",90;", 1, true), "a second red
 reaper.SetExtState("MPEcreator", "cmd", "redo_raw", false); step(8)
 check((TAKE_EXT["P_EXT:MPEcreator_memory"] or ""):find("raw~", 1, true) ~= nil, "...and the raw stroke is still there after the third redo")
 want_smooth = 0; step()
+
+
+-- (24) a stroke can start exactly at the note start, at the pitch line (where the box's left edge is): it draws, the box does not move
+W.ccs = {}
+W.notes = { { s = 0, e = 900, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_smooth = 0; want_limit = false; step(8)
+mouse(px(300), py(60), SHIFTWIN | 4); step(); mouse(px(300), py(60), 0); step()          -- the default box
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(100 + i * 25), py(60) - 2 * i, SHIFTWIN); step() end
+mouse(px(600), py(60) - 40, 0); step(8)
+local first = MPECREATOR_TEST.box()
+local n24 = #W.ccs
+mouse(px(0), py(60), SHIFTWIN); step()                       -- exactly on the note start, on the pitch line
+for i = 1, 20 do mouse(px(i * 30), py(60) - 3 * i, SHIFTWIN); step() end
+mouse(px(600), py(60) - 60, 0); step(8)
+local second = MPECREATOR_TEST.box()
+check(maxdev() > 400 and val_at_tick(600) > 8192 + 200, "a stroke starting at the note start draws a curve (maxdev " .. maxdev() .. ")")
+check(first and second and first.lo == second.lo, "...and the box did not move (" .. tostring(first and first.lo) .. " / " .. tostring(second and second.lo) .. ")")
 
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

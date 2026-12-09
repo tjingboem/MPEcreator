@@ -963,7 +963,9 @@ local function box_hit(mapper, b, x, y)
     local ybot = in_x and g.bot(math.max(0, math.min(1, u2))) or nil
     local hi_y, lo_y = g.cm - g.hpx0 * g.kt, g.cm + g.hpx0 * g.kb
     local in_y = y >= math.min(hi_y, ytop or hi_y) - tol and y <= math.max(lo_y, ybot or lo_y) + tol
-    local ex = in_y and (math.abs(x - g.x1) <= tol and "l" or math.abs(x - g.x2) <= tol and "r") or nil
+    -- the left and right edges are NOT grabbable along their line (a stroke must be able to start at the note start): only their square handles,
+    -- which sit 14 px outside the box
+    local ex = ((x - (g.x1 - 14)) ^ 2 + (y - g.cm) ^ 2 <= 100 and "l") or ((x - (g.x2 + 14)) ^ 2 + (y - g.cm) ^ 2 <= 100 and "r") or nil
     local ey = (ytop and math.abs(y - ytop) <= tol and "t") or (ybot and math.abs(y - ybot) <= tol and "b") or nil
     local on_handle = ey and math.abs(x - g.px(0.5)) <= 10          -- the square in the middle of the edge scales; the rest of the line adds a dot
     if ex or ey then return { kind = "edge", x = ex, y = ey, line = ey and not on_handle or nil, u2 = u2, g = g } end
@@ -1307,7 +1309,8 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             reaper.JS_LICE_FillRect(ov.bm, x - 6, y - 6, 13, 13, 0xFF000000, 1, "COPY")
             reaper.JS_LICE_FillRect(ov.bm, x - 5, y - 5, 11, 11, fill, 1, "COPY")
         end
-        square(g.x1, g.cm, col); square(g.x2, g.cm, col)
+        seg(g.x1 - 8, g.cm, g.x1, g.cm); seg(g.x2, g.cm, g.x2 + 8, g.cm)
+        square(g.x1 - 14, g.cm, col); square(g.x2 + 14, g.cm, col)
         square(g.px(0.5), g.top(0.5), col); square(g.px(0.5), g.bot(0.5), col)
         if not bv.b.flat and reaper.JS_LICE_FillCircle then          -- the round shift handle in the middle
             local hx, hy = math.floor(g.px(0.5)), math.floor(g.cm)
