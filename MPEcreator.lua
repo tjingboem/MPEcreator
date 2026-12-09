@@ -1666,7 +1666,7 @@ local function glide_press(st, mapper, rx, ry)
     C.RANGE = S.range
     local rh = mapper.view.rowHeight
     local hit, best = nil, 169
-    -- the arrow at 2/3 of a line is a handle: drag it up or down to bend the glide (a click makes the line straight again)
+    -- the arrow at 2/3 of a line is a handle: drag it up or down to bend the glide (a click removes the glide)
     for _, it in ipairs(items) do
         local ax, ay = mapper.x(it.sx + (it.gx - it.sx) * GLIDE_U), C.y_from_value(glide_value(it, GLIDE_U), mapper.y(it.note.pitch), rh)
         local len = math.abs(mapper.x(it.gx) - mapper.x(it.sx))
@@ -2561,7 +2561,9 @@ local function frame()
         stroke = nil
     elseif stroke and not gesture and stroke.tool == 6 then
         if glide and stroke.item then
-            if not stroke.moved and stroke.kind == "bend" then stroke.item.bd = 0          -- a click on the arrow: straight again
+            if not stroke.moved and stroke.kind == "bend" then          -- a click on the arrow removes the glide: the note is flat again
+                local it = stroke.item
+                it.sv, it.gv, it.bd = 8192, 8192, 0
             elseif not stroke.moved then stroke.item.gv = stroke.item.tv end          -- a click puts the end spot on the next note's start pitch
             if glide_trial(st.take) then S.status = "glide written to the pitch bends, still waiting: Apply to finish, Cancel to take it back" end
         end

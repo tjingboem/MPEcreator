@@ -1481,7 +1481,7 @@ check(#ccs_on(1) > 4, "a bent glide is written as several bends (" .. #ccs_on(1)
 local ax2, ay2 = px(i1.sx + (i1.gx - i1.sx) * u), yv(glide_check_value and 0 or (i1.sv + (i1.gv - i1.sv) * u + i1.bd))
 mouse(ax2, ay2, SHIFTWIN); step(); mouse(ax2, ay2, 0); step(8)
 local g2 = MPECREATOR_TEST.glide()
-check(g2 and g2.items[1].bd == 0, "a click on the arrow makes the glide straight again")
+check(g2 and g2.items[1].bd == 0 and g2.items[1].gv == 8192, "a click on the arrow removes the glide (flat)")
 reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
 want_tool = 1; step(8)
 end
