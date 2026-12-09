@@ -1,0 +1,1801 @@
+--[[
+ReaMPE Linux prototype (7 Dec 2026)
+Draw a pitch curve over ONE note in REAPER's MIDI editor: hold Ctrl+Alt and drag with the left mouse button, starting over a note that is
+selected (or under the cursor). On release the curve is written as pitch bend on that note's channel (+-48 semitones, MPE style).
+Needs: js_ReaScriptAPI, ReaImGui, SWS not needed. Timebase of the MIDI editor must be Beats.
+Setup once: Preferences > Editing Behavior > Mouse Modifiers > "MIDI piano roll" > "Left drag" > Ctrl+Alt: set to "No action".
+Run the script from the Action List (it keeps running; close its small window to stop).
+Overlay: green line = your stroke, dashed grey = the note as this script computes it. If the grey box does not sit on the note, move
+"Offset X/Y" in the window until it does and tell Claude the numbers.
+]]
+local info = debug.getinfo(1, "S")
+local dir = info.source:match("^@(.*[/\\])") or ""
+package.path = dir .. "?.lua;" .. package.path
+local C = require("ReaMPE_core")
+
+if not reaper.JS_Window_FindChildByID or not reaper.ImGui_CreateContext then
+    reaper.MB("This script needs js_ReaScriptAPI and ReaImGui (install both with ReaPack).", "ReaMPE", 0)
+    return
+end
+
+local ctx = reaper.ImGui_CreateContext("ReaMPE Linux")
+local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false, smooth_amt = 0, keep_channels = false, hold_on = true, hold_s = 2.0, vib_step = 0.4, show_box = true, show_sel = true, snap = true, snap_r = 10,
+           vib = { depth = C.VIB_DEFAULT.depth, rate = C.VIB_DEFAULT.rate, start = C.VIB_DEFAULT.start, ramp = C.VIB_DEFAULT.ramp } }   -- tool 1 Freehand, 2 Flat, 3 Vibrato, 4 Smooth   -- mod 1 = Ctrl+Alt, 2 = Win, 3 = Shift+Win
+local saved_range = tonumber(reaper.GetExtState("ReaMPE", "range"))
+if saved_range and saved_range >= 1 and saved_range <= 96 then S.range = math.floor(saved_range) end
+local ov = { bm = nil, roll = nil, w = 0, h = 0 }
+local stroke = nil          -- { pts = {}, note = {...}, view = ..., rect = {...} }
+local last_draw = 0
+local written = nil      -- { note, events, t }: the last written curve, shown for a few seconds
+
+-- ---------- helpers ----------
+local function editor_state()
+    local ed = reaper.MIDIEditor_GetActive()
+    if not ed then return nil end
+    local take = reaper.MIDIEditor_GetTake(ed)
+    if not take or not reaper.ValidatePtr2(0, take, "MediaItem_Take*") then return nil end
+    local roll = reaper.JS_Window_FindChildByID(ed, 1001)
+    if not roll then return nil end
+    local ok, l, t, r, b = reaper.JS_Window_GetClientRect(roll)
+    if not ok then return nil end
+    if t > b then t, b = b, t end
+    return { ed = ed, take = take, roll = roll, l = l, t = t, w = r - l, h = b - t }
+end
+
+local function take_view(take)
+    local item = reaper.GetMediaItemTake_Item(take)
+    local ok, chunk = reaper.GetItemStateChunk(item, "", false)
+    if not ok then return nil end
+    local n = 0
+    for i = 0, reaper.CountTakes(item) - 1 do
+        if reaper.GetTake(item, i) == take then n = i break end
+    end
+    return C.parse_view(chunk, n)
+end
+
+local function note_info(take, idx)
+    local ok, sel, muted, s, e, ch, pitch, vel = reaper.MIDI_GetNote(take, idx)
+    if not ok then return nil end
+    return { idx = idx, sel = sel, s = s, e = e, ch = ch, pitch = pitch }
+end
+
+-- the note to shape: a selected one that holds the cursor, else the note under the cursor, else the first selected
+local function pick_note(take, mapper, px, py)
+    local under, first_sel
+    local ppq = mapper.ppq(px)
+    local row = mapper.pitch_row(py)
+    for i = 0, ({ reaper.MIDI_CountEvts(take) })[2] - 1 do
+        local n = note_info(take, i)
+        if n then
+            if n.sel and not first_sel then first_sel = n end
+            if n.pitch == row and ppq >= n.s and ppq <= n.e then
+                if n.sel then return n end
+                under = under or n
+            end
+        end
+    end
+    return under or first_sel
+end
+
+local function overlaps(a_s, a_e, b_s, b_e) return a_s < b_e and b_s < a_e end
+
+-- ticks in 2 seconds after a note end: the longest pause between two events of a release tail
+local function gap_ppq(take, e)
+    return reaper.MIDI_GetPPQPosFromProjTime(take, reaper.MIDI_GetProjTimeFromPPQPos(take, e) + math.max(2, S.hold_s + 1)) - e
+end
+
+-- ---------- faint preview of every curve in the take ----------
+local cache = { take = nil, hash = nil, notes = {}, ev = {}, chan_used = {} }
+local function refresh_cache(take)
+    local _, h = reaper.MIDI_GetHash(take, false, "")
+    if cache.take == take and cache.hash == h then return end
+    local t0 = reaper.time_precise()
+    cache.take, cache.hash, cache.notes, cache.ev, cache.chan_used = take, h, {}, {}, {}
+    local _, nn, ncc = reaper.MIDI_CountEvts(take)
+    for i = 0, nn - 1 do
+        local ok, sel, muted, s_, e_, ch, pitch = reaper.MIDI_GetNote(take, i)
+        if ok then cache.notes[#cache.notes + 1] = { s = s_, e = e_, ch = ch, pitch = pitch, muted = muted } end
+    end
+    for i = 0, ncc - 1 do
+        local ok, _, _, ppq, cmsg, cch, m2, m3 = reaper.MIDI_GetCC(take, i)
+        if ok then cache.chan_used[cch] = true end
+        if ok and cmsg == 0xE0 then
+            local l = cache.ev[cch]
+            if not l then l = {}; cache.ev[cch] = l end
+            l[#l + 1] = { ppq = ppq, value = m2 | (m3 << 7) }
+        end
+    end
+    for _, l in pairs(cache.ev) do table.sort(l, function(a, b) return a.ppq < b.ppq end) end
+    -- does the score look like MPE? >= 2 channels carry notes, and on no channel do two notes overlap
+    local by = {}
+    for _, n in ipairs(cache.notes) do
+        local l = by[n.ch]
+        if not l then l = {}; by[n.ch] = l end
+        l[#l + 1] = n
+    end
+    local chans, clash = 0, false
+    for _, l in pairs(by) do
+        chans = chans + 1
+        table.sort(l, function(a, b) return a.s < b.s end)
+        for i = 2, #l do if l[i].s < l[i - 1].e then clash = true break end end
+    end
+    -- ... and some notes really sound together (a single line spread over two channels is not MPE)
+    local sorted, poly, max_end = {}, false, -1
+    for _, n in ipairs(cache.notes) do sorted[#sorted + 1] = n end
+    table.sort(sorted, function(a, b) return a.s < b.s end)
+    for _, n in ipairs(sorted) do
+        if n.s < max_end then poly = true break end
+        if n.e > max_end then max_end = n.e end
+    end
+    cache.mpe_like = chans >= 2 and not clash and poly
+    -- for the preview: where the next note on the same channel starts, and the longest pause inside a release tail (2 s)
+    for _, l in pairs(by) do
+        for i, n in ipairs(l) do
+            n.next_s = l[i + 1] and l[i + 1].s or nil
+            n.gap = gap_ppq(take, n.e)
+        end
+    end
+    S.t_cache = (reaper.time_precise() - t0) * 1000
+    S.n_events = ncc
+end
+-- the faint curves of the notes in view: list of { note, pts }
+local function faint_curves(take, mapper, w)
+    refresh_cache(take)
+    local out = {}
+    for _, n in ipairs(cache.notes) do
+        local l = cache.ev[n.ch]
+        local tail_end = n.e
+        if l and n.gap then
+            -- bends after note-off (the release tail) belong to the note: the chain of events up to the neutral jump, or the next note's reset
+            local last = C.tail_chain(l, n.e, n.next_s and n.next_s - 2 or math.huge, n.gap)
+            if last then tail_end = last + 1 end
+        end
+        if l and mapper.x(tail_end) >= 0 and mapper.x(n.s) <= w then
+            local pts = C.curve_points(l, n.s, tail_end)
+            if pts then out[#out + 1] = { note = n, pts = pts } end
+        end
+    end
+    return out
+end
+
+-- Only inside the project's time selection (the range dragged in the ruler), when the checkbox is on:
+-- nil = no limit (box off, or no time selection); false = a time selection exists but does not touch this note; else lo, hi in ticks.
+local function time_range(take, note)
+    if not S.limit or S.bypass then return nil end      -- Ctrl held (Win / Shift+Win): the drawn stretch decides, not the time selection
+    local rs, re = reaper.GetSet_LoopTimeRange(false, false, 0, 0, false)
+    if not rs or re - rs <= 0 then rs, re = reaper.GetSet_LoopTimeRange(false, true, 0, 0, false) end   -- no time selection: the loop points
+    if not rs or re - rs <= 0 then return nil end
+    local lo = math.max(note.s, reaper.MIDI_GetPPQPosFromProjTime(take, rs))
+    local hi = math.min(note.e, reaper.MIDI_GetPPQPosFromProjTime(take, re))
+    if hi - lo < 2 then return false end
+    return lo, hi
+end
+-- the events a tool made for the whole note -> only the part inside the time selection changes (the rest stays as it is); nil = refused
+local function limited(take, note, events, drawn, forced)
+    -- events may go on after note-off (a Freehand stroke drawn past the note end): the edit then covers that tail as well
+    local tail = events[#events] and events[#events].ppq >= note.e and events[#events].ppq or nil
+    local nn = { s = note.s, e = math.max(note.e, tail and tail + 1 or 0), ch = note.ch, pitch = note.pitch }
+    local lo, hi
+    if S.bypass or forced then
+        -- Ctrl held (Shift+Ctrl+Win), or a range given by the tool (the Vibrato selection): only that stretch is replaced; no time selection needed.
+        -- Tools without a drawn stretch (handles) edit the whole note.
+        if not drawn then S.lim_note = "Ctrl held: whole note"; return events end
+        lo, hi = math.max(note.s, drawn[1]), math.min(nn.e, drawn[2])
+        if hi - lo < 2 then S.lim_note = "the drawn stretch is too short"; return nil end
+    else
+        lo, hi = time_range(take, nn)
+        if lo == nil then
+            local rs, re = reaper.GetSet_LoopTimeRange(false, false, 0, 0, false)
+            S.lim_note = S.limit and string.format("limit ON but no time selection (%.2f-%.2f s): whole note", rs or 0, re or 0) or "limit off: whole note"
+            return events
+        end
+        if lo == false then S.lim_note = "time selection does not touch the note"; return nil end
+    end
+    refresh_cache(take)
+    local existing = cache.ev[note.ch] or {}
+    S.lim_note = string.format("%s ticks %.0f-%.0f of note %.0f-%.0f; %d existing bends kept as base", (S.bypass or forced) and "only the stretch:" or "limited to", lo, hi, note.s, note.e, #existing)
+    return C.limit_events(existing, events, note.s, note.e, lo, hi, 60, tail)
+end
+
+-- CC events are kept in ppq order (after MIDI_Sort): the index of the first event at or after `ppq`, by binary search, so edits only touch
+-- the events around the note instead of scanning the whole take
+local function cc_lower_bound(take, ppq)
+    local _, _, ncc = reaper.MIDI_CountEvts(take)
+    local lo, hi = 0, ncc
+    while lo < hi do
+        local mid = (lo + hi) // 2
+        local ok, _, _, p = reaper.MIDI_GetCC(take, mid)
+        if ok and p < ppq then lo = mid + 1 else hi = mid end
+    end
+    return lo
+end
+
+-- the channel for the note.
+-- Member-channels mode (default): the note keeps its channel if that is a member channel (2-16) with no overlapping note; otherwise it gets a
+-- member channel that has no notes and no channel events anywhere in this take. nil = none left (the edit is refused).
+-- With members_only off: the note's own channel unless an overlapping note uses it, else the first channel free at that time.
+local mark_managed
+local function choose_channel(take, note)
+    refresh_cache(take)            -- notes and channels of all events, read once per change of the take
+    local busy, used = {}, {}
+    for i, n in ipairs(cache.notes) do
+        used[n.ch] = true
+        if i - 1 ~= note.idx and overlaps(note.s, note.e, n.s, n.e) then busy[n.ch] = true end
+    end
+    -- a score that is already MPE (several channels, never two overlapping notes on one channel) keeps every note on its own channel
+    if S.keep_channels or cache.mpe_like then return note.ch end
+    if not S.members_only then
+        if not busy[note.ch] then return note.ch end
+        for ch = 0, 15 do if not busy[ch] then return ch end end
+        return note.ch
+    end
+    if note.ch >= 1 and not busy[note.ch] then return note.ch end
+    for ch in pairs(cache.chan_used) do used[ch] = true end
+    for ch = 1, 15 do if not used[ch] then return ch end end
+    return nil
+end
+
+-- The start (a ppq) of the lead-in of a note, or nil. A lead-in before the note (drawn from before note-on) belongs to the note: it starts with a
+-- neutral bend one tick before its first point. Collect the bends before the note start on this channel (after the previous note on it), then
+-- walk back from the note over the curve points up to that neutral bend. A neutral bend with a gap after it ends something earlier (the previous
+-- note's tail): stop there.
+local function find_leadin(take, note, ch)
+    local lower = 0
+    for _, n in ipairs(cache.notes) do
+        if n.ch == ch and n.e <= note.s and n.e + 1 > lower then lower = n.e + 1 end
+    end
+    local pre = {}
+    local k0, k1 = cc_lower_bound(take, lower), cc_lower_bound(take, note.s)
+    for k = k0, k1 - 1 do
+        local ok, _, _, ppq, cmsg, cch, m2, m3 = reaper.MIDI_GetCC(take, k)
+        if ok and cmsg == 0xE0 and cch == ch then pre[#pre + 1] = { ppq = ppq, value = m2 | (m3 << 7) } end
+    end
+    local start
+    local function neutral(e) return math.abs(e.value - 8192) <= 8 end
+    for i = #pre, 1, -1 do
+        local e, nx = pre[i], pre[i + 1]
+        if neutral(e) then
+            if nx and not neutral(nx) and nx.ppq - e.ppq <= 1 then start = e.ppq end   -- the lead-in's own neutral start
+            break
+        end
+        start = e.ppq
+    end
+    return start
+end
+
+-- ---------- bulk editing of the take's MIDI ----------
+-- Single calls (MIDI_InsertCC / MIDI_DeleteCC) cost milliseconds each in a take with thousands of events; a vibrato of 2800 bends took 30 s.
+-- So the take's whole event stream is read once, changed in Lua and written back once (checked afterwards; restored if the counts differ).
+local function read_stream(take)
+    if not reaper.MIDI_GetAllEvts or not reaper.MIDI_SetAllEvts then return nil end
+    local ok, buf = reaper.MIDI_GetAllEvts(take, "")
+    if not ok or not buf then return nil end
+    local evs, pos, ppq, n = {}, 1, 0, #buf
+    while pos <= n - 8 do
+        local off, flags, msg
+        off, flags, msg, pos = string.unpack("<i4Bs4", buf, pos)
+        ppq = ppq + off
+        evs[#evs + 1] = { ppq = ppq, flags = flags, msg = msg }
+    end
+    if pos ~= n + 1 then return nil end
+    return { evs = evs, buf = buf }
+end
+local function stream_to_buf(evs)
+    local out, prev = {}, 0
+    for i, e in ipairs(evs) do
+        out[i] = string.pack("<i4Bs4", e.ppq - prev, e.flags, e.msg)
+        prev = e.ppq
+    end
+    return table.concat(out)
+end
+local function is_bend(e, ch)
+    local m = e.msg
+    return #m == 3 and m:byte(1) == (0xE0 | ch)
+end
+-- keep[i] == false deletes event i; adds = { {ppq, value}, ... } are put in (before an existing event at the same tick)
+local function write_stream(take, st, keep, adds, ch)
+    for _, a_ in ipairs(adds) do a_[1] = math.floor(a_[1] + 0.5) end        -- whole ticks only (the bulk format has no fractions)
+    table.sort(adds, function(a, b) return a[1] < b[1] end)
+    local out, ai, na = {}, 1, #adds
+    local deleted = 0
+    for i, e in ipairs(st.evs) do
+        if keep[i] == false then deleted = deleted + 1
+        else
+            while ai <= na and adds[ai][1] <= e.ppq do
+                local v = adds[ai][2]
+                out[#out + 1] = { ppq = adds[ai][1], flags = 0, msg = string.char(0xE0 | (adds[ai][3] or ch), v & 0x7F, v >> 7) }
+                ai = ai + 1
+            end
+            out[#out + 1] = e
+        end
+    end
+    while ai <= na do
+        local v = adds[ai][2]
+        out[#out + 1] = { ppq = adds[ai][1], flags = 0, msg = string.char(0xE0 | (adds[ai][3] or ch), v & 0x7F, v >> 7) }
+        ai = ai + 1
+    end
+    local _, notes0, cc0, tx0 = reaper.MIDI_CountEvts(take)
+    reaper.MIDI_SetAllEvts(take, stream_to_buf(out))
+    local _, notes1, cc1, tx1 = reaper.MIDI_CountEvts(take)
+    if notes1 ~= notes0 or tx1 ~= tx0 or cc1 ~= cc0 - deleted + #adds then
+        reaper.MIDI_SetAllEvts(take, st.buf)          -- not what was meant: put the old stream back
+        return false
+    end
+    return true
+end
+
+-- ---------- start resets follow their notes ----------
+-- The neutral bend one tick before a note start is a "reset". When a note is moved natively the reset stays behind, and the note starts with
+-- the pitch the channel was left at. The take remembers (in its own P_EXT data, not in the MIDI) which channels this script has written, which
+-- resets stood there and where the notes started; a reset whose note start is gone, while a note start appeared on that channel, is moved
+-- along with it. A reset whose note was deleted is removed.
+local EXT = "P_EXT:ReaMPE_resets"
+local function load_reg(take)
+    local _, str = reaper.GetSetMediaItemTakeInfo_String(take, EXT, "", false)
+    local reg = { m = {}, r = {}, s = {} }
+    for key, list in (str or ""):gmatch("(%a)=([^;]*)") do
+        if key == "m" then for c in list:gmatch("%d+") do reg.m[tonumber(c)] = true end
+        elseif reg[key] then for c, p in list:gmatch("(%d+):(%d+)") do reg[key][c .. ":" .. p] = true end end
+    end
+    return reg
+end
+local function save_reg(take, reg)
+    local function join(t) local l = {} for k in pairs(t) do l[#l + 1] = k end table.sort(l) return table.concat(l, ",") end
+    local m = {}
+    for c in pairs(reg.m) do m[#m + 1] = c end
+    table.sort(m)
+    reaper.GetSetMediaItemTakeInfo_String(take, EXT, "m=" .. table.concat(m, ",") .. ";r=" .. join(reg.r) .. ";s=" .. join(reg.s), true)
+end
+mark_managed = function(take, ch)
+    local reg = load_reg(take)
+    if reg.m[ch] then return end
+    reg.m[ch] = true
+    save_reg(take, reg)
+end
+local reconciled_hash, reconcile_t = nil, 0
+local function reconcile_resets(take)
+    local now = reaper.time_precise()
+    if now - reconcile_t < 0.25 then return end
+    reconcile_t = now
+    if reaper.GetPlayState() ~= 0 then return end
+    local reg = load_reg(take)
+    if next(reg.m) == nil then return end
+    local _, h = reaper.MIDI_GetHash(take, false, "")
+    if h == reconciled_hash then return end
+    local st = read_stream(take)
+    if not st then return end
+    -- the notes' starts and the neutral bends on the managed channels
+    local starts, bend_at, neutral_at = {}, {}, {}      -- starts[ch][s], bend_at["ch:ppq"] = true, neutral_at["ch:ppq"] = event index
+    for i, e in ipairs(st.evs) do
+        local m = e.msg
+        if #m == 3 then
+            local status, ch = m:byte(1) & 0xF0, m:byte(1) & 0x0F
+            if reg.m[ch] then
+                if status == 0x90 and m:byte(3) > 0 then
+                    starts[ch] = starts[ch] or {}
+                    starts[ch][e.ppq] = true
+                elseif status == 0xE0 then
+                    bend_at[ch .. ":" .. e.ppq] = true
+                    if math.abs((m:byte(2) | (m:byte(3) << 7)) - 8192) <= 8 then neutral_at[ch .. ":" .. e.ppq] = i end
+                end
+            end
+        end
+    end
+    local cur_r, cur_s = {}, {}
+    for ch, set in pairs(starts) do
+        for s_ in pairs(set) do
+            cur_s[ch .. ":" .. s_] = true
+            if s_ > 0 and neutral_at[ch .. ":" .. (s_ - 1)] then cur_r[ch .. ":" .. (s_ - 1)] = true end
+        end
+    end
+    -- orphans: a remembered reset that is still there but whose note start is gone
+    local orphans = {}
+    for key in pairs(reg.r) do
+        local c, p = key:match("(%d+):(%d+)")
+        c, p = tonumber(c), tonumber(p)
+        if neutral_at[key] and not cur_r[key] and not (starts[c] and starts[c][p + 1]) then orphans[#orphans + 1] = { ch = c, ppq = p, key = key } end
+    end
+    -- targets: note starts that are new since the last look and have no bend at their start
+    local targets = {}
+    for ch, set in pairs(starts) do
+        for s_ in pairs(set) do
+            if s_ > 0 and not reg.s[ch .. ":" .. s_] and not bend_at[ch .. ":" .. (s_ - 1)] and not bend_at[ch .. ":" .. s_] and next(reg.s) ~= nil then
+                targets[#targets + 1] = { ch = ch, s = s_ }
+            end
+        end
+    end
+    local keep, adds = {}, {}
+    table.sort(orphans, function(a, b) return a.ppq < b.ppq end)
+    for _, o in ipairs(orphans) do
+        keep[neutral_at[o.key]] = false
+        local best, bi
+        for i, t in ipairs(targets) do
+            if t.ch == o.ch and (not best or math.abs(t.s - o.ppq - 1) < math.abs(best.s - o.ppq - 1)) then best, bi = t, i end
+        end
+        cur_r[o.key] = nil
+        if best then
+            table.remove(targets, bi)
+            adds[#adds + 1] = { best.s - 1, 8192, best.ch }
+            cur_r[best.ch .. ":" .. (best.s - 1)] = true
+        end
+    end
+    if #orphans > 0 then
+        reaper.Undo_BeginBlock2(0)
+        if write_stream(take, st, keep, adds, 0) then
+            reaper.Undo_EndBlock2(0, "ReaMPE: resets follow their notes", -1)
+        else
+            reaper.Undo_EndBlock2(0, "ReaMPE: nothing written", -1)
+            cur_r, cur_s = reg.r, reg.s
+        end
+        reaper.MIDI_Sort(take)
+    end
+    reg.r, reg.s = cur_r, cur_s
+    save_reg(take, reg)
+    local _, h2 = reaper.MIDI_GetHash(take, false, "")
+    reconciled_hash = h2
+end
+
+local function write_curve(take, note, events, label, lead)
+    local t0 = reaper.time_precise()
+    local ch = choose_channel(take, note)
+    if not ch then return nil end
+    mark_managed(take, ch)
+    reaper.Undo_BeginBlock2(0)
+    reaper.MIDI_Sort(take)
+    if ch ~= note.ch then reaper.MIDI_SetNote(take, note.idx, nil, nil, nil, nil, ch, nil, nil, true) end
+    -- delete this channel's pitch bends inside the note; remember whether one already sits just before it (the neutral reset)
+    local has_reset = false
+    -- The pitch must hold after note-off, or the release of the sound flips back to 0. So a neutral bend sitting exactly at note-off (left by
+    -- an older version, or by a tool) is removed too, unless a note on this channel starts right after it: that is the next note's reset.
+    local next_note_follows = false
+    for _, n in ipairs(cache.notes) do
+        if n.ch == ch and n.s > note.e and n.s <= note.e + 2 then next_note_follows = true break end
+    end
+    -- A curve that goes on after note-off (the release tail) ends where the next note on this channel gets its reset, two ticks before it.
+    local lim = math.huge
+    for _, n in ipairs(cache.notes) do
+        if n.ch == ch and n.s > note.e and n.s - 2 < lim then lim = n.s - 2 end
+    end
+    local ext = events[#events] and events[#events].ppq or note.e
+    local has_tail = ext >= note.e
+    if has_tail and ext > lim then
+        local cut = {}
+        for _, e in ipairs(events) do if e.ppq <= lim then cut[#cut + 1] = e end end
+        if #cut == 0 or cut[#cut].ppq < lim then cut[#cut + 1] = { ppq = lim, value = math.floor(C.value_at(events, lim) + 0.5) } end
+        events, ext = cut, lim
+    end
+    -- A curve may also start before the note (a scoop into it). It cannot reach back into the previous note on this channel: it starts after that
+    -- note's end.
+    local lower = 0
+    for _, n in ipairs(cache.notes) do
+        if n.ch == ch and n.e <= note.s and n.e + 1 > lower then lower = n.e + 1 end
+    end
+    if events[1] and events[1].ppq < lower then
+        local cut = {}
+        if events[#events].ppq >= lower then cut[1] = { ppq = lower, value = math.floor(C.value_at(events, lower) + 0.5) } end
+        for _, e in ipairs(events) do if e.ppq > lower then cut[#cut + 1] = e end end
+        events = cut
+        if #events == 0 then events = { { ppq = note.s, value = 8192 } } end
+    end
+    local first = events[1] and events[1].ppq or note.s
+    local pre = first < note.s
+    local find_leadin_cached = not lead and find_leadin(take, note, ch) ~= nil     -- an existing lead-in stays: no reset cutting it off
+    -- Before the line you drew the pitch is neutral, and jumps to its first value (like the jump back to neutral after its end).
+    local lead_at
+    if lead and events[1] and math.abs(events[1].value - 8192) > 8 and first - 1 >= math.max(0, lower - 1) and first - 1 ~= note.s - 1 then lead_at = first - 1 end
+    -- an older tail is replaced only when a new one is written (the old chain of events after the note, or as far as the new one goes)
+    local del_end = note.e
+    if has_tail then
+        local old_end = C.tail_chain(cache.ev[ch] or {}, note.e, lim, gap_ppq(take, note.e))
+        del_end = math.min(lim, math.max(old_end or note.e, ext))
+    end
+    -- Where the old curve is deleted from: a new lead-in replaces the old one from its own start; a whole-note line (lead) starts clean at the neutral
+    -- bend before note-on; an edit of a part (time selection, Ctrl) leaves what is before the note start alone, so an existing lead-in stays intact.
+    local del_from = pre and (first - 1) or (lead and note.s - 1 or note.s)
+    local tp = reaper.time_precise()
+    local lo_ppq, hi_ppq = math.min(note.s, first) - 1, del_end
+    local stream = read_stream(take)
+    local keep = {}
+    if stream then
+        for i, e in ipairs(stream.evs) do
+            if e.ppq >= lo_ppq and e.ppq <= hi_ppq and is_bend(e, ch) then
+                local ppq = e.ppq
+                local v = e.msg:byte(2) | (e.msg:byte(3) << 7)
+                if ppq >= del_from and (ppq < note.e or has_tail) then keep[i] = false
+                elseif ppq == note.e and v == 8192 and not next_note_follows then keep[i] = false
+                elseif ppq == note.s - 1 then has_reset = true end
+            end
+        end
+    else
+        local lo, hi = cc_lower_bound(take, lo_ppq), cc_lower_bound(take, hi_ppq + 1)
+        for i = hi - 1, lo, -1 do
+            local ok, _, _, ppq, cmsg, cch, m2, m3 = reaper.MIDI_GetCC(take, i)
+            if ok and cmsg == 0xE0 and cch == ch then
+                if ppq >= del_from and (ppq < note.e or has_tail) then reaper.MIDI_DeleteCC(take, i)
+                elseif ppq == note.e and (m2 | (m3 << 7)) == 8192 and not next_note_follows then reaper.MIDI_DeleteCC(take, i)
+                elseif ppq == note.s - 1 then has_reset = true end
+            end
+        end
+    end
+    local adds = {}
+    S.t_del = (reaper.time_precise() - tp) * 1000; tp = reaper.time_precise()
+    local function bend(ppq, v)
+        if stream then adds[#adds + 1] = { ppq, v } else reaper.MIDI_InsertCC(take, false, false, ppq, 0xE0, ch, v & 0x7F, v >> 7, true) end
+    end
+    -- The last value now holds after note-off, so the next note on this channel gets its neutral reset (unless it already has a bend of its own
+    -- at its start), or it would start with this note's pitch. (Checked before the new events go in: the list is still sorted.)
+    local nxt
+    for _, n in ipairs(cache.notes) do
+        if n.ch == ch and n.s > note.e and (not nxt or n.s < nxt.s) then nxt = n end
+    end
+    local next_reset
+    if nxt and nxt.s > 0 then
+        local has = false
+        local a, b = cc_lower_bound(take, nxt.s - 1), cc_lower_bound(take, nxt.s + 1)
+        for i = a, b - 1 do
+            local ok, _, _, _, cmsg, cch = reaper.MIDI_GetCC(take, i)
+            if ok and cmsg == 0xE0 and cch == ch then has = true break end
+        end
+        if not has then next_reset = nxt.s - 1 end
+    end
+    -- a neutral bend just before note-on, so what an earlier note left behind does not leak in; nothing at note-off (a longer note holds its last pitch)
+    if note.s > 0 and not has_reset and not pre and (lead or not find_leadin_cached) then bend(note.s - 1, 8192) end
+    if lead_at then bend(lead_at, 8192) end
+    -- Back to neutral, ready for whatever comes next on this channel: right after the end of a tail you drew; for a curve that ends inside the
+    -- note, after the release time of the window (an older tail after the note is left alone). Skipped when the curve already ends neutral,
+    -- and never past the next note's own reset.
+    local jump
+    local last_val = events[#events] and events[#events].value
+    if last_val and math.abs(last_val - 8192) > 8 then
+        if has_tail and not S.hold_on then jump = ext + 1
+        elseif has_tail then          -- the sound is still in its release after the tail: hold the last pitch for the release time
+            jump = math.floor(reaper.MIDI_GetPPQPosFromProjTime(take, reaper.MIDI_GetProjTimeFromPPQPos(take, ext) + S.hold_s) + 0.5)
+        elseif S.hold_on then
+            jump = math.floor(reaper.MIDI_GetPPQPosFromProjTime(take, reaper.MIDI_GetProjTimeFromPPQPos(take, note.e) + S.hold_s) + 0.5)
+            if stream then          -- bends that stay after the old tail has been taken out
+                for i, e in ipairs(stream.evs) do
+                    if keep[i] ~= false and e.ppq > note.e and e.ppq <= jump and is_bend(e, ch) then jump = nil break end
+                end
+            else
+                local a, b = cc_lower_bound(take, note.e + 1), cc_lower_bound(take, jump + 1)
+                for i = a, b - 1 do
+                    local ok, _, _, _, cmsg, cch = reaper.MIDI_GetCC(take, i)
+                    if ok and cmsg == 0xE0 and cch == ch then jump = nil break end
+                end
+            end
+        end
+        if jump and (jump > lim or jump <= (events[#events].ppq or 0)) then jump = nil end
+    end
+    S.t_ins0 = (reaper.time_precise() - tp) * 1000; tp = reaper.time_precise()
+    for _, e in ipairs(events) do bend(e.ppq, e.value) end
+    if jump then bend(jump, 8192) end
+    if next_reset then bend(next_reset, 8192) end
+    if stream and not write_stream(take, stream, keep, adds, ch) then
+        reaper.Undo_EndBlock2(0, "ReaMPE: nothing written", -1)
+        S.status = "the take's MIDI did not come back as expected; the old MIDI was restored"
+        return nil
+    end
+    S.t_ins = (reaper.time_precise() - tp) * 1000; tp = reaper.time_precise()
+    reaper.MIDI_Sort(take)
+    S.t_sort = (reaper.time_precise() - tp) * 1000; tp = reaper.time_precise()
+    -- joined by straight lines (REAPER's default shape is square = steps)
+    lo, hi = cc_lower_bound(take, math.min(note.s, first)), cc_lower_bound(take, has_tail and ext + 1 or note.e)
+    local last_ppq = events[#events] and events[#events].ppq or math.huge
+    for i = lo, hi - 1 do
+        local ok, _, _, ppq, cmsg, cch = reaper.MIDI_GetCC(take, i)
+        -- the last event of the curve holds its value (square); a line from it to the next event would glide there slowly
+        if ok and cmsg == 0xE0 and cch == ch then reaper.MIDI_SetCCShape(take, i, ppq >= last_ppq and 0 or 1, 0, true) end
+    end
+    reaper.MIDI_Sort(take)
+    S.t_shape = (reaper.time_precise() - tp) * 1000
+    reaper.Undo_EndBlock2(0, "ReaMPE: " .. (label or "pitch curve") .. " on one note", -1)
+    S.t_write = (reaper.time_precise() - t0) * 1000
+    return ch
+end
+
+-- the pitch bends now inside the note on a channel (not the reset just before it, nor the one at note-off)
+-- Reset to Flat for a whole note: every pitch bend of the note on its channel is removed, the release tail after it too (up to the next note
+-- on the channel, as far as its chain of events goes), and one neutral bend goes just before note-on so the note starts at its own pitch.
+local function reset_note(take, note)
+    local t0 = reaper.time_precise()
+    refresh_cache(take)
+    local ch = note.ch
+    mark_managed(take, ch)
+    local lim = math.huge
+    for _, n in ipairs(cache.notes) do
+        if n.ch == ch and n.s > note.e and n.s - 2 < lim then lim = n.s - 2 end
+    end
+    local stop = math.min(lim, C.tail_chain(cache.ev[ch] or {}, note.e, lim, gap_ppq(take, note.e)) or note.e)
+    reaper.Undo_BeginBlock2(0)
+    reaper.MIDI_Sort(take)
+    local removed = 0
+    local stream = read_stream(take)
+    local done = false
+    if stream then
+        local keep, adds = {}, {}
+        for i, e in ipairs(stream.evs) do
+            if e.ppq >= note.s - 1 and e.ppq <= stop and is_bend(e, ch) then keep[i] = false; removed = removed + 1 end
+        end
+        if note.s > 0 then adds[1] = { note.s - 1, 8192 } end
+        done = write_stream(take, stream, keep, adds, ch)
+        if not done then removed = 0 end
+    end
+    if not done then
+        local lo, hi = cc_lower_bound(take, note.s - 1), cc_lower_bound(take, stop + 1)
+        for i = hi - 1, lo, -1 do
+            local ok, _, _, ppq, cmsg, cch = reaper.MIDI_GetCC(take, i)
+            if ok and cmsg == 0xE0 and cch == ch then reaper.MIDI_DeleteCC(take, i); removed = removed + 1 end
+        end
+        if note.s > 0 then reaper.MIDI_InsertCC(take, false, false, note.s - 1, 0xE0, ch, 8192 & 0x7F, 8192 >> 7, false) end
+    end
+    reaper.MIDI_Sort(take)
+    reaper.Undo_EndBlock2(0, "ReaMPE: reset to flat on one note", -1)
+    S.t_write = (reaper.time_precise() - t0) * 1000
+    return removed
+end
+
+-- The curve of a note as it now stands in the take, for the yellow line: its bends from the first one (a lead-in before the note, or the note start)
+-- through the release tail, up to the next note on the channel.
+local function written_events(take, note, ch, first_ppq)
+    refresh_cache(take)             -- the take has just been changed
+    local lim = math.huge
+    for _, n in ipairs(cache.notes) do
+        if n.ch == ch and n.s > note.e and n.s - 2 < lim then lim = n.s - 2 end
+    end
+    local pre_start = find_leadin(take, note, ch) or note.s
+    local start = math.min(note.s, first_ppq or note.s, pre_start)
+    local stop = math.min(lim, C.tail_chain(cache.ev[ch] or {}, note.e, lim, gap_ppq(take, note.e)) or note.e)
+    local out = {}
+    local lo, hi = cc_lower_bound(take, start), cc_lower_bound(take, stop + 1)
+    for i = lo, hi - 1 do
+        local ok, _, _, ppq, cmsg, cch, m2, m3 = reaper.MIDI_GetCC(take, i)
+        if ok and cmsg == 0xE0 and cch == ch then out[#out + 1] = { ppq = ppq, value = m2 | (m3 << 7) } end
+    end
+    return out
+end
+
+-- The yellow curves of the selected notes (at most 40), kept until the MIDI or the selection changes. `skip`: the note being edited right now.
+local sel_cache = { key = nil, take = nil, list = {} }
+local function selected_curves(take, skip)
+    refresh_cache(take)
+    local idxs, i = {}, -1
+    while #idxs < 40 do
+        i = reaper.MIDI_EnumSelNotes(take, i)
+        if not i or i < 0 then break end
+        idxs[#idxs + 1] = i
+    end
+    local key = tostring(cache.hash) .. "|" .. table.concat(idxs, ",")
+    if sel_cache.key ~= key or sel_cache.take ~= take then
+        local list = {}
+        for _, idx in ipairs(idxs) do
+            local n = note_info(take, idx)
+            if n then
+                local ev = written_events(take, n, n.ch, nil)
+                local bent = false
+                for _, e in ipairs(ev) do if math.abs(e.value - 8192) > 8 then bent = true break end end
+                if bent then list[#list + 1] = { note = n, events = ev, idx = idx } end
+            end
+        end
+        sel_cache = { key = key, take = take, list = list }
+    end
+    if not skip then return sel_cache.list end
+    local out = {}
+    for _, c in ipairs(sel_cache.list) do if c.idx ~= skip.idx then out[#out + 1] = c end end
+    return out
+end
+
+local function note_bends(take, note, ch)
+    local out = {}
+    local lo, hi = cc_lower_bound(take, note.s), cc_lower_bound(take, note.e)
+    for i = lo, hi - 1 do
+        local ok, _, _, ppq, cmsg, cch, m2, m3 = reaper.MIDI_GetCC(take, i)
+        if ok and cmsg == 0xE0 and cch == ch then out[#out + 1] = { ppq = ppq, value = m2 | (m3 << 7) } end
+    end
+    return out
+end
+
+local function conv_for(take)
+    return { ppq_to_time = function(p) return reaper.MIDI_GetProjTimeFromPPQPos(take, p) end,
+             time_to_ppq = function(t) return reaper.MIDI_GetPPQPosFromProjTime(take, t) end }
+end
+
+-- Vibrato stronger / weaker over a stretch of the note (Shift+Ctrl+Win drag; with Alt: weaker): the events for the stretch, to be blended in by limited()
+local function vib_scale_events(take, note, range, mode)
+    refresh_cache(take)
+    C.RANGE = S.range
+    return C.vibrato_scale(cache.ev[note.ch] or {}, range[1], range[2], mode, S.vib, conv_for(take), S.vib_step)
+end
+
+-- ---------- the box of the selected note ----------
+-- A white box shows the stretch of the selected note's curve that the tools work on: by default from the note start to the end of its release
+-- tail, as high as the curve's highest amplitude around the note's pitch line (at least two rows). Drag an edge to scale what is inside (left/right:
+-- time, top/bottom: amplitude). Shift+Ctrl+Win drag in the Vibrato tool makes the box smaller (only that stretch); a click gives the default back.
+local boxes = {}          -- per note: the box the user made: { lo, hi, A }
+local function bkey(take, note) return tostring(take) .. ":" .. note.s .. ":" .. note.pitch end
+local function vib_target(take, note)
+    local b = boxes[bkey(take, note)]
+    if b and b.lo then return { b.lo, b.hi }, true end
+    return { note.s, math.max(note.s, math.ceil(note.e) - 1) }, false
+end
+-- how far a curve of this note may reach: two ticks before the next note on its channel
+local function chan_limit(note)
+    local lim = math.huge
+    for _, n in ipairs(cache.notes) do if n.ch == note.ch and n.s > note.e and n.s - 2 < lim then lim = n.s - 2 end end
+    return lim
+end
+local function sel_note(take)          -- the one selected note (nil when none or several)
+    local i1 = reaper.MIDI_EnumSelNotes(take, -1)
+    if not i1 or i1 < 0 then return nil end
+    local i2 = reaper.MIDI_EnumSelNotes(take, i1)
+    if i2 and i2 >= 0 then return nil end
+    return note_info(take, i1)
+end
+local function find_note(take, note)
+    local _, nn = reaper.MIDI_CountEvts(take)
+    for i = 0, nn - 1 do
+        local n = note_info(take, i)
+        if n and n.s == note.s and n.pitch == note.pitch then return n end
+    end
+end
+local function box_for(take, note)
+    refresh_cache(take)
+    C.RANGE = S.range
+    local ch = note.ch
+    local ev = cache.ev[ch] or {}
+    local lim = chan_limit(note)
+    local last = math.max(note.s, math.ceil(note.e) - 1)
+    local tail = C.tail_chain(ev, note.e, lim, gap_ppq(take, note.e))
+    if tail then          -- the box ends at the last bent event: the neutral jump after the release time is not part of it
+        local keep
+        for _, e in ipairs(ev) do
+            if e.ppq >= note.e and e.ppq <= tail and math.abs(e.value - 8192) > 8 then keep = e.ppq end
+        end
+        tail = keep
+    end
+    local b = boxes[bkey(take, note)]
+    local lo, hi = note.s, math.max(last, tail or last)
+    if b and b.lo then lo, hi = math.max(note.s, b.lo), math.min(lim, b.hi) end
+    if hi - lo < 4 then lo, hi = note.s, math.max(last, note.s + 4) end
+    local pts = { { ppq = lo, value = C.value_at(ev, lo) } }
+    for _, e in ipairs(ev) do if e.ppq > lo and e.ppq < hi then pts[#pts + 1] = { ppq = e.ppq, value = e.value } end end
+    pts[#pts + 1] = { ppq = hi, value = C.value_at(ev, hi) }
+    local A = 0
+    for _, p in ipairs(pts) do A = math.max(A, math.abs(p.value - 8192)) end
+    local flat = A <= 8
+    local Amin = 8192 / C.RANGE                      -- one row each side of the pitch line
+    if flat then A = (b and b.A) or Amin end
+    return { note = note, ch = ch, lo = lo, hi = hi, A = math.max(A, Amin), pts = pts, flat = flat, lim = lim }
+end
+local box_memo = { key = nil, box = nil }
+local function get_box(take)
+    local note = sel_note(take)
+    if not note then return nil end
+    refresh_cache(take)
+    local b = boxes[bkey(take, note)]
+    local key = table.concat({ tostring(cache.hash), note.s, note.pitch, note.ch, b and b.lo or "", b and b.hi or "", b and b.A or "", S.range }, "|")
+    if box_memo.key ~= key then box_memo = { key = key, box = box_for(take, note) } end
+    return box_memo.box
+end
+-- ---------- warping the box with dots ----------
+-- A pending edit of the box: P = { b = the box as it was, lo2, hi2 = its new ends, kt, kb = scale of the part above / below the pitch line,
+-- dots = { { u = original place 0..1 along the box, t2 = new place 0..1, k = scale there, side = "t" or "b" } } }.
+-- The dots of both edges bend time (u -> t2, straight between them); the dots of one edge also set the scale of that side over the new time.
+local function pl(knots, x, ix, iy)          -- straight pieces through knots (sorted by ix); flat outside
+    local n = #knots
+    if x <= knots[1][ix] then return knots[1][iy] end
+    if x >= knots[n][ix] then return knots[n][iy] end
+    for i = 1, n - 1 do
+        local a, b = knots[i], knots[i + 1]
+        if x <= b[ix] then
+            if b[ix] == a[ix] then return b[iy] end
+            return a[iy] + (b[iy] - a[iy]) * (x - a[ix]) / (b[ix] - a[ix])
+        end
+    end
+    return knots[n][iy]
+end
+local function warp_knots(P)
+    local ds = {}
+    for _, d in ipairs(P.dots) do ds[#ds + 1] = { d.u, d.t2 } end
+    table.sort(ds, function(x, y) return x[1] < y[1] end)
+    local k = { { 0, 0 } }
+    for _, d in ipairs(ds) do k[#k + 1] = d end
+    k[#k + 1] = { 1, 1 }
+    return k
+end
+local function side_knots(P, side)             -- scale of one side over the NEW time: (t2, k), 1 at both ends
+    local ds = {}
+    for _, d in ipairs(P.dots) do if d.side == side then ds[#ds + 1] = { d.t2, d.k } end end
+    table.sort(ds, function(x, y) return x[1] < y[1] end)
+    local k = { { 0, 1 } }
+    for _, d in ipairs(ds) do k[#k + 1] = d end
+    k[#k + 1] = { 1, 1 }
+    return k
+end
+local function new_pend(take, b)
+    return { take = take, key = bkey(take, b.note), b = b, hash = cache.hash, lo2 = b.lo, hi2 = b.hi, kt = 1, kb = 1, dots = {} }
+end
+-- the box's content, moved, warped and scaled. Neutral where the old box was and the new one is not. Returns the events and the range they replace.
+local function pend_events(P)
+    local b = P.b
+    local span = b.hi - b.lo
+    local rlo, rhi = math.min(b.lo, P.lo2), math.max(b.hi, P.hi2)
+    local out = {}
+    local function put(ppq, v)
+        ppq = math.floor(ppq + 0.5)
+        v = math.max(0, math.min(16383, math.floor(v + 0.5)))
+        local n = #out
+        if n > 0 and out[n].ppq >= ppq then out[n].value = v; return end
+        out[n + 1] = { ppq = ppq, value = v }
+    end
+    local pts = {}
+    for _, p in ipairs(b.pts) do pts[#pts + 1] = { u = (p.ppq - b.lo) / span, v = p.value } end
+    for _, d in ipairs(P.dots) do                  -- a point at every dot, so the scale can change between the original points
+        local ppq = b.lo + d.u * span
+        pts[#pts + 1] = { u = d.u, v = C.value_at(b.pts, ppq) }
+    end
+    table.sort(pts, function(x, y) return x.u < y.u end)
+    local wk, tk, bk = warp_knots(P), side_knots(P, "t"), side_knots(P, "b")
+    if P.lo2 > rlo then put(rlo, 8192); put(P.lo2 - 1, 8192) end
+    for _, p in ipairs(pts) do
+        local u2 = pl(wk, p.u, 1, 2)
+        local dev = p.v - 8192
+        local k = dev >= 0 and pl(tk, u2, 1, 2) * P.kt or pl(bk, u2, 1, 2) * P.kb
+        put(P.lo2 + u2 * (P.hi2 - P.lo2), 8192 + dev * k)
+    end
+    if P.hi2 < rhi then put(P.hi2 + 1, 8192); put(rhi, 8192) end
+    return out, rlo, rhi
+end
+local function box_events(b, lo2, hi2, ky)
+    return pend_events({ b = b, lo2 = lo2, hi2 = hi2, kt = ky, kb = ky, dots = {} })
+end
+local pend = nil          -- the waiting edit of the box (see above), nil when none
+-- where the box is drawn: geometry of the box with a waiting edit applied
+local function box_geom(mapper, b, P)
+    local rh = mapper.view.rowHeight
+    local g = { cy = mapper.y(b.note.pitch), hpx0 = b.A / 8192 * C.RANGE * rh }
+    local lo2, hi2, kt, kb = b.lo, b.hi, 1, 1
+    if P then lo2, hi2, kt, kb = P.lo2, P.hi2, P.kt, P.kb end
+    g.x1, g.x2, g.kt, g.kb, g.P = mapper.x(lo2), mapper.x(hi2), kt, kb, P
+    g.tk, g.bk = P and side_knots(P, "t") or { { 0, 1 }, { 1, 1 } }, P and side_knots(P, "b") or { { 0, 1 }, { 1, 1 } }
+    function g.top(u2) return g.cy - g.hpx0 * kt * pl(g.tk, u2, 1, 2) end
+    function g.bot(u2) return g.cy + g.hpx0 * kb * pl(g.bk, u2, 1, 2) end
+    function g.px(u2) return g.x1 + u2 * (g.x2 - g.x1) end
+    return g
+end
+-- the buttons above the white box: Apply and Cancel while an edit waits, Flat always (pressed with the base gesture, like everything else)
+local BTN = { { "apply_box", "Apply", 52, true }, { "cancel_box", "Cancel", 56, true }, { "flat_box", "Flat", 40, false } }
+local function box_buttons(mapper, b, P, roll_w)
+    local g = box_geom(mapper, b, P)
+    local ytop = g.cy - g.hpx0 * g.kt
+    for _, kn in ipairs(g.tk) do ytop = math.min(ytop, g.top(kn[1])) end
+    local total, list = 0, {}
+    for _, d in ipairs(BTN) do
+        if P or not d[4] then list[#list + 1] = d; total = total + d[3] + 4 end
+    end
+    local x = 6                        -- fixed in the top left corner: it does not move with zoom or scrolling
+    local y = 4                      -- a row at the top edge of the roll
+    local out = {}
+    for _, d in ipairs(list) do
+        out[#out + 1] = { cmd = d[1], label = d[2], x = math.floor(x), y = math.floor(y), w = d[3], h = 22 }
+        x = x + d[3] + 4
+    end
+    return out
+end
+local function button_at(mapper, b, P, roll_w, x, y)
+    for _, bt in ipairs(box_buttons(mapper, b, P, roll_w)) do
+        if x >= bt.x and x < bt.x + bt.w and y >= bt.y and y < bt.y + bt.h then return bt end
+    end
+end
+-- Flat: the content of the box becomes neutral (the whole box = what Reset to Flat does, with the release tail)
+local function flat_box(take, b)
+    local n = find_note(take, b.note)
+    if not n then return end
+    local custom = boxes[bkey(take, b.note)]
+    if not (custom and custom.lo) then
+        local removed = reset_note(take, n)
+        written = nil
+        S.status = string.format("box flat: %d bends removed", removed)
+        return
+    end
+    local out = limited(take, n, { { ppq = b.lo, value = 8192 }, { ppq = b.hi, value = 8192 } }, { b.lo, b.hi }, true)
+    local ch = out and write_curve(take, n, out, "flat box", false)
+    written = nil
+    S.status = ch and "box flat" or (S.lim_note or "nothing to change here")
+end
+local function pend_preview(take, P)
+    local evs, rlo, rhi = pend_events(P)
+    P.pre = { note = P.b.note, events = limited(take, P.b.note, evs, { rlo, rhi }, true) or {} }
+end
+local function apply_pend(take)
+    local P = pend
+    if not P then return end
+    pend = nil
+    if P.b.flat then
+        boxes[P.key] = { lo = P.lo2, hi = P.hi2, A = P.b.A * P.kt }
+        S.status = "box resized (it has no curve yet)"
+        return
+    end
+    local n = find_note(take, P.b.note)
+    local evs, rlo, rhi = pend_events(P)
+    local out = n and limited(take, n, evs, { rlo, rhi }, true)
+    local ch = out and write_curve(take, n, out, "warp box", false)
+    if ch then
+        boxes[P.key] = { lo = P.lo2, hi = P.hi2 }
+        written = nil
+        S.status = "box applied"
+    else
+        S.status = S.lim_note or "nothing to change here"
+    end
+end
+-- what a press at (x, y) hits on the box: a dot (kind "dot"), an edge or its handle (kind "edge"; x = "l"/"r", y = "t"/"b"), or nothing
+local function box_hit(mapper, b, x, y)
+    local g = box_geom(mapper, b, pend)
+    if pend then
+        for i, d in ipairs(pend.dots) do
+            local dx = g.px(d.t2)
+            local dy = d.side == "t" and g.top(d.t2) or g.bot(d.t2)
+            if (x - dx) ^ 2 + (y - dy) ^ 2 <= 100 then return { kind = "dot", i = i } end
+        end
+    end
+    local tol = 8
+    local in_x = x >= g.x1 - tol and x <= g.x2 + tol
+    local u2 = (x - g.x1) / math.max(1, g.x2 - g.x1)
+    local ytop = in_x and g.top(math.max(0, math.min(1, u2))) or nil
+    local ybot = in_x and g.bot(math.max(0, math.min(1, u2))) or nil
+    local hi_y, lo_y = g.cy - g.hpx0 * g.kt, g.cy + g.hpx0 * g.kb
+    local in_y = y >= math.min(hi_y, ytop or hi_y) - tol and y <= math.max(lo_y, ybot or lo_y) + tol
+    local ex = in_y and (math.abs(x - g.x1) <= tol and "l" or math.abs(x - g.x2) <= tol and "r") or nil
+    local ey = (ytop and math.abs(y - ytop) <= tol and "t") or (ybot and math.abs(y - ybot) <= tol and "b") or nil
+    local on_handle = ey and math.abs(x - g.px(0.5)) <= 10          -- the square in the middle of the edge scales; the rest of the line adds a dot
+    if ex or ey then return { kind = "edge", x = ex, y = ey, line = ey and not on_handle or nil, u2 = u2, g = g } end
+end
+
+-- the line drawn with the mouse -> the depth envelope: height above or below the note's own pitch line = depth (a row = 100 cents)
+local function vib_drawn(take, note, base, pts, mapper)
+    local cy, rh = mapper.y(note.pitch), mapper.view.rowHeight
+    local env = {}
+    for _, p in ipairs(pts) do env[#env + 1] = { ppq = mapper.ppq(p.x), cents = math.min(600, math.abs(p.y - cy) / rh * 100) } end
+    table.sort(env, function(a, b) return a.ppq < b.ppq end)
+    if #env < 2 then return nil end
+    local last = math.max(note.s, math.ceil(note.e) - 1)
+    local range, sel = vib_target(take, note)
+    if not sel then range = { math.max(note.s, env[1].ppq), math.min(last, env[#env].ppq) } end
+    if range[2] - range[1] < 2 then return nil end
+    C.RANGE = S.range
+    return C.vibrato_envelope(base, range[1], range[2], env, S.vib.depth, S.vib.rate, conv_for(take)), range
+end
+
+-- vibrato is added to the note's curve as it was BEFORE the last vibrato: remembered per note while the script runs
+-- ---------- what the take remembers (handles, segment shapes, the curve under a vibrato) ----------
+-- Kept in the take's own P_EXT data (saved with the project, not MIDI). An entry is valid only while the note's bends are still exactly what the
+-- script wrote: it stores a hash of them, and a native edit makes the hash differ, so the entry is then ignored. Key = note start:pitch.
+local PEXT = "P_EXT:ReaMPE_memory"
+local PERS = {}
+local function hashstr(str)
+    local h = 2166136261
+    for i = 1, #str do h = ((h ~ str:byte(i)) * 16777619) & 0xFFFFFFFF end
+    return string.format("%08x%d", h, #str)
+end
+local function enc_ctl(ctl)
+    local t = {}
+    for i, h in ipairs(ctl) do t[i] = string.format("%.6g,%.6g,%s", h.f, h.value, h.shape and string.format("%.6g", h.shape) or "") end
+    return table.concat(t, "/")
+end
+local function dec_ctl(str)
+    local ctl = {}
+    for f, v, sh in str:gmatch("([^,/]+),([^,/]+),([^/]*)") do ctl[#ctl + 1] = { f = tonumber(f), value = tonumber(v), shape = tonumber(sh) } end
+    return #ctl >= 2 and ctl or nil
+end
+local function enc_base(base)
+    local t = {}
+    for i, e in ipairs(base) do t[i] = string.format("%.0f:%d", e.ppq, e.value) end
+    return table.concat(t, "/")
+end
+local function dec_base(str)
+    local base = {}
+    for p_, v in str:gmatch("(%d+):(%d+)") do base[#base + 1] = { ppq = tonumber(p_), value = tonumber(v) } end
+    return base
+end
+local function pers_load(take)
+    local d = PERS[take]
+    if d then return d end
+    d = { ctl = {}, vib = {} }
+    local _, str = reaper.GetSetMediaItemTakeInfo_String(take, PEXT, "", false)
+    for rec in (str or ""):gmatch("[^%^]+") do
+        local kind, key, hash, payload = rec:match("^(%a+)~([^~]*)~([^~]*)~(.*)$")
+        if kind == "ctl" then
+            local ctl = dec_ctl(payload)
+            if ctl then d.ctl[key] = { hash = hash, ctl = ctl } end
+        elseif kind == "vib" then d.vib[key] = { hash = hash, base = dec_base(payload) } end
+    end
+    PERS[take] = d
+    return d
+end
+local function pers_save(take)
+    local d = PERS[take]
+    local alive
+    if cache.take == take then alive = {} for _, n in ipairs(cache.notes) do alive[n.s .. ":" .. n.pitch] = true end end
+    local recs = {}
+    for key, e in pairs(d.ctl) do if not alive or alive[key] then recs[#recs + 1] = "ctl~" .. key .. "~" .. e.hash .. "~" .. enc_ctl(e.ctl) end end
+    for key, e in pairs(d.vib) do if not alive or alive[key] then recs[#recs + 1] = "vib~" .. key .. "~" .. e.hash .. "~" .. enc_base(e.base) end end
+    table.sort(recs)
+    reaper.GetSetMediaItemTakeInfo_String(take, PEXT, table.concat(recs, "^"), true)
+end
+local function pers_set(take, kind, key, value)
+    pers_load(take)[kind][key] = value
+    pers_save(take)
+end
+local VIB = {}
+local function vib_key(take, note) return note.s .. ":" .. note.pitch end
+local function vibrato_baseline(take, note)
+    local cur = note_bends(take, note, note.ch)
+    local mem = pers_load(take).vib[vib_key(take, note)]
+    if mem and mem.hash == hashstr(C.serialize(cur)) then return mem.base end
+    return cur
+end
+
+-- ---------- overlay ----------
+local function ensure_overlay(st)
+    if ov.roll ~= st.roll or ov.w ~= st.w or ov.h ~= st.h then
+        if ov.bm then
+            if ov.roll then reaper.JS_Composite_Unlink(ov.roll, ov.bm) end
+            reaper.JS_LICE_DestroyBitmap(ov.bm)
+        end
+        ov.bm = reaper.JS_LICE_CreateBitmap(true, st.w, st.h)
+        ov.roll, ov.w, ov.h = st.roll, st.w, st.h
+    end
+end
+local function remove_overlay()
+    if ov.bm then
+        if ov.roll then reaper.JS_Composite_Unlink(ov.roll, ov.bm) end
+        reaper.JS_LICE_DestroyBitmap(ov.bm)
+        ov.bm, ov.roll = nil, nil
+    end
+end
+local function thick(bm, x1, y1, x2, y2, col)
+    for d = -1, 1 do
+        reaper.JS_LICE_Line(bm, x1, y1 + d, x2, y2 + d, col, 1, "COPY", true)
+        reaper.JS_LICE_Line(bm, x1 + d, y1, x2 + d, y2, col, 1, "COPY", true)
+    end
+end
+local function dashed_rect(bm, x1, y1, x2, y2, col)
+    local function seg(a, b, c, d) reaper.JS_LICE_Line(bm, a, b, c, d, col, 0.8, "COPY", false) end
+    seg(x1, y1, x2, y1); seg(x1, y2, x2, y2); seg(x1, y1, x1, y2); seg(x2, y1, x2, y2)
+end
+local box_view = nil
+local btn_font = nil
+local btn_was = false
+local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dots, hit)
+    ensure_overlay(st)
+    reaper.JS_LICE_Clear(ov.bm, 0)
+    if faint then
+        local rh = mapper.view.rowHeight
+        for _, f in ipairs(faint) do
+            local base = mapper.y(f.note.pitch)
+            local px, py
+            for _, p in ipairs(f.pts) do
+                local x, y = mapper.x(p.ppq), C.y_from_value(p.value, base, rh)
+                if px then
+                    local a = f.note.muted and 0.35 or 0.8
+                    reaper.JS_LICE_Line(ov.bm, px, py, x, y, 0xFFAAAAAA, a, "COPY", true)
+                    reaper.JS_LICE_Line(ov.bm, px, py + 1, x, y + 1, 0xFFAAAAAA, a, "COPY", true)
+                end
+                px, py = x, y
+            end
+        end
+    end
+    if note then
+        local x1, x2 = mapper.x(note.s), mapper.x(note.e)
+        local rh = mapper.view.rowHeight
+        local cy = mapper.y(note.pitch)
+        local y1, y2 = cy - rh / 2, cy + rh / 2
+        -- soft tint over the note, a clear cyan frame, and the baseline (neutral pitch) through the middle
+        reaper.JS_LICE_FillRect(ov.bm, math.floor(x1), math.floor(y1), math.max(1, math.floor(x2 - x1)), math.max(1, math.floor(rh)), 0xFF40C8FF, 0.15, "COPY")
+        for d = 0, 1 do
+            reaper.JS_LICE_Line(ov.bm, x1, y1 + d, x2, y1 + d, 0xFF40C8FF, 0.9, "COPY", false)
+            reaper.JS_LICE_Line(ov.bm, x1, y2 - d, x2, y2 - d, 0xFF40C8FF, 0.9, "COPY", false)
+            reaper.JS_LICE_Line(ov.bm, x1 + d, y1, x1 + d, y2, 0xFF40C8FF, 0.9, "COPY", false)
+            reaper.JS_LICE_Line(ov.bm, x2 - d, y1, x2 - d, y2, 0xFF40C8FF, 0.9, "COPY", false)
+        end
+        reaper.JS_LICE_Line(ov.bm, x1, cy, x2, cy, 0xFF40C8FF, 0.5, "COPY", false)
+        if S.rng then   -- the part inside the time selection
+            local rx1, rx2 = math.floor(mapper.x(S.rng[1])), math.floor(mapper.x(S.rng[2]))
+            reaper.JS_LICE_FillRect(ov.bm, rx1, math.floor(y1), math.max(1, rx2 - rx1), math.max(1, math.floor(rh)), 0xFFFFA040, 0.4, "COPY")
+        end
+    end
+    if pts and #pts > 1 then
+        for i = 2, #pts do thick(ov.bm, pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, 0xFF40FF70) end
+    end
+    local function yellow(c)
+        local base = mapper.y(c.note.pitch)
+        local px, py
+        for _, e in ipairs(c.events) do
+            local x, y = mapper.x(e.ppq), C.y_from_value(e.value, base, mapper.view.rowHeight)
+            if px then thick(ov.bm, px, py, x, y, 0xFFFFD040) end
+            px, py = x, y
+        end
+    end
+    for _, d in ipairs(dots or {}) do
+        reaper.JS_LICE_FillRect(ov.bm, math.floor(d.x) - 1, math.floor(d.y) - 1, 3, 3, 0xFF40C8FF, 0.9, "COPY")
+    end
+    if hit then      -- the corner the point snapped to: a ring
+        local x, y = math.floor(hit.x), math.floor(hit.y)
+        reaper.JS_LICE_FillRect(ov.bm, x - 6, y - 6, 13, 2, 0xFFFFFFFF, 1, "COPY")
+        reaper.JS_LICE_FillRect(ov.bm, x - 6, y + 5, 13, 2, 0xFFFFFFFF, 1, "COPY")
+        reaper.JS_LICE_FillRect(ov.bm, x - 6, y - 6, 2, 13, 0xFFFFFFFF, 1, "COPY")
+        reaper.JS_LICE_FillRect(ov.bm, x + 5, y - 6, 2, 13, 0xFFFFFFFF, 1, "COPY")
+    end
+    for _, c in ipairs(selcurves or {}) do yellow(c) end
+    if curve then yellow(curve) end
+    if handles then
+        for _, h in ipairs(handles.ctl) do
+            local x, y = math.floor(mapper.x(handles.note.s + h.f * (handles.note.e - handles.note.s))), math.floor(C.y_from_value(h.value, mapper.y(handles.note.pitch), mapper.view.rowHeight))
+            reaper.JS_LICE_FillRect(ov.bm, x - 5, y - 5, 11, 11, 0xFF000000, 1, "COPY")
+            reaper.JS_LICE_FillRect(ov.bm, x - 4, y - 4, 9, 9, 0xFFFFFFFF, 1, "COPY")
+        end
+    end
+    if box_view then                 -- the white box of the selected note (with its dots when an edit is waiting)
+        local bv = box_view
+        local g = box_geom(mapper, bv.b, bv.P)
+        local col, a_ = 0xFFFFFFFF, (bv.dragging or bv.P) and 1 or 0.85
+        local function seg(x1, y1, x2, y2) reaper.JS_LICE_Line(ov.bm, math.floor(x1), math.floor(y1), math.floor(x2), math.floor(y2), col, a_, "COPY", false) end
+        local px_, py_
+        for _, kn in ipairs(g.tk) do
+            local x, y = g.px(kn[1]), g.top(kn[1])
+            if px_ then seg(px_, py_, x, y) end
+            px_, py_ = x, y
+        end
+        px_, py_ = nil, nil
+        for _, kn in ipairs(g.bk) do
+            local x, y = g.px(kn[1]), g.bot(kn[1])
+            if px_ then seg(px_, py_, x, y) end
+            px_, py_ = x, y
+        end
+        seg(g.x1, g.top(0), g.x1, g.bot(0))
+        seg(g.x2, g.top(1), g.x2, g.bot(1))
+        local function square(x, y, fill)
+            x, y = math.floor(x), math.floor(y)
+            reaper.JS_LICE_FillRect(ov.bm, x - 6, y - 6, 13, 13, 0xFF000000, 1, "COPY")
+            reaper.JS_LICE_FillRect(ov.bm, x - 5, y - 5, 11, 11, fill, 1, "COPY")
+        end
+        square(g.x1, g.cy, col); square(g.x2, g.cy, col)
+        square(g.px(0.5), g.top(0.5), col); square(g.px(0.5), g.bot(0.5), col)
+        if bv.P then
+            for _, d in ipairs(bv.P.dots) do square(g.px(d.t2), d.side == "t" and g.top(d.t2) or g.bot(d.t2), 0xFF40C8FF) end
+        end
+    end
+    if box_view then
+        if btn_font == nil then
+            btn_font = false
+            pcall(function()
+                local f = reaper.JS_LICE_CreateFont()
+                local gdi = reaper.JS_GDI_CreateFont(15, 600, 0, false, false, false, "Arial")
+                reaper.JS_LICE_SetFontFromGDI(f, gdi, "")
+                reaper.JS_LICE_SetFontColor(f, 0xFFFFFFFF)
+                btn_font = f
+            end)
+        end
+        for _, bt in ipairs(box_buttons(mapper, box_view.b, box_view.P, st.w)) do
+            reaper.JS_LICE_FillRect(ov.bm, bt.x, bt.y, bt.w, bt.h, 0xFFFFFFFF, 1, "COPY")
+            reaper.JS_LICE_FillRect(ov.bm, bt.x + 1, bt.y + 1, bt.w - 2, bt.h - 2, bt.cmd == "apply_box" and 0xFF2E7D32 or bt.cmd == "cancel_box" and 0xFF8E2B2B or 0xFF333333, 1, "COPY")
+            if btn_font then pcall(reaper.JS_LICE_DrawText, ov.bm, btn_font, bt.label, #bt.label, bt.x + 6, bt.y + 3, bt.x + bt.w, bt.y + bt.h) end
+        end
+    end
+    reaper.JS_Composite(st.roll, 0, 0, st.w, st.h, ov.bm, 0, 0, st.w, st.h, true)
+    reaper.JS_Window_InvalidateRect(st.roll, 0, 0, st.w, st.h, false)
+end
+
+-- ---------- snapping to the corners of the notes ----------
+-- Every note offers two corners: its start and its end, at its own pitch. A point you draw (or a handle you drag) that comes within the snap
+-- distance of a corner jumps onto it, so a curve can end exactly on the pitch of any note in the take at the time that note starts.
+local snap_hit = nil          -- the corner the last point snapped to
+local function snap_point(mapper, x, y)
+    snap_hit = nil
+    if not S.snap or S.snap_r <= 0 then return x, y end
+    local best, bd = nil, S.snap_r * S.snap_r
+    for _, n in ipairs(cache.notes) do
+        local ty = mapper.y(n.pitch)
+        for k = 1, 2 do
+            local tx = mapper.x(k == 1 and n.s or n.e)
+            local d = (tx - x) ^ 2 + (ty - y) ^ 2
+            if d <= bd then bd, best = d, { x = tx, y = ty } end
+        end
+    end
+    snap_hit = best
+    if best then return best.x, best.y end
+    return x, y
+end
+-- the corners close to the mouse, drawn as dots (at most 30)
+local function snap_dots(mapper, x, y, radius)
+    local out = {}
+    if not S.snap then return out end
+    for _, n in ipairs(cache.notes) do
+        local ty = mapper.y(n.pitch)
+        if math.abs(ty - y) <= radius then
+            for k = 1, 2 do
+                local tx = mapper.x(k == 1 and n.s or n.e)
+                if math.abs(tx - x) <= radius and #out < 30 then out[#out + 1] = { x = tx, y = ty } end
+            end
+        end
+    end
+    return out
+end
+
+-- ---------- Smooth tool: handles ----------
+local active = nil          -- { take, note, ctl }: the note whose handles are shown
+local last_press = nil
+local function ctl_key(take, note) return note.s .. ":" .. note.pitch end
+local function refind(take, note)
+    local _, nn = reaper.MIDI_CountEvts(take)
+    for i = 0, nn - 1 do
+        local n = note_info(take, i)
+        if n and n.s == note.s and n.pitch == note.pitch then return n end
+    end
+end
+local function activate(take, note)
+    refresh_cache(take)
+    local mem = pers_load(take).ctl[ctl_key(take, note)]
+    local ctl
+    if mem and mem.hash == hashstr(C.serialize(note_bends(take, note, note.ch))) then
+        ctl = C.copy_ctl(mem.ctl)
+    else
+        ctl = C.ctl_from_curve(C.curve_points(cache.ev[note.ch] or {}, note.s, note.e, 0), note.s, note.e)
+    end
+    active = { take = take, note = note, ctl = ctl }
+end
+local function ctl_events(note, ctl)
+    return C.bends_to_events(C.ctl_sample(ctl, not S.straight, 16), note.s, note.e, 4, 15)
+end
+local function handle_xy(mapper, note, h)
+    return mapper.x(note.s + h.f * (note.e - note.s)), C.y_from_value(h.value, mapper.y(note.pitch), mapper.view.rowHeight)
+end
+local function f_at(mapper, note, x) return (mapper.ppq(x) - note.s) / (note.e - note.s) end
+
+local function commit_ctl(take)
+    local n = refind(take, active.note)
+    if not n then S.status = "note not found"; return end
+    local events = limited(take, n, ctl_events(n, active.ctl), active.drawn)
+    if not events then S.status = S.lim_note or "nothing to change here"; return end
+    local ch = write_curve(take, n, events, "smooth curve")
+    if not ch then S.status = "refused: no free member channel (2-16) left in this take"; return end
+    written = { note = n, events = written_events(take, n, ch, events[1] and events[1].ppq), t = reaper.time_precise(), hash = cache.hash }
+    local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
+    pers_set(take, "ctl", ctl_key(take, n), { ctl = C.copy_ctl(active.ctl), hash = hashstr(C.serialize(note_bends(take, moved, ch))) })
+    local old = n.ch
+    n.ch = ch
+    active.note = n
+    if time_range(take, n) or (S.bypass and active.drawn) then pers_set(take, "ctl", ctl_key(take, n), nil); activate(take, n) end   -- only part was changed: rebuild the handles from the MIDI
+    S.status = string.format("smooth: %d handles, %d bends; channel %d -> %d%s", #active.ctl, #events, old + 1, ch + 1, ch ~= old and " (moved)" or "")
+end
+
+local function smooth_press(st, mapper, rx, ry, alt)
+    local now = reaper.time_precise()
+    local dbl = last_press and now - last_press.t < 0.4 and math.abs(rx - last_press.x) < 6 and math.abs(ry - last_press.y) < 6
+    last_press = { t = now, x = rx, y = ry }
+    local smooth = not S.straight
+    if active and active.take == st.take then
+        local n, ctl = active.note, active.ctl
+        for i, h in ipairs(ctl) do
+            local hx, hy = handle_xy(mapper, n, h)
+            if (rx - hx) ^ 2 + (ry - hy) ^ 2 <= 81 then
+                if alt then
+                    if C.delete_handle(ctl, i) then S.status = "handle deleted"; return { tool = 4, kind = "commit", pts = {} } end
+                    S.status = "the end handles cannot be deleted"
+                    return { tool = 4, kind = "none", pts = {} }
+                end
+                return { tool = 4, kind = "handle", i = i, x0 = rx, y0 = ry, dirty = false, pts = {} }
+            end
+        end
+        local f = f_at(mapper, n, rx)
+        if f >= 0 and f <= 1 then
+            local cy = C.y_from_value(C.ctl_value(ctl, f, smooth), mapper.y(n.pitch), mapper.view.rowHeight)
+            if math.abs(ry - cy) <= 7 then
+                if dbl then
+                    local i = C.add_handle(ctl, f, smooth)
+                    if i then return { tool = 4, kind = "handle", i = i, x0 = rx, y0 = ry, dirty = true, pts = {} } end
+                else
+                    for i = 1, #ctl - 1 do
+                        if f <= ctl[i + 1].f then
+                            return { tool = 4, kind = "shape", i = i, x0 = rx, y0 = ry, base = ctl[i].shape, dirty = false, pts = {} }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local note = pick_note(st.take, mapper, rx, ry)
+    if not note then return nil end
+    if not (active and active.take == st.take and active.note.s == note.s and active.note.pitch == note.pitch) then activate(st.take, note) end
+    S.status = string.format("handles of note %d (pitch %d)", note.idx, note.pitch)
+    local sx, sy = snap_point(mapper, rx, ry)
+    return { tool = 4, kind = "draw", pts = { { x = sx, y = sy } }, x0 = rx, y0 = ry }
+end
+
+-- returns the preview curve while dragging
+local function smooth_drag(st, mapper, rx, ry)
+    local sk = stroke
+    local n, ctl = active.note, active.ctl
+    local rh = mapper.view.rowHeight
+    if sk.kind == "draw" then
+        local last = sk.pts[#sk.pts]
+        local sx, sy = snap_point(mapper, rx, ry)
+        if math.abs(last.x - sx) >= 1 or math.abs(last.y - sy) >= 1 then sk.pts[#sk.pts + 1] = { x = sx, y = sy } end
+        return nil
+    elseif sk.kind == "handle" then
+        if sk.dirty or math.abs(rx - sk.x0) > 2 or math.abs(ry - sk.y0) > 2 then
+            sk.dirty = true
+            local sx, sy = snap_point(mapper, rx, ry)
+            C.move_handle(ctl, sk.i, f_at(mapper, n, sx), C.value_from_y(sy, mapper.y(n.pitch), rh))
+        end
+    elseif sk.kind == "shape" then
+        if sk.dirty or math.abs(ry - sk.y0) > 2 then
+            sk.dirty = true
+            -- the bow is a half sine, so a drag at u along the segment needs 1/sin(pi u) times as much bow to follow the mouse there
+            local a_, b_ = ctl[sk.i], ctl[sk.i + 1]
+            local u = (f_at(mapper, n, sk.x0) - a_.f) / (b_.f - a_.f)
+            C.set_shape(ctl, sk.i, sk.base, (sk.y0 - ry) / rh / C.RANGE * 8192 / math.max(0.25, math.sin(math.pi * u)))
+        end
+    else
+        return nil
+    end
+    return { note = n, events = limited(st.take, n, ctl_events(n, ctl)) or {} }
+end
+
+local function smooth_release(st, mapper)
+    local sk = stroke
+    if not active then return end
+    if sk.kind == "draw" then
+        if #sk.pts >= 4 and (math.abs(sk.pts[#sk.pts].x - sk.x0) > 6 or math.abs(sk.pts[#sk.pts].y - sk.y0) > 6) then
+            local n = active.note
+            local bends = C.stroke_to_bends(sk.pts, mapper.x(n.s), mapper.x(n.e), mapper.y(n.pitch), mapper.view.rowHeight)
+            local pts = {}
+            for i, b in ipairs(bends) do pts[i] = { ppq = n.s + b.f * (n.e - n.s), value = b.value } end
+            active.ctl = C.ctl_from_curve(pts, n.s, n.e, 12)
+            local x1, x2 = math.huge, -math.huge
+            for _, p in ipairs(sk.pts) do x1 = math.min(x1, p.x); x2 = math.max(x2, p.x) end
+            active.drawn = { mapper.ppq(x1), mapper.ppq(x2) }
+            commit_ctl(st.take)
+            active.drawn = nil
+        end
+    elseif sk.kind == "commit" or sk.dirty then
+        commit_ctl(st.take)
+    end
+end
+
+-- the events for a Freehand stroke, smoothed by the slider
+-- Alt held while drawing smooths just those stretches (by the slider; at 0 %, 50 %); no Alt = the slider smooths the whole stroke
+local function freehand_events(pts, n, mapper, view)
+    local any_alt = false
+    for _, p in ipairs(pts) do if p.alt then any_alt = true break end end
+    local amount = S.smooth_amt
+    if any_alt and amount <= 0 then amount = 50 end
+    local bends = C.stroke_to_bends(pts, mapper.x(n.s), mapper.x(n.e), mapper.y(n.pitch), view.rowHeight, amount / 100, any_alt, true)
+    return C.bends_to_events(bends, n.s, n.e, S.min_ticks, nil, true)
+end
+
+-- ---------- the loop ----------
+local toggle_was = false
+local function frame()
+    local st = editor_state()
+    if st and not stroke and (reaper.JS_Mouse_GetState(1) & 1) == 0 then reconcile_resets(st.take) end
+    if not (S.enabled and st) then
+        if ov.bm then remove_overlay() end
+        stroke = nil
+        S.status = st and "off" or "waiting for a MIDI editor"
+        return
+    end
+    local view = take_view(st.take)
+    if not view then S.status = "cannot read the editor view"; return end
+    S.tb = view.timebase
+    C.RANGE = S.range
+    local mapper = C.new_mapper(view, S.xoff, S.yoff, conv_for(st.take))
+    local mx, my = reaper.GetMousePosition()
+    local rx, ry = mx - st.l, my - st.t
+    local inside = rx >= 0 and ry >= 0 and rx < st.w and ry < st.h
+    local state = reaper.JS_Mouse_GetState(1 | 4 | 16 | 8 | 32)
+    S.keys = state
+    local want = (S.mod == 3) and (1 | 8 | 32) or (S.mod == 2) and (1 | 32) or (1 | 4 | 16)
+    local mask = 1 | 4 | 16 | 8 | 32
+    if S.mod ~= 1 then mask = mask & ~4 end                 -- with Win / Shift+Win, Ctrl may be added: it ignores the time selection
+    if S.mod ~= 1 then mask = mask & ~16 end  -- Smooth: Alt-click deletes a handle; Freehand: Alt held while drawing = smooth that stretch; Vibrato: Alt = weaker
+    local live_bypass = S.mod ~= 1 and (state & 4) ~= 0
+    if stroke and stroke.bypass ~= nil then S.bypass = stroke.bypass else S.bypass = live_bypass end
+    local gesture = (state & mask) == want
+    -- Win+Alt click (with the Shift+Win choice) shows or hides the box
+    local tg = S.mod == 3 and (state & (1 | 4 | 8 | 16 | 32)) == (1 | 16 | 32)
+    if tg and not toggle_was then S.show_box = not S.show_box end
+    toggle_was = tg
+    local cur_box = S.show_box and get_box(st.take) or nil
+    if pend and (not cur_box or pend.key ~= bkey(st.take, cur_box.note) or (pend.hash ~= cache.hash and not stroke)) then
+        pend = nil
+        S.status = "box edit dropped (the note or its MIDI changed)"
+    end
+    local btn = cur_box and gesture and not stroke and inside and not S.bypass and button_at(mapper, cur_box, pend, st.w, rx, ry) or nil
+    local btn_cmd = nil
+    if btn and not btn_was then btn_cmd = btn.cmd end
+    btn_was = btn ~= nil
+    local cmd = reaper.GetExtState("ReaMPE", "cmd")
+    if cmd == "" and btn_cmd then cmd = btn_cmd end
+    if cmd ~= "" then
+        reaper.DeleteExtState("ReaMPE", "cmd", false)
+        if cmd == "flat_box" then
+            if cur_box and not stroke then pend = nil; flat_box(st.take, cur_box) else S.status = "Flat: no box (select exactly one note)" end
+        elseif cmd == "apply_box" then
+            if pend and not stroke then apply_pend(st.take) else S.status = "Apply arrived, but no box edit is waiting (add a dot first)" end
+        elseif cmd == "cancel_box" then
+            if pend then pend = nil; S.status = "box edit cancelled" else S.status = "Cancel arrived, but no box edit is waiting" end
+        else
+            S.status = "unknown command: " .. cmd
+        end
+    end
+    local bh = cur_box and gesture and not stroke and inside and not S.bypass and not btn and box_hit(mapper, cur_box, rx, ry) or nil
+
+    local preview = nil
+    if gesture and S.snap then refresh_cache(st.take) end        -- the corners of all notes, read once per change of the take
+    if bh then
+        local alt = (state & 16) ~= 0
+        local now = reaper.time_precise()
+        local nb = cur_box.note
+        if bh.kind == "dot" then
+            if alt then
+                table.remove(pend.dots, bh.i)
+                pend_preview(st.take, pend)
+                stroke = { tool = 5, kind = "none", note = nb, pts = {}, x0 = rx, y0 = ry }
+                S.status = "dot removed"
+            else
+                stroke = { tool = 5, kind = "dot", i = bh.i, note = nb, pts = {}, x0 = rx, y0 = ry }
+            end
+        else
+            if bh.line and not bh.x then            -- a press on the top or bottom line (away from the middle square) adds a dot and takes it
+                pend = pend or new_pend(st.take, cur_box)
+                local u2 = math.max(0.02, math.min(0.98, bh.u2))
+                local u = pl(warp_knots(pend), u2, 2, 1)
+                pend.dots[#pend.dots + 1] = { u = u, t2 = u2, k = pl(side_knots(pend, bh.y), u2, 1, 2), side = bh.y }
+                stroke = { tool = 5, kind = "dot", i = #pend.dots, note = nb, pts = {}, x0 = rx, y0 = ry }
+                S.status = "dot added: drag it (up/down = amplitude, sideways = time)"
+            else
+                stroke = { tool = 5, kind = "edge", edge = bh, box = pend and pend.b or cur_box, note = nb, pts = {}, x0 = rx, y0 = ry }
+                S.status = string.format("box of note %d (pitch %d, channel %d): drag an edge", nb.idx, nb.pitch, cur_box.ch + 1)
+            end
+        end
+    elseif btn then
+        -- a press on one of the buttons above the box: handled above, no stroke
+    elseif gesture and not stroke and inside and S.tool == 4 then
+        stroke = smooth_press(st, mapper, rx, ry, (state & 16) ~= 0)
+        if not stroke then S.status = "no note under the cursor and none selected" end
+    elseif gesture and not stroke and inside then
+        local note = pick_note(st.take, mapper, rx, ry)
+        if note then
+            local sx, sy = snap_point(mapper, rx, ry)
+            stroke = { pts = { { x = sx, y = sy, alt = (state & 16) ~= 0 } }, note = note, st = st, tool = S.tool, x0 = rx, y0 = ry,
+                       vib = { depth = S.vib.depth, rate = S.vib.rate, start = S.vib.start, ramp = S.vib.ramp } }
+            if S.tool == 3 then stroke.base = vibrato_baseline(st.take, note)
+                local alt = S.mod ~= 1 and (state & 16) ~= 0
+                stroke.weaker = alt                                    -- Alt = the opposite: weaker (Ctrl: only a stretch)
+            end
+            S.status = string.format("note %d (pitch %d, channel %d)", note.idx, note.pitch, note.ch + 1)
+        else
+            S.status = "no note under the cursor and none selected"
+        end
+    elseif gesture and stroke then
+        local rxx = math.max(0, math.min(st.w, rx)); local ryy = math.max(0, math.min(st.h, ry))
+        if stroke.tool == 1 and not S.bypass then
+            local last = stroke.pts[#stroke.pts]
+            local sx, sy = snap_point(mapper, rxx, ryy)
+            if math.abs(last.x - sx) >= 1 or math.abs(last.y - sy) >= 1 then stroke.pts[#stroke.pts + 1] = { x = sx, y = sy, alt = (state & 16) ~= 0 } end
+            -- the smoothed result, live (yellow) next to the raw stroke (green)
+            if (S.smooth_amt > 0 or stroke.pts[#stroke.pts].alt or stroke.used_alt) and #stroke.pts >= 4 then stroke.used_alt = stroke.used_alt or stroke.pts[#stroke.pts].alt; preview = { note = stroke.note, events = freehand_events(stroke.pts, stroke.note, mapper, view) } end
+        elseif stroke.tool == 5 and stroke.kind == "dot" then
+            local P = pend
+            local d = P and P.dots[stroke.i]
+            if d then
+                local g = box_geom(mapper, P.b, P)
+                local u2 = math.max(0.01, math.min(0.99, (rxx - g.x1) / math.max(1, g.x2 - g.x1)))
+                local lo_t, hi_t = 0.005, 0.995              -- the time order of the dots stays as it was
+                for _, o in ipairs(P.dots) do
+                    if o ~= d and o.u < d.u then lo_t = math.max(lo_t, o.t2 + 0.005) end
+                    if o ~= d and o.u > d.u then hi_t = math.min(hi_t, o.t2 - 0.005) end
+                end
+                d.t2 = math.max(lo_t, math.min(hi_t, u2))
+                d.k = math.max(0, math.min(8, d.side == "t" and (g.cy - ryy) / (g.hpx0 * P.kt) or (ryy - g.cy) / (g.hpx0 * P.kb)))
+                local tnow = reaper.time_precise()
+                if not stroke.pt or tnow - stroke.pt > 0.08 then stroke.pt = tnow; pend_preview(st.take, P) end
+                S.status = string.format("dot: amplitude x%.2f, at %.0f%% of the box", d.k, d.t2 * 100)
+            end
+        elseif stroke.tool == 5 and stroke.kind == "none" then
+            -- nothing to drag
+        elseif stroke.tool == 5 then
+            local b, e = stroke.box, stroke.edge
+            local lo2, hi2, ky = b.lo, b.hi, 1
+            if e.x == "l" then lo2 = math.max(b.note.s, math.min(math.floor(mapper.ppq(rxx)), b.hi - 20)) end
+            if e.x == "r" then hi2 = math.min(b.lim, math.max(math.floor(mapper.ppq(rxx)), b.lo + 20)) end
+            if e.y then
+                local hpx = b.A / 8192 * C.RANGE * mapper.view.rowHeight
+                ky = math.max(0.05, math.min(8, math.abs(ryy - mapper.y(b.note.pitch)) / hpx))
+            end
+            stroke.p = { lo2 = lo2, hi2 = hi2, ky = ky }
+            local tnow = reaper.time_precise()
+            if pend then
+                pend.lo2, pend.hi2 = lo2, hi2
+                if e.y then pend.kt, pend.kb = ky, ky end
+                if not stroke.pt or tnow - stroke.pt > 0.08 then stroke.pt = tnow; pend_preview(st.take, pend) end
+            elseif (not stroke.pt or tnow - stroke.pt > 0.08) and not b.flat then
+                stroke.pt = tnow
+                local evs, rlo, rhi = box_events(b, lo2, hi2, ky)
+                stroke.pre = { note = b.note, events = limited(st.take, b.note, evs, { rlo, rhi }, true) or {} }
+            end
+            preview = pend and pend.pre or stroke.pre
+            S.status = string.format("box: time x%.2f, height x%.2f", (hi2 - lo2) / (b.hi - b.lo), ky)
+        elseif stroke.tool == 4 then
+            preview = smooth_drag(st, mapper, rxx, ryy)
+        elseif stroke.tool <= 3 and S.bypass then
+            -- Shift+Ctrl+Win (every tool): drag a box over a stretch of the note; nothing is written
+            stroke.x1 = math.min(stroke.x1 or stroke.x0, rxx)
+            stroke.x2 = math.max(stroke.x2 or stroke.x0, rxx)
+            if stroke.x2 - stroke.x1 >= 6 then
+                local n = stroke.note
+                refresh_cache(st.take)
+                local bx = { lo = math.max(n.s, math.ceil(mapper.ppq(stroke.x1))), hi = math.min(chan_limit(n), math.floor(mapper.ppq(stroke.x2))) }
+                boxes[bkey(st.take, n)] = bx
+                S.status = string.format("box: ticks %.0f-%.0f (note %.0f-%.0f)", bx.lo, bx.hi, n.s, n.e)
+            end
+        elseif stroke.tool == 3 and stroke.weaker then
+            S.status = string.format("vibrato weaker: let go to apply (step %.0f%%)", S.vib_step * 100)
+        elseif stroke.tool == 3 then
+            -- the line you draw is the upper edge of the vibrato: its height above the note's pitch line is the depth
+            local last = stroke.pts[#stroke.pts]
+            if math.abs(last.x - rxx) >= 1 or math.abs(last.y - ryy) >= 1 then stroke.pts[#stroke.pts + 1] = { x = rxx, y = ryy } end
+            local x1, x2 = math.huge, -math.huge
+            for _, p in ipairs(stroke.pts) do x1 = math.min(x1, p.x); x2 = math.max(x2, p.x) end
+            if x2 - x1 >= 6 then
+                local tnow = reaper.time_precise()
+                if not stroke.pt or tnow - stroke.pt > 0.08 then
+                    stroke.pt = tnow
+                    local evs, range = vib_drawn(st.take, stroke.note, stroke.base, stroke.pts, mapper)
+                    stroke.pre = evs and { note = stroke.note, events = limited(st.take, stroke.note, evs, range, true) or {} } or nil
+                    S.t_prev = (reaper.time_precise() - tnow) * 1000
+                end
+                preview = stroke.pre
+                S.status = string.format("vibrato envelope: %d points, rate %.1f Hz", #stroke.pts, S.vib.rate)
+            end
+        end
+    elseif stroke and not gesture and stroke.tool == 5 then
+        local b, p = stroke.box, stroke.p
+        if pend then
+            S.status = "box waiting: Apply or Cancel (buttons above the box)"
+            p = nil
+        end
+        if p and (p.lo2 ~= b.lo or p.hi2 ~= b.hi or math.abs(p.ky - 1) > 0.01) then
+            local key = bkey(st.take, b.note)
+            if b.flat then
+                boxes[key] = { lo = p.lo2, hi = p.hi2, A = b.A * p.ky }          -- nothing to scale yet: the box is just made that size
+                S.status = "box resized (it has no curve yet)"
+            else
+                local n = find_note(st.take, b.note)
+                local evs, rlo, rhi = box_events(b, p.lo2, p.hi2, p.ky)
+                local out = n and limited(st.take, n, evs, { rlo, rhi }, true)
+                local ch = out and write_curve(st.take, n, out, "scale box", false)
+                if ch then
+                    boxes[key] = { lo = p.lo2, hi = p.hi2 }
+                    written = nil
+                    S.status = string.format("scaled: time x%.2f, height x%.2f", (p.hi2 - p.lo2) / (b.hi - b.lo), p.ky)
+                else
+                    S.status = S.lim_note or "nothing to change here"
+                end
+            end
+        end
+        stroke = nil
+    elseif stroke and not gesture and stroke.tool == 4 then
+        smooth_release(st, mapper)
+        stroke = nil
+    elseif stroke and not gesture then
+        local n = stroke.note
+        local events, lead
+        if S.bypass and stroke.tool <= 3 then
+            -- Shift+Ctrl+Win only makes the box: a drag set it, a click gives the default box back
+            if not (stroke.x1 and stroke.x2 - stroke.x1 >= 6) then boxes[bkey(st.take, n)] = nil; S.status = "box: back to the default (the whole note and its release)" end
+            stroke = nil
+            goto done
+        end
+        if stroke.tool == 1 then
+            events = freehand_events(stroke.pts, n, mapper, view)
+        elseif stroke.tool == 2 then
+            events = { { ppq = n.s, value = 8192 }, { ppq = math.max(n.s, math.ceil(n.e) - 1), value = 8192 } }
+        else
+            events = {}
+        end
+        local vrange, vforced, vstore       -- Vibrato: the stretch to replace, whether it was given by the tool, whether to remember the curve under it
+        if stroke.tool == 3 then
+            local x1, x2 = math.huge, -math.huge
+            for _, p in ipairs(stroke.pts) do x1 = math.min(x1, p.x); x2 = math.max(x2, p.x) end
+            if stroke.weaker then
+                local range, sel = vib_target(st.take, n)
+                events = vib_scale_events(st.take, n, range, "less")
+                if sel then vrange, vforced = range, true end
+            elseif x2 - x1 >= 6 then
+                events, vrange = vib_drawn(st.take, n, stroke.base, stroke.pts, mapper)
+                events = events or {}
+                vforced, vstore = true, true
+            else
+                local range, sel = vib_target(st.take, n)
+                C.RANGE = S.range
+                events = C.vibrato_envelope(stroke.base, range[1], range[2], nil, S.vib.depth, S.vib.rate, conv_for(st.take))
+                if sel then vrange, vforced = range, true end
+                vstore = true
+            end
+        end
+        local cbox = boxes[bkey(st.take, n)]
+        cbox = cbox and cbox.lo and S.show_box and cbox or nil          -- the box the user made is the region of Freehand and Reset to Flat
+        if stroke.tool == 2 and cbox then
+            pend = nil
+            flat_box(st.take, { note = n, lo = cbox.lo, hi = cbox.hi })
+            stroke = nil
+            goto done
+        end
+        if stroke.tool == 2 then
+            local rlo = time_range(st.take, n)         -- nil: the whole note; false: refused below; a number: only inside the time selection
+            if rlo == nil then
+                local removed = reset_note(st.take, n)
+                written = nil
+                S.status = string.format("reset to flat: %d bends removed (the note's own, with its release tail)", removed)
+                S.lim_note = ""
+                stroke = nil
+                goto done
+            end
+        end
+        if #events > 0 then
+            local drawn = vrange
+            if stroke.tool == 1 then
+                local x1, x2 = math.huge, -math.huge
+                for _, p in ipairs(stroke.pts) do x1 = math.min(x1, p.x); x2 = math.max(x2, p.x) end
+                drawn = { mapper.ppq(x1), mapper.ppq(x2) }
+                if cbox then drawn = { math.max(drawn[1], cbox.lo), math.min(drawn[2], cbox.hi) }; vforced = true end   -- only inside the box
+            end
+            local before = events
+            events = limited(st.take, n, events, drawn, vforced)
+            lead = stroke.tool == 1 and events == before       -- a whole-note stroke: neutral before the line starts
+            if not events then
+                S.status = S.lim_note or "nothing to change here"
+                stroke = nil
+                goto done
+            end
+            local ch = write_curve(st.take, n, events, stroke.tool == 3 and "vibrato" or stroke.tool == 2 and "flat" or "pitch curve", lead)
+            if not ch then
+                S.status = "refused: no free member channel (2-16) left in this take"
+                stroke = nil
+                goto done
+            end
+            written = { note = n, events = written_events(st.take, n, ch, events[1] and events[1].ppq), t = reaper.time_precise(), hash = cache.hash }
+            if vstore then
+                local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
+                pers_set(st.take, "vib", vib_key(st.take, n), { base = stroke.base, hash = hashstr(C.serialize(note_bends(st.take, moved, ch))) })
+            end
+            local what = ({ "wrote %d bends", "flat: %d bends", stroke.weaker and "weaker vibrato: %d bends" or "vibrato: %d bends" })[stroke.tool]
+            S.status = string.format(what .. "; note channel %d -> %d%s", #events, n.ch + 1, ch + 1, ch ~= n.ch and " (moved: overlap)" or "")
+        end
+        stroke = nil
+    end
+    if stroke and stroke.bypass == nil then stroke.bypass = live_bypass end
+    ::done::
+
+    local now = reaper.time_precise()
+    if stroke or now - last_draw > 0.15 then
+        last_draw = now
+        local show = stroke and stroke.note
+        if not show then
+            -- the note the cursor is over, so you can see where the script thinks it is
+            if inside then show = pick_note(st.take, mapper, rx, ry) end
+        end
+        if stroke then written = nil end
+        box_view = nil
+        if cur_box then
+            box_view = { note = cur_box.note, lo = cur_box.lo, hi = cur_box.hi, A = cur_box.A, b = cur_box, P = pend }
+            if stroke and stroke.tool == 5 and stroke.p and not pend then
+                local pp = stroke.p
+                box_view.P = { b = cur_box, lo2 = pp.lo2, hi2 = pp.hi2, kt = pp.ky, kb = pp.ky, dots = {} }
+                box_view.dragging = true
+            end
+        end
+        refresh_cache(st.take)
+        if written and written.hash ~= cache.hash then written = nil end      -- the MIDI changed since (a note moved by hand): the old yellow line goes
+        S.rng = nil
+        if show and S.limit then local lo, hi = time_range(st.take, show); if lo then S.rng = { lo, hi } end end
+        draw(st, mapper, show, stroke and (stroke.tool == 1 or stroke.kind == "draw" or (stroke.tool == 3 and not S.bypass and not stroke.weaker)) and stroke.pts or nil, preview or (pend and pend.pre) or written, S.show and faint_curves(st.take, mapper, st.w) or nil,
+             S.tool == 4 and active and active.take == st.take and active or nil,
+             S.show_sel and selected_curves(st.take, stroke and stroke.note) or nil,
+             S.snap and inside and snap_dots(mapper, rx, ry, 50) or nil, stroke and snap_hit or nil)
+    end
+end
+
+local function gui()
+    reaper.ImGui_SetNextWindowSize(ctx, 540, 830, reaper.ImGui_Cond_FirstUseEver())
+    local visible, open = reaper.ImGui_Begin(ctx, "ReaMPE Linux prototype", true)
+    if visible then
+        local _, en = reaper.ImGui_Checkbox(ctx, "On (modifier + left drag over a note)", S.enabled); S.enabled = en
+        if reaper.ImGui_RadioButton(ctx, "Ctrl+Alt", S.mod == 1) then S.mod = 1 end
+        reaper.ImGui_SameLine(ctx)
+        if reaper.ImGui_RadioButton(ctx, "Win key", S.mod == 2) then S.mod = 2 end
+        reaper.ImGui_SameLine(ctx)
+        if reaper.ImGui_RadioButton(ctx, "Shift+Win", S.mod == 3) then S.mod = 3 end
+        reaper.ImGui_Text(ctx, string.format("mouse/key state: %d (1 left, 4 ctrl, 8 shift, 16 alt, 32 win)", S.keys or 0))
+        local _, sh = reaper.ImGui_Checkbox(ctx, "Show all curves (faint)", S.show); S.show = sh
+        local _, ss = reaper.ImGui_Checkbox(ctx, "Yellow line for the selected notes", S.show_sel); S.show_sel = ss
+        local _, sb = reaper.ImGui_Checkbox(ctx, "Show the box of the selected note (Win+Alt click)", S.show_box); S.show_box = sb
+        if reaper.ImGui_Button(ctx, "Apply") then reaper.SetExtState("ReaMPE", "cmd", "apply_box", false) end
+        reaper.ImGui_SameLine(ctx)
+        if reaper.ImGui_Button(ctx, "Cancel") then reaper.SetExtState("ReaMPE", "cmd", "cancel_box", false) end
+        reaper.ImGui_SameLine(ctx)
+        if reaper.ImGui_Button(ctx, "Flat") then reaper.SetExtState("ReaMPE", "cmd", "flat_box", false) end
+        if reaper.ImGui_Button(ctx, "Back to the default box") then boxes = {} end
+        if reaper.ImGui_CollapsingHeader(ctx, "Keys") then
+            reaper.ImGui_Text(ctx, "Shift+Win: draw / click (the tool's main action). Drag an edge of the white box: scale.\nShift+Ctrl+Win drag (every tool): make the box over a stretch of the note (a click = the default box). Freehand and Reset to Flat then work only inside it.\nShift+Alt+Win: the opposite (Freehand: smooth, Vibrato: weaker, Smooth: delete a handle).\nWin+Alt click: show or hide the box. Dots: press on the top or bottom line (not on the middle square) to add one and drag it; Shift+Alt+Win click removes it.\nApply, Cancel and Flat: the buttons at the top edge of the roll (Shift+Win click).")
+            if S.tool == 1 then reaper.ImGui_Text(ctx, "Freehand: Shift+Win drag draws. With Alt: smoothed.\nWith a box (Shift+Ctrl+Win drag): only what is inside the box is replaced.") end
+            if S.tool == 2 then reaper.ImGui_Text(ctx, "Reset to Flat: Shift+Win click = flat. With a box (Shift+Ctrl+Win drag): flat only inside the box.") end
+            if S.tool == 3 then reaper.ImGui_Text(ctx, "Vibrato: click = flat vibrato; drag = draw the depth envelope (height = depth).\nShift+Ctrl+Win drag = make the box; Shift+Alt+Win click = weaker.") end
+            if S.tool == 4 then reaper.ImGui_Text(ctx, "Smooth: click = handles; drag a handle or a segment; drag away = new curve.\nDouble-click adds a handle; Alt+click deletes one.") end
+        end
+        local _, sn = reaper.ImGui_Checkbox(ctx, "Snap to the corners of the notes", S.snap); S.snap = sn
+        if S.snap then
+            local _, sr = reaper.ImGui_SliderInt(ctx, "Snap distance (px)", S.snap_r, 1, 30); S.snap_r = sr
+        end
+        local _, lm = reaper.ImGui_Checkbox(ctx, "Only inside the time selection", S.limit); S.limit = lm
+        local _, kc = reaper.ImGui_Checkbox(ctx, "Never move notes to another channel", S.keep_channels); S.keep_channels = kc
+        reaper.ImGui_Text(ctx, cache.mpe_like and "This take already looks like MPE: notes keep their channels." or "")
+        local _, mo = reaper.ImGui_Checkbox(ctx, "MPE member channels only (2-16)", S.members_only); S.members_only = mo
+        reaper.ImGui_Separator(ctx)
+        if reaper.ImGui_RadioButton(ctx, "Freehand", S.tool == 1) then S.tool = 1 end
+        reaper.ImGui_SameLine(ctx)
+        if reaper.ImGui_RadioButton(ctx, "Reset to Flat", S.tool == 2) then S.tool = 2 end
+        reaper.ImGui_SameLine(ctx)
+        if reaper.ImGui_RadioButton(ctx, "Vibrato", S.tool == 3) then S.tool = 3 end
+        reaper.ImGui_SameLine(ctx)
+        if reaper.ImGui_RadioButton(ctx, "Smooth", S.tool == 4) then S.tool = 4 end
+        if S.tool == 1 then
+            local _, sa = reaper.ImGui_SliderInt(ctx, "Smoothing (%)", S.smooth_amt, 0, 100); S.smooth_amt = sa
+            reaper.ImGui_Text(ctx, "Hold Alt while drawing to smooth only that stretch (Shift+Win / Win; not Ctrl+Alt).")
+        end
+        if S.tool == 4 then
+            reaper.ImGui_Text(ctx, "Smooth: click a note to show its handles. Drag a handle; drag the curve")
+            reaper.ImGui_Text(ctx, "up/down to bend a segment; double-click the curve to add a handle;")
+            reaper.ImGui_Text(ctx, "Alt-click a handle to delete it; drag elsewhere to draw a new curve.")
+            local _, sg = reaper.ImGui_Checkbox(ctx, "Straight segments (no smoothing)", S.straight); S.straight = sg
+        end
+        if S.tool == 2 then reaper.ImGui_Text(ctx, "Reset to Flat: click a note to remove its bends and its release tail."
+            .. "\nWith a box (Shift+Ctrl+Win drag across a stretch): flat only inside the box.") end
+        if S.tool == 3 then
+            reaper.ImGui_Text(ctx, "Vibrato = a sine at the Rate, with a depth envelope.\nShift+Ctrl+Win drag across a note: make the box; a click gives the default box back.\nShift+Win drag: draw the envelope (height above the note's pitch line = depth); click: flat at the Depth.\nShift+Alt+Win click: weaker.")
+            local _, vs = reaper.ImGui_SliderDouble(ctx, "Weaker step (%)", S.vib_step * 100, 10, 100, "%.0f"); S.vib_step = vs / 100
+            local _, d = reaper.ImGui_SliderDouble(ctx, "Depth (cents)", S.vib.depth, 0, 600, "%.0f"); S.vib.depth = d
+            local _, r = reaper.ImGui_SliderDouble(ctx, "Rate (Hz)", S.vib.rate, 2, 10, "%.1f"); S.vib.rate = r
+        end
+        reaper.ImGui_Separator(ctx)
+        local _, xo = reaper.ImGui_SliderInt(ctx, "Offset X", S.xoff, -100, 100); S.xoff = xo
+        local _, yo = reaper.ImGui_SliderInt(ctx, "Offset Y", S.yoff, -150, 150); S.yoff = yo
+        local _, rg = reaper.ImGui_SliderInt(ctx, "Pitch bend range (semitones)", S.range, 1, 96); S.range = rg
+        if rg ~= saved_range then saved_range = rg; reaper.SetExtState("ReaMPE", "range", tostring(rg), true) end
+        local _, ho = reaper.ImGui_Checkbox(ctx, "Back to neutral after the release", S.hold_on); S.hold_on = ho
+        if S.hold_on then
+            local _, hs = reaper.ImGui_SliderDouble(ctx, "Release time (s)", S.hold_s, 0.2, 8, "%.1f"); S.hold_s = hs
+        end
+        local _, mt = reaper.ImGui_SliderInt(ctx, "Min ticks", S.min_ticks, 1, 60); S.min_ticks = mt
+        if reaper.ImGui_Button(ctx, "Clear curve") then written = nil end
+        reaper.ImGui_Text(ctx, string.format("editor time base: %s (%s)", tostring(S.tb), S.tb and (C.beats({ timebase = S.tb }) and "beats" or "seconds") or "?"))
+        reaper.ImGui_Text(ctx, string.format("last write %.0f ms; preview refresh %.0f ms; vibrato preview %.0f ms (%d CC events in the take)\nwrite parts: delete %.0f, find reset %.0f, insert %.0f, sort %.0f, shapes %.0f ms", S.t_write or 0, S.t_cache or 0, S.t_prev or 0, S.n_events or 0, S.t_del or 0, S.t_ins0 or 0, S.t_ins or 0, S.t_sort or 0, S.t_shape or 0))
+        reaper.ImGui_Text(ctx, "Shift+Ctrl+Win: draw, and only the stretch you draw over is replaced.")
+        reaper.ImGui_Text(ctx, S.lim_note or "")
+        reaper.ImGui_Text(ctx, S.status)
+        reaper.ImGui_End(ctx)
+    end
+    return open
+end
+
+local function main()
+    local open = gui()
+    frame()
+    if open then reaper.defer(main) else remove_overlay() end
+end
+reaper.atexit(remove_overlay)
+if REAMPE_TEST then REAMPE_TEST.written = function() return written end; REAMPE_TEST.sel = function() return sel_cache.list end
+    REAMPE_TEST.active = function() return active end; REAMPE_TEST.box = function() return box_view end; REAMPE_TEST.pend = function() return pend end; REAMPE_TEST.forget = function() PERS = {} end
+    REAMPE_TEST.roundtrip = function(ctl) return dec_ctl(enc_ctl(ctl)) end; REAMPE_TEST.activate = function(take, note) activate(take, note) return active.ctl end end   -- for tests/mock_reaper.lua only
+main()

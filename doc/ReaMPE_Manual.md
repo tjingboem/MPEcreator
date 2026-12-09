@@ -1,0 +1,260 @@
+# ReaMPE
+
+## What ReaMPE does
+
+ReaMPE lets you draw the pitch of a single note, right on top of REAPER's own MIDI editor. You hold a key combination, press the left mouse button on a note and drag: the line you draw becomes the pitch curve of that note. Up raises the pitch, down lowers it, and the curve is stored as ordinary MIDI pitch bend. Nothing is added to the project that REAPER cannot play without ReaMPE.
+
+Every note gets its own pitch bend, because ReaMPE puts each note on its own MIDI channel when needed. This is how MPE (MIDI Polyphonic Expression) works: a chord can have one note gliding up while the others stay still. It needs an instrument that understands per-note pitch bend.
+
+ReaMPE is a script for REAPER on **Linux**. It was written and tried on Linux with KDE. It has these tools:
+
+- **Freehand**: draw the curve with the mouse, with an optional smoothing.
+- **Reset to Flat**: remove all the bends of a note, with its release tail.
+- **Vibrato**: add a natural vibrato to a note.
+- **Smooth**: a curve with handles, which you move, bend, add and delete.
+
+You can change a whole note, a part of a note given by REAPER's time selection, or only the stretch you draw over. All of it is one undo step per edit.
+
+## What you need
+
+- REAPER, with the **js_ReaScriptAPI** extension and **ReaImGui** (both from ReaPack).
+- The MIDI editor in the standard piano roll mode, with all pitch rows visible.
+- An instrument that plays per-note pitch bend, set up as an MPE lower zone: manager channel 1, member channels 2 to 16. ReaMPE writes bends on the member channels.
+- The pitch bend range of that instrument. ReaMPE assumes **48 semitones**. If your instrument uses another range, set it in the window (see Pitch bend range).
+
+ReaMPE does not set up the instrument. It only writes the MIDI.
+
+## Where it comes from
+
+The idea comes from **reaper-mpe**, a REAPER extension for Windows and macOS that draws per-note pitch curves in the MIDI editor. It cannot be built for Linux. ReaMPE is a new script in Lua, written for Linux, using the same idea and the same numbers for how the editor is laid out. None of the code of reaper-mpe is used. That project has no licence file, so ask its author before you pass ReaMPE on.
+
+ReaMPE has things that reaper-mpe does not have: the smoothing slider and Alt-smoothing, drawing inside a time selection or only where you draw, drawing past the end of the note for the release, an automatic return to neutral, a pitch bend range setting, and a faint preview of all curves.
+
+## The idea in one minute
+
+When ReaMPE is on, it draws a thin layer over the piano roll. You see three kinds of line:
+
+- **A cyan box** on the note under the mouse. It shows where ReaMPE thinks the note is. The line through the middle is the neutral pitch: a curve on this line means no bend.
+- **A green line** while you drag: your raw stroke.
+- **A yellow line** after you let go: the curve as it was written to the note. It stays until your next stroke or until you press Clear curve. It also shows for **every selected note** that has a bend, all the time: select a note (in REAPER, or by pressing on it with the gesture) and its curve, with the lead-in before the note and the release tail after it, shows in yellow, on top of the faint grey curves of the other notes.
+
+A faint **grey curve** also shows on every note that has a bend, so you can see all the curves in the take at once.
+
+A curve is measured in piano roll rows from the middle of the note: **one row up is one semitone up**, as long as the Pitch bend range in the window is the same as the range of your instrument. That is why this setting matters (see The window).
+
+## A first run
+
+- **1. Check the keys.** The default gesture is Shift+Win with the left mouse button. Your window manager must leave it alone (see The modifier keys).
+- **2. Open a MIDI item** with a few notes in the MIDI editor.
+- **3. Run ReaMPE_Linux.lua** from the Action List. A small window opens and keeps running. Closing the window stops ReaMPE.
+- **4. Hover over a note.** The cyan box must sit on the note. If not, move Offset X and Offset Y in the window until it does (Offset Y is 62 by default).
+- **5. Hold Shift and Win, press the left mouse button on the note and drag.** A green line follows the mouse. Let go: the curve is written and shows in yellow.
+- **6. Play the note.** You hear the pitch follow your line.
+- **7. Press Ctrl+Z** to take it back. Every edit is one step.
+
+## The window
+
+- **On.** Switches ReaMPE on and off. When it is off the layer is removed and the MIDI editor works as before.
+- **The modifier.** Ctrl+Alt, Win key or Shift+Win. Shift+Win is the default. See The modifier keys.
+- **The tool.** Freehand, Reset to Flat, Vibrato or Smooth. The settings of the chosen tool appear below.
+- **Snap to the corners of the notes, Snap distance (px).** See Snapping to the corners of the notes.
+- **Show all curves (faint).** The grey preview of every curve.
+- **Yellow line for the selected notes.** Shows the full curve of each selected note in yellow (up to 40 notes). Untick it if you only want the yellow line after an edit.
+- **Only inside the time selection.** See Editing part of a note.
+- **Never move notes to another channel.** Keeps every note on its own channel, whatever the take looks like. A take that already looks like MPE does this by itself. See Channels.
+- **MPE member channels only (2-16).** See Channels.
+- **Offset X, Offset Y.** Move the layer so that the cyan box sits on the note. Offset Y is 62 by default, which fits the author's system. Offset X is 0.
+- **Back to neutral after the release.** When ticked (the default), the pitch jumps back to neutral after the sound has been released, so the next note on the channel starts clean. The last value holds for the **Release time (s)** slider (0.2 to 8 seconds, default 2): counted from the note end for a curve that ends inside the note, and from the end of your line for a tail you drew past the note end (so a note that is still sounding its release does not flip to 0 when the next note starts). Then the pitch returns to neutral. If you untick the box, the jump comes one tick after a drawn tail. If a curve ends neutral, or an older tail already follows the note, nothing is added. The jump is never placed past the next note's own reset.
+- **Pitch bend range (semitones).** From 1 to 96, default 48. It is remembered between runs.
+- **Min ticks.** How many ticks must pass between two written points of a Freehand stroke. A lower number keeps more detail and writes more events.
+- **Clear curve.** Removes the yellow line.
+- **The lines of text.** The time base the MIDI editor reports, the time the last write took, what the time selection did, and the status of the last action.
+
+None of these settings except the pitch bend range is remembered when you close the window.
+
+## The tools
+
+### Freehand
+
+Press on a note and drag. The curve starts where your line starts and ends where it ends. **Before the line the pitch is neutral**, and it jumps to the first value of your line; **after it** the last value holds and then the pitch returns to neutral (see the window, Back to neutral). If you move backwards over earlier time, that part is repainted with the newest stroke.
+
+**Before the start of the note.** You can start the line before the note begins (press on the note and draw to the left, or start further left): the bends are written before note-on, so a note can start already bent, as in a scoop. The line cannot go back into the previous note on the same channel: it starts after that note has ended.
+
+**Past the end of the note.** You can draw on after the note ends. The bends are written there too, so the release of the sound follows your line. The curve stops two ticks before the next note on the same channel, which gets its own neutral reset one tick before its start. The last value holds until then. In the preview, the grey curve and the yellow line show this tail as well. The tail belongs to Freehand; the other tools stay inside the note.
+
+The **Smoothing (%)** slider smooths your stroke. While you draw, the green line is your raw stroke and a yellow line shows the smoothed result; the smoothed one is written. The slider starts at 0, which writes the stroke as you drew it.
+
+**Alt while drawing.** Hold Alt during a part of the stroke and only that part is smoothed, by the slider (or 50% if the slider is at 0). The rest stays as you drew it, and the smoothed part is blended into the raw parts without a jump. You can press and release Alt several times in one stroke. This needs the Shift+Win or the Win choice, because Alt is part of Ctrl+Alt.
+
+### Reset to Flat
+
+Click a note. This is a true reset: **all the pitch bends of the note are deleted**, on its channel, and so is **the release tail** after it (as far as the chain of its bends goes: it ends at the neutral jump, after a pause of more than 2 seconds, or at the next note on that channel). One neutral bend is put just before the note starts, so the note starts at its own pitch and the channel is clean. Bends of other notes, and the next note's own reset, stay. A click is enough, and a small drag also works. Undo brings everything back in one step.
+
+With "Only inside the time selection" ticked and a time selection that touches the note, only that range is made flat (neutral values are written inside it, blended into the rest); the rest of the note keeps its curve.
+
+**Flat for one stretch only.** Hold Shift+Ctrl+Win and drag across a stretch of the note: the white box then covers that stretch (nothing is written). A click on the note with Shift+Win now makes only the box flat, blended into the rest. A Shift+Ctrl+Win click without dragging gives the default box back, and the next click resets the whole note.
+
+### Vibrato
+
+Vibrato is a **sine wave at the Rate** you set, multiplied by a **depth envelope**: the envelope says how deep the vibrato is, moment by moment. The Depth slider (0 to 600 cents, default 35) is the default depth. The envelope can be flat, drawn by you, or (later) taken from ReaCat.
+
+**Choose a stretch.** Press Shift+Ctrl+Win and drag across a stretch of the selected note: the white box then covers only that stretch (it may go past the end of the note, into the release, up to the next note on the channel). A Shift+Ctrl+Win click without a drag gives the box of the whole note back. Nothing is written. Without a chosen stretch, vibrato covers the whole note.
+
+**Make the vibrato.**
+
+- **Click** (Shift+Win): a vibrato with a flat envelope, at the Depth slider, over the box (if you chose a stretch) or the whole note. Doing it again replaces it.
+- **Drag** (Shift+Win): the line you draw is the **upper edge of the vibrato**. Press on the note, then draw: the height of the line above (or below) the note's own pitch line is the depth at that moment, on the same scale as the pitch curves, where one piano-roll row is 100 cents. Draw it high for strong vibrato, low for a weak one, and let it fall to the pitch line to end it. The vibrato is made only where your line is: with a chosen stretch, inside it; without one, between the left and right ends of your line. The depth is 0 outside your line, and the old curve stays there. The Depth slider is not used for a drawn envelope. A green line shows what you draw and a yellow preview follows it.
+- **Weaker** (Shift+Alt+Win click): the vibrato in the chosen stretch, or in the whole note, becomes weaker by one step (the **Weaker step** slider, default 40%: divided by 1.4). Click again for another step. The vibrato is found by taking one cycle's average off the curve, with the **Rate** slider as the cycle length, so set Rate to the rate of the vibrato you want to change.
+
+The last half cycle of every vibrato falls to zero depth, so the pitch ends on the curve under it and nothing odd is held after the note ends. The edges of a selection blend in over a few ticks.
+
+Vibrato is added on top of the curve that the note already has. Making vibrato again over the same stretch replaces the earlier vibrato and keeps the curve under it. The take remembers that curve (inside the take, saved with the project), so you can change the vibrato again after closing REAPER. The memory is used only while the note's bends are still exactly what ReaMPE wrote; after a native edit, an existing vibrato counts as the curve of the note.
+
+### Smooth
+
+Click a note to show its **handles**: white squares on the curve, at most 64. They are built from the bends the note already has. A note without a bend gets two handles, one at each end.
+
+- **Move a handle.** Drag it up and down for pitch, and left and right for time. The two end handles keep their place in time.
+- **Bend a segment.** Drag the curve between two handles up or down. A rising or falling segment stays between its two end values.
+- **Add a handle.** Double-click the curve. Keep dragging to place it.
+- **Delete a handle.** Alt-click it. The end handles cannot be deleted. This needs the Shift+Win or the Win choice.
+- **Draw a new curve.** Drag away from the curve and the handles. Your stroke is turned into a few smooth handles.
+- **Straight segments.** A checkbox. When it is ticked the handles are joined by straight lines instead of smooth curves.
+
+The curve between handles is smooth and never overshoots its handles. Each edit is written as ordinary pitch bend events, so the result plays without ReaMPE.
+
+Handles, with their segment shapes (the bows), are remembered per note **inside the take**, saved with the project, so they are still there after closing REAPER. They are used only while the note's bends are still exactly what ReaMPE wrote, and they belong to a note by its start and pitch: if you move the note natively, or change its bends natively, they are built again from the MIDI. A very wavy curve then shows as fewer handles, and writing it again simplifies it.
+
+## Editing part of a note
+
+Three ways to change a part of a note and leave the rest as it is:
+
+### The time selection
+
+Tick **Only inside the time selection** in the window and drag a time selection in REAPER's ruler. Every tool then changes only the part of the note inside the selection. The loop points work too if there is no time selection. The part inside the selection shows in orange on the note under the mouse.
+
+- The new part is blended into the old curve over a few ticks at each end, so there is no jump.
+- Without a time selection, the whole note is changed.
+- A time selection that does not touch the note refuses the edit, and the window says so.
+- With the box ticked, the whole note's bends are written again: outside the selection with the same values, but as straight lines.
+
+### Shift+Ctrl+Win: make the box
+
+Add Ctrl to your gesture and drag across a stretch of the note, in **any tool**: the white box takes that size (it may start before the note's end and run on into the release, up to the next note on the channel). Nothing is written. The box is then the region the tools work in: **Freehand** replaces only what is inside the box (a stroke drawn wider than the box is cut at its edges), **Reset to Flat** flattens only the box, **Vibrato** fills only the box. A Shift+Ctrl+Win click without a drag gives the default box back. No time selection is needed. This is for small corrections.
+
+### Alt-smoothing
+
+Smooths one stretch of a stroke while you draw it (see Freehand).
+
+## Snapping to the corners of the notes
+
+Every note in the take offers two **corners**: its start and its end, each at the pitch of that note. Near the mouse the corners show as small cyan dots. A point of your line that comes within the **snap distance** of a corner (10 pixels by default) jumps onto it, and a white ring shows which corner it landed on.
+
+This lets one note flow into another. Draw a line that ends on the start corner of the next note, or of a note several notes further on, and the curve ends exactly on that note's pitch at the moment that note starts. The corner of the note you are working on is also a target: at its start and end it is the neutral pitch, so a line can return to neutral exactly there.
+
+- **Where it works.** In Freehand, for every point of the stroke; in Smooth, for a stroke drawn away from the curve and for a handle you drag.
+- **Only the corners near the mouse count.** A note 5 notes away is a target as soon as the mouse is close to its corner. Notes far from the mouse do not pull on the line.
+- **The window** has a checkbox "Snap to the corners of the notes" and a slider "Snap distance (px)", from 1 to 30. With the checkbox off nothing snaps. A smaller distance gives you more freedom close to the notes.
+- Vibrato and Reset to Flat do not use snapping.
+
+## Channels and resets
+
+An MPE instrument gives each note its own pitch bend, so each sounding note needs its own channel. ReaMPE takes care of it.
+
+- **A score that is already MPE keeps its channels.** If the take has notes on at least two channels, some of them sound together, and on no channel two notes overlap, ReaMPE treats it as MPE: every note stays on its own channel, whatever its number, and the bends are written there. The window says so ("This take already looks like MPE"). The tick **Never move notes to another channel** forces this for any take.
+- Otherwise, with **MPE member channels only (2-16)** ticked (the default), a note keeps its channel if it is a member channel with no overlapping note on it. Otherwise it moves to a member channel with no notes and no channel events anywhere in the take. If none is left, the edit is refused and the window says so.
+- A note on channel 1 therefore moves to a member channel when you edit it, because a bend on the manager channel would bend every note.
+- Without the tick, a note keeps its own channel unless an overlapping note uses it, and then it moves to a free one. Use this for instruments that are not set up as MPE.
+- Bends already on the old channel stay there.
+- A **neutral pitch bend** is written one tick before the note starts, if none is there, so that what an earlier note left on the channel does not leak into the new note. Nothing is written at the end of the note: a note that is made longer holds its last pitch.
+- The bends are written as straight-line events, so the pitch lane shows lines and not steps.
+- **The pitch holds after the note ends.** The last bend of a note stays in force after note-off, so the release of the sound does not flip back to neutral. If an older version, or another tool, left a neutral bend exactly at note-off, it is removed when you edit the note, unless another note on the channel starts right after it (that is the reset of that note). The next note on the channel gets a neutral reset one tick before it starts, if it has no bend of its own there, so it does not start with the pitch that the earlier note left behind. The last event of a curve holds its value (it is not a line towards the next event), so the pitch does not glide.
+
+### Moving notes by hand
+
+The neutral bend just before a note starts (its reset) stays behind when you move the note with REAPER's own tools. While the script runs and the MIDI editor is open, it follows: **when a note on a channel the script has written to is moved, its reset is moved with it**, and the reset of a deleted note is removed. This happens a moment after you let go of the mouse, and not during playback. It is one undo step of its own. The script remembers the channels, the resets and the note starts inside the take (in its own data, not in the MIDI). The pitch curve of the note itself is not moved: move it with the note by selecting its pitch bend events as well, or draw it again. Copied notes do not get a reset.
+
+## The faint preview
+
+Every note in the take with a bend that is not neutral shows a thin grey curve. Muted notes are dimmer. It follows scrolling and zooming and reads the take again only when the MIDI changes. Untick **Show all curves** to turn it off.
+
+## The box
+
+Select one note, and a **white box** appears around its curve. The box shows what the tools work on and lets you scale it.
+
+- **When it shows.** Only when exactly one note is selected (REAPER selects the note you press on) and ReaMPE is on. With several notes selected there is no box. **Win+Alt click** on the piano roll shows or hides it, and the window has the same tick ("Show the box of the selected note"). The window button "Back to the default box" forgets a box you made smaller.
+- **How big it is.** It runs from the start of the note to the end of its release tail. It is as high as the highest amplitude of the curve around the note's pitch line, and at least two rows high, so a note without a curve also has a box.
+- **Scaling.** Drag an edge (the small squares mark them). The **left and right edges** change the time: the content is stretched or squeezed, and the right edge may go past the end of the note, up to the next note on the channel. The **top and bottom edges** change the height: all the content gets bigger or smaller by the same factor, around the pitch line. A yellow preview follows the drag and the status line shows the factors. When you let go, the new curve is written (one undo step). Wider content overwrites what is under the new box, on purpose; the edges blend in. Where the old box was and the new one is not, the pitch goes back to neutral.
+- **A box without a curve** can be resized too. Nothing is written, the box just has that size.
+- **A smaller box.** Shift+Ctrl+Win drag in any tool makes the box cover only that stretch.
+- **Dots: warping the content.** Press (Shift+Win) on the top or bottom line, away from the small square in the middle of the edge, and a **dot** is added there; keep the button down and drag it. The square in the middle of an edge scales the whole box; the rest of the line adds dots. (A double-click does not work: REAPER does its own thing with it and inserts a note.) Dragging a dot **up or down** sets how strong the content is at that moment (the top edge scales what lies above the pitch line, the bottom edge what lies below it, separately); the straight line between the dots is the scale over time, and the ends stay at 1. Dragging a dot **sideways** moves that moment in time: the content before and after it is stretched or squeezed, so it is a time warp. **Shift+Alt+Win click** on a dot removes it. The yellow preview shows the result, and the dots are cyan squares.
+- **Waiting, then apply.** As soon as a dot exists, nothing is written until you **Apply**: the box edit waits, and you can go on dragging dots and edges. The **Apply** button above the box applies it (one undo step). **Cancel** drops it. The status line reminds you. The edit also goes away if you select another note or the note's MIDI changes natively. After Apply the box is straight again on the new content.
+- **Flat.** **Flat** makes the content of the box flat: the box of the whole note does the same as Reset to Flat (with the release tail), a smaller box is made flat only inside.
+- **Buttons above the box.** In the top left corner of the roll, fixed, ReaMPE draws **Flat**, and while an edit waits also **Apply** and **Cancel**. Press them with the base gesture (Shift+Win and click), like everything else in the roll.
+- **Other ways.** The window has the same three commands as buttons, and the small scripts `ReaMPE_ApplyBox.lua`, `ReaMPE_CancelBox.lua` and `ReaMPE_FlatBox.lua` can be put in the MIDI Editor section of the Action List with a shortcut of your choice.
+- A lead-in before the note start is not part of the box yet.
+
+## The same keys in every tool
+
+Two keys have the same meaning in all four tools. **Ctrl** makes the box: drag across a stretch of the note and the box takes that size; the tools then work only inside it. **Alt** decides which way: without it, you add or set something; with it, the opposite (smoother, weaker, a handle removed). Shift+Win is always the base.
+
+| | Shift+Win | Shift+Ctrl+Win | Shift+Alt+Win | Shift+Ctrl+Alt+Win |
+|---|---|---|---|---|
+| | the tool's action | make the box | the opposite | the opposite, in the box |
+| **Freehand** | draw the curve | drag across: make the box; the next stroke replaces only what is inside it | draw: the line is smoothed (by the slider) | draw: smoothed, only inside the box |
+| **Reset to Flat** | click: all bends and the release tail removed | drag across: make the box; the next click flattens only the box | the same as plain | the same as with Ctrl |
+| **Vibrato** | click: flat vibrato over the box or the note; drag: draw the depth envelope | drag across: make the box; a click gives the default box back | click: weaker vibrato over the box or the note | (the same as with Ctrl) |
+| **Smooth** | click: handles; drag a handle or a segment; drag away to draw; double-click adds a handle | draw: only that stretch is replaced | click on a handle: delete it | the same as with Ctrl |
+
+## The modifier keys
+
+ReaMPE listens for a mouse button together with modifier keys. Choose one in the window.
+
+| Choice | Keys | Notes |
+|---|---|---|
+| Shift+Win | Shift, Win and the left button | The default. The Win key is free in REAPER by default. Needs your window manager to leave Win+drag alone. Alt-smoothing, Alt-click on a handle and Ctrl for drawing only where you draw all work. |
+| Win key | Win and the left button | The same, with Shift left out. |
+| Ctrl+Alt | Ctrl, Alt and the left button | Needs Preferences, Editing Behavior, Mouse Modifiers, the contexts of the MIDI editor (piano roll and note), set to "No action" for this combination. No Alt-smoothing, no Alt-click and no Ctrl for drawing only where you draw. |
+
+On KDE the window manager moves a window when you hold a modifier and drag. If the REAPER window moves, change the "Modifier key" in System Settings, Window Management, Window Behavior, Window Actions to a key you do not use here.
+
+REAPER also has its own actions on some key combinations in the MIDI editor. If a note is moved, made longer or shorter, or changed when you press, REAPER is acting on the same keys. Open Preferences, Editing Behavior, Mouse Modifiers and set the combinations you use (Win, Shift+Win, Ctrl+Win and Shift+Ctrl+Win) to "No action" in these contexts, for both the left **drag** and the left **click**:
+
+- MIDI note
+- MIDI note edge
+- MIDI piano roll
+
+The click rows matter: without them a click can change the note. What you will still see is that **the note you press on becomes selected**. This is useful: it shows which note you are working on. The note itself does not change, only its selection. If the note is also moved, resized or changed, a combination is still bound in REAPER: check the rows above.
+
+## Undo
+
+Every edit is one REAPER undo step: Ctrl+Z takes it back and Ctrl+Shift+Z brings it back. The faint curves and the handles follow.
+
+## Things to know
+
+- ReaMPE edits the **active take** of the MIDI editor.
+- The cyan box must sit on the note. If it does not, move Offset X and Offset Y. In the time view of the editor (View, Time base, Project time) ReaMPE follows the same mapping as in the beats view. The line "editor time base" in the window shows which one it reads.
+- The pitch bend range is the setting of your instrument. ReaMPE cannot read it, so set the same number in the window.
+- The window forgets everything except the pitch bend range when you close it.
+- A dense curve, such as a played-in bend, is simplified when you edit it with Smooth and commit.
+- Handles that were not drawn with ReaMPE are built from the MIDI and are an approximation.
+- The yellow line shows the whole curve of the note as it is stored: the lead-in before the note, the note itself and the release tail. When you correct a part with a time selection or Shift+Ctrl+Win, the lead-in and the tail stay as they are.
+- A curve before the note start or after its end belongs to that note: it is replaced when you draw the note again. ReaMPE stops it at the previous and the next note on the same channel.
+- The note you press on is selected, and stays selected afterwards, so you see which note you work on. A selected note is also the one ReaMPE uses when the mouse is not over a note.
+- Looking at a note changes nothing. A note is only rewritten when you press on it with the gesture.
+
+## If something goes wrong
+
+| What you see | What to check |
+|---|---|
+| The REAPER window moves when I drag | Your window manager takes Win+drag. Change its modifier key (see The modifier keys). |
+| Nothing happens | The window must say On, the MIDI editor must be open, and the mouse must start over a note (or a note must be selected). |
+| My line jumps to unexpected places | Snapping pulls points to the corners of notes. Lower the snap distance or untick the snap checkbox. |
+| The cyan box is off the note | Move Offset X and Offset Y until it fits. |
+| The wrong note is changed | A selected note is used when the mouse is not over a note. Click on the note you want. |
+| A note jumps to another channel | It overlapped another note, or it was on channel 1. See Channels. |
+| "refused: no free member channel" | The take has no member channel without notes or events. Remove some, or untick the member channels box. |
+| The curve is too big or too small in the sound | The pitch bend range in the window must match the instrument. |
+| The edit changes the whole note | Tick "Only inside the time selection" and set a selection, or make a box with Shift+Ctrl+Win. |
+| The time selection edit is refused | The selection does not touch the note. |
+| The window shows an error message | Copy it and report it. REAPER's ReaScript console shows more. |

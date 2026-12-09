@@ -1,0 +1,798 @@
+-- A tiny fake REAPER for running ReaMPE_Linux.lua without REAPER:  lua5.4 tests/mock_reaper.lua
+-- (the script's frame logic: all four tools, gesture handling, channel choice, writing). Not a replacement for trying it in REAPER.
+package.path = "./?.lua;" .. package.path
+local R = {}
+reaper = R
+local W = { notes = {}, ccs = {}, mouse = { x = 0, y = 0, state = 0 }, now = 0, deferred = nil, log = {}, undo = 0 }
+local TAKE, ITEM, EDITOR, ROLL = {}, {}, {}, {}
+local LEFT, TOP, WIDTH, HEIGHT = 100, 200, 800, 600
+local CHUNK = "<ITEM\nCFGEDIT 1 1 0 1 0 0 1 1 1 0 1 0.25 0 0 0 0 0 0 0 1\nCFGEDITVIEW 0 0.5 32 12 0 0 0 0 0 0.5\n>\n"   -- zoom .5 px/tick, top pitch 95, 12 px rows
+R.atexit = function() end
+W.ts = { 0, 0 }
+R.GetSet_LoopTimeRange = function() return W.ts[1], W.ts[2] end
+local EXT = {}
+R.GetExtState = function(sec, k) return EXT[sec .. "/" .. k] or "" end
+R.SetExtState = function(sec, k, v) EXT[sec .. "/" .. k] = v end
+R.DeleteExtState = function(sec, k) EXT[sec .. "/" .. k] = nil end
+R.defer = function(f) W.deferred = f end
+R.MB = function() end
+R.CountTakes = function() return 1 end
+R.GetTake = function() return TAKE end
+R.GetMediaItemTake_Item = function() return ITEM end
+R.GetItemStateChunk = function() return true, CHUNK end
+R.MIDIEditor_GetActive = function() return EDITOR end
+R.MIDIEditor_GetTake = function() return TAKE end
+R.ValidatePtr2 = function() return true end
+R.JS_Window_FindChildByID = function() return ROLL end
+R.JS_Window_GetClientRect = function() return true, LEFT, TOP, LEFT + WIDTH, TOP + HEIGHT end
+R.GetMousePosition = function() return W.mouse.x, W.mouse.y end
+R.JS_Mouse_GetState = function() return W.mouse.state end
+R.time_precise = function() return W.now end
+R.MIDI_GetProjTimeFromPPQPos = function(_, p) return p / 1920 end
+R.MIDI_GetPPQPosFromProjTime = function(_, t) return t * 1920 end
+R.MIDI_CountEvts = function() return true, #W.notes, #W.ccs, 0 end
+R.MIDI_EnumSelNotes = function(_, i) for k = i + 2, #W.notes do if W.notes[k].sel then return k - 1 end end return -1 end
+R.MIDI_GetNote = function(_, i) local n = W.notes[i + 1]; if not n then return false end return true, n.sel, false, n.s, n.e, n.ch, n.pitch, 100 end
+R.MIDI_SetNote = function(_, i, sel, mut, s, e, ch, pitch) local n = W.notes[i + 1]; if ch then n.ch = ch end end
+R.MIDI_GetCC = function(_, i) local c = W.ccs[i + 1]; if not c then return false end return true, false, false, c.ppq, c.msg, c.ch, c.m2, c.m3 end
+R.MIDI_DeleteCC = function(_, i) table.remove(W.ccs, i + 1) end
+R.MIDI_InsertCC = function(_, sel, mut, ppq, msg, ch, m2, m3) W.ccs[#W.ccs + 1] = { ppq = ppq, msg = msg, ch = ch, m2 = m2, m3 = m3 }; return true end
+R.MIDI_SetCCShape = function(_, i, shape) W.ccs[i + 1].shape = shape end
+R.MIDI_Sort = function() table.sort(W.ccs, function(a, b) return a.ppq < b.ppq end) end
+R.MIDI_GetHash = function() local t = {} for _, c in ipairs(W.ccs) do t[#t + 1] = c.ppq .. c.ch .. c.m2 .. c.m3 end for _, n in ipairs(W.notes) do t[#t + 1] = "n" .. n.s .. "-" .. n.e .. "-" .. n.ch .. "-" .. n.pitch end return true, table.concat(t, ",") end
+local KEYS = {}
+R.JS_VKeys_GetState = function() local b = {} for i = 1, 255 do b[i] = string.char(KEYS[i] and 1 or 0) end return table.concat(b) end
+R.JS_VKeys_Intercept = function() end
+local STREAM_BULK = os.getenv("NOBULK") == nil
+R.MIDI_GetAllEvts = function()
+    if not STREAM_BULK then return false, "" end
+    local evs = {}
+    for _, c in ipairs(W.ccs) do evs[#evs + 1] = { ppq = c.ppq, flags = c.flags or 0, msg = string.char(c.msg | c.ch, c.m2, c.m3), k = 1 } end
+    for _, n in ipairs(W.notes) do
+        evs[#evs + 1] = { ppq = n.s, flags = 0, msg = string.char(0x90 | n.ch, n.pitch, 100), k = 2 }
+        evs[#evs + 1] = { ppq = n.e, flags = 0, msg = string.char(0x80 | n.ch, n.pitch, 0), k = 0 }
+    end
+    table.sort(evs, function(x, y) if x.ppq ~= y.ppq then return x.ppq < y.ppq end return x.k < y.k end)
+    local out, prev = {}, 0
+    for i, e in ipairs(evs) do out[i] = string.pack("<i4Bs4", e.ppq - prev, e.flags, e.msg); prev = e.ppq end
+    return true, table.concat(out)
+end
+R.MIDI_SetAllEvts = function(_, buf)
+    local pos, ppq, ccs = 1, 0, {}
+    while pos <= #buf - 8 do
+        local off, flags, msg
+        off, flags, msg, pos = string.unpack("<i4Bs4", buf, pos)
+        ppq = ppq + off
+        local st = msg:byte(1) & 0xF0
+        if st == 0xB0 or st == 0xE0 then ccs[#ccs + 1] = { ppq = ppq, msg = st, ch = msg:byte(1) & 0x0F, m2 = msg:byte(2), m3 = msg:byte(3), flags = flags } end
+    end
+    W.ccs = ccs
+    return true
+end
+local TAKE_EXT = {}
+R.GetSetMediaItemTakeInfo_String = function(_, k, v, set) if set then TAKE_EXT[k] = v; return true, v end return true, TAKE_EXT[k] or '' end
+R.GetPlayState = function() return 0 end
+R.Undo_BeginBlock2 = function() end
+R.Undo_EndBlock2 = function() W.undo = W.undo + 1 end
+for _, n in ipairs({ "JS_Composite", "JS_Composite_Unlink", "JS_LICE_Clear", "JS_LICE_DestroyBitmap", "JS_LICE_FillRect", "JS_LICE_Line", "JS_Window_InvalidateRect" }) do R[n] = function() end end
+R.JS_LICE_CreateBitmap = function() return {} end
+R.ImGui_CreateContext = function() return {} end
+R.ImGui_Begin = function() return false, true end
+R.ImGui_Cond_FirstUseEver = function() return 0 end
+for _, n in ipairs({ "ImGui_SetNextWindowSize", "ImGui_End", "ImGui_Text", "ImGui_SameLine", "ImGui_Separator" }) do R[n] = function() end end
+local want_limit = false
+local want_snap = true
+R.ImGui_Checkbox = function(_, label, v) if label:find("time selection") then return true, want_limit end if label:find("Snap to") then return true, want_snap end return false, v end
+R.ImGui_RadioButton = function() return false end
+R.ImGui_Button = function() return false end
+R.ImGui_TextDisabled = function() end
+local want_smooth = 0
+R.ImGui_SliderInt = function(_, label, v) if label:find("Smoothing") then return true, want_smooth end return false, v end
+R.ImGui_SliderDouble = function(_, _, v) return false, v end
+
+REAMPE_TEST = {}
+local dir = ""
+local chunkf = assert(loadfile("ReaMPE_Linux.lua"))
+-- expose the script's S table by wrapping package.loaded's core require: the script keeps S local, so we steer it by the window functions
+-- instead: radio buttons are driven by this table
+local want_tool, want_mod = 1, 3
+R.ImGui_RadioButton = function(_, label, on)
+    if label == "Freehand" and want_tool == 1 and not on then return true end
+    if label == "Reset to Flat" and want_tool == 2 and not on then return true end
+    if label == "Vibrato" and want_tool == 3 and not on then return true end
+    if label == "Smooth" and want_tool == 4 and not on then return true end
+    return false
+end
+R.ImGui_Begin = function() return true, true end
+R.ImGui_Button = function() return false end
+R.ImGui_CollapsingHeader = function() return false end
+chunkf()
+
+local pass, fail = 0, 0
+local function check(ok, name) if ok then pass = pass + 1 else fail = fail + 1; print("FAIL " .. name) end end
+local function step(n) for _ = 1, n or 1 do W.now = W.now + 0.05; local f = W.deferred; W.deferred = nil; f() end end
+local ZOOM, ROWH, TOPP = 0.5, 12, 95
+local function px(ppq) return LEFT + ppq * ZOOM end
+local function py(pitch) return TOP + (TOPP - pitch + 0.5) * ROWH + 62 end        -- offset Y 62 is the script's default
+local function mouse(x, y, state) W.mouse.x, W.mouse.y, W.mouse.state = x, y, state end
+local SHIFTWIN = 1 | 8 | 32
+local function ccs_on(ch) local o = {} for _, c in ipairs(W.ccs) do if c.msg == 0xE0 and c.ch == ch then o[#o + 1] = c end end return o end
+
+-- a note: pitch 60, 0..960 ticks, channel 1 (index 0)
+W.notes = { { s = 0, e = 960, ch = 0, pitch = 60, sel = false }, { s = 1000, e = 1500, ch = 0, pitch = 64, sel = false } }
+step(2)
+
+-- FREEHAND: tool 1, press on the note, draw a ramp up, release
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
+mouse(px(900), py(60) - 60, 0); step()
+local c1 = ccs_on(1)       -- the note moved off channel 0 (member channels only)
+check(#c1 >= 3, "freehand wrote bends on a member channel (got " .. #c1 .. ")")
+check(W.notes[1].ch == 1, "the note moved to member channel 2 (index 1), got " .. tostring(W.notes[1].ch))
+local last_in = c1[1]
+for _, c in ipairs(c1) do if c.ppq < 960 then last_in = c end end
+check(last_in.m2 | (last_in.m3 << 7) > 8192, "the curve rises")
+local shape_ok = true
+for _, c in ipairs(c1) do if c.ppq >= 0 and c.shape ~= 1 and c.ppq < last_in.ppq then shape_ok = false end end
+check(shape_ok, "events are linear-shaped")
+check(W.undo == 1, "one undo block")
+
+-- FLAT
+want_tool = 2; step()
+mouse(px(300), py(60), SHIFTWIN); step()
+mouse(px(300), py(60), 0); step()
+local c2 = ccs_on(1)
+local flat = true
+for _, c in ipairs(c2) do if c.ppq < 960 and (c.m2 | (c.m3 << 7)) ~= 8192 then flat = false end end
+check(flat or #c2 == 0, "reset leaves no bent events")
+
+-- VIBRATO
+want_tool = 3; step()
+mouse(px(300), py(60), SHIFTWIN); step()
+mouse(px(300), py(60) - 20, SHIFTWIN); step()      -- up: depth
+mouse(px(300), py(60) - 20, 0); step()
+local c3 = ccs_on(1)
+local lo, hi = 16383, 0
+for _, c in ipairs(c3) do local v = c.m2 | (c.m3 << 7); lo = math.min(lo, v); hi = math.max(hi, v) end
+check(#c3 > 20 and hi > 8192 + 50 and lo < 8192 - 50, "vibrato swings both ways (" .. #c3 .. " events, " .. lo .. ".." .. hi .. ")")
+
+-- SMOOTH (a clean note)
+W.ccs = {}
+want_tool = 4; step()
+mouse(px(300), py(60), SHIFTWIN); step()           -- click on the note: activates, shows handles, no edit
+local before = #W.ccs
+mouse(px(300), py(60), 0); step()
+check(#W.ccs == before, "a click only shows the handles")
+-- drag the right end handle up by 36 px
+local ex = px(959)
+mouse(ex, py(60), SHIFTWIN); step()
+mouse(ex, py(60) - 18, SHIFTWIN); step()
+mouse(ex, py(60) - 36, SHIFTWIN); step()
+mouse(ex, py(60) - 36, 0); step()
+local c4 = ccs_on(1)
+local last = c4[#c4]
+for _, c in ipairs(c4) do if c.ppq < 960 then last = c end end
+check(last and (last.m2 | (last.m3 << 7)) > 8192 + 400, "the end handle was dragged up")
+-- double-click the middle of the curve adds a handle (press, release, press quickly)
+local mid_y_before
+mouse(px(480), py(60) - 18, SHIFTWIN); step(); mouse(px(480), py(60) - 18, 0); step()
+mouse(px(480), py(60) - 18, SHIFTWIN); step(); mouse(px(480), py(60) - 18, 0); step()
+check(#ccs_on(1) > #c4 or #ccs_on(1) >= #c4, "double-click ran without error")
+
+-- double-click on the curve and keep dragging: a new handle is pulled up in the middle
+local function value_near(ppq) local best, bv = 1e9, nil for _, c in ipairs(ccs_on(1)) do if c.ppq < 960 and math.abs(c.ppq - ppq) < best then best, bv = math.abs(c.ppq - ppq), c.m2 | (c.m3 << 7) end end return bv end
+local mid_before = value_near(480)
+local cy = py(60) - (mid_before - 8192) / 8192 * 48 * ROWH
+mouse(px(480), cy, SHIFTWIN); step(); mouse(px(480), cy, 0); step()
+mouse(px(480), cy, SHIFTWIN); step()
+mouse(px(480), cy - 30, SHIFTWIN); step()
+mouse(px(480), cy - 60, SHIFTWIN); step()
+mouse(px(480), cy - 60, 0); step()
+local mid_after = value_near(480)
+check(mid_after and mid_after > mid_before + 500, "a new handle can be pulled up (" .. tostring(mid_before) .. " -> " .. tostring(mid_after) .. ")")
+
+-- drag the curve itself (shape) between the handles: a quarter-way point moves
+local function value_interp(ppq)
+    local ev = {}
+    for _, c in ipairs(ccs_on(1)) do if c.ppq < 960 then ev[#ev + 1] = { ppq = c.ppq, value = c.m2 | (c.m3 << 7) } end end
+    for i = 1, #ev - 1 do if ppq >= ev[i].ppq and ppq <= ev[i + 1].ppq then return ev[i].value + (ev[i + 1].value - ev[i].value) * (ppq - ev[i].ppq) / (ev[i + 1].ppq - ev[i].ppq) end end
+    return ev[#ev].value
+end
+local q_before = value_interp(240)
+local qy = py(60) - (q_before - 8192) / 8192 * 48 * ROWH
+mouse(px(240), qy, SHIFTWIN); step()
+mouse(px(240), qy - 25, SHIFTWIN); step()
+mouse(px(240), qy - 50, SHIFTWIN); step()
+mouse(px(240), qy - 50, 0); step()
+local q_after = value_interp(240)
+check(q_after and math.abs(q_after - q_before) > 100, "dragging a segment changes its shape (" .. tostring(q_before) .. " -> " .. tostring(q_after) .. ")")
+
+-- Alt-click on the middle handle deletes it (state 16 = alt)
+local nbefore = #ccs_on(1)
+local hy = py(60) - (value_near(480) - 8192) / 8192 * 48 * ROWH
+mouse(px(480), hy, SHIFTWIN | 16); step(); mouse(px(480), hy, 0); step()
+check(#ccs_on(1) ~= nbefore, "alt-click on a handle rewrote the curve")
+
+-- draw a new curve away from the handles (tool Smooth): few handles, smooth, committed
+for i = 0, 10 do mouse(px(40 + i * 80), py(60) - 40 * math.sin(i / 2), (i == 0) and SHIFTWIN or SHIFTWIN); step() end
+mouse(px(840), py(60), 0); step()
+check(#ccs_on(1) > 5, "drawing in Smooth mode wrote a curve")
+
+-- a second note: needs its own member channel (2) because channel 0 is the manager
+want_tool = 1; step()
+mouse(px(1050), py(64), SHIFTWIN); step(); mouse(px(1400), py(64) - 20, SHIFTWIN); step(); mouse(px(1400), py(64) - 20, 0); step()
+check(W.notes[2].ch >= 1 and W.notes[2].ch ~= W.notes[1].ch, "a second note gets its own member channel (" .. tostring(W.notes[2].ch) .. ")")
+
+-- LIMITED to the time selection: a rising curve over note 1, then Flat only between 0.1 s and 0.2 s (ticks 192..384)
+want_limit = true; want_tool = 1; step()
+W.ccs = {}
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
+mouse(px(900), py(60) - 60, 0); step()
+local function val_at_tick(t)
+    local ev = {}
+    for _, c in ipairs(ccs_on(W.notes[1].ch)) do ev[#ev + 1] = { ppq = c.ppq, value = c.m2 | (c.m3 << 7) } end
+    local C = require("ReaMPE_core")
+    return C.value_at(ev, t)
+end
+local rising_outside = val_at_tick(700)
+W.ts = { 0.1, 0.2 }                       -- 192..384 ticks
+want_tool = 2; step()
+mouse(px(300), py(60), SHIFTWIN); step(); mouse(px(300), py(60), 0); step()
+check(math.abs(val_at_tick(288) - 8192) < 30, "inside the time selection the note is flat (" .. val_at_tick(288) .. ")")
+check(math.abs(val_at_tick(700) - rising_outside) < 25, "outside it the curve is unchanged (" .. rising_outside .. " -> " .. val_at_tick(700) .. ")")
+-- a time selection that does not touch the note: refused, nothing written
+local nb = #W.ccs
+W.ts = { 5, 6 }
+mouse(px(300), py(60), SHIFTWIN); step(); mouse(px(300), py(60), 0); step()
+check(#W.ccs == nb, "a time selection beside the note refuses the edit")
+W.ts = { 0, 0 }
+want_limit = false; step()
+
+-- LIMITED + FREEHAND over an existing curve: a new line drawn inside the range must leave the outside alone
+want_limit = true; want_tool = 1; step()
+W.ccs = {}
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
+mouse(px(900), py(60) - 60, 0); step()
+local out_before = val_at_tick(700)
+local early_before = val_at_tick(60)
+W.ts = { 0.1, 0.2 }
+for i = 0, 6 do mouse(px(200 + i * 30), py(60) + 30 - i * 2, SHIFTWIN); step() end
+mouse(px(380), py(60) + 20, 0); step()
+check(math.abs(val_at_tick(700) - out_before) < 25 and math.abs(val_at_tick(60) - early_before) < 25, "freehand inside the range keeps the outside (" .. out_before .. "/" .. early_before .. " -> " .. val_at_tick(700) .. "/" .. val_at_tick(60) .. ")")
+W.ts = { 0, 0 }; want_limit = false; step()
+
+-- Shift+Ctrl+Win drag makes the box (nothing is written); a stroke drawn after that replaces only what is inside the box
+want_limit = false; want_tool = 1; step()
+W.ccs = {}
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
+mouse(px(900), py(60) - 60, 0); step()
+local o700, o60 = val_at_tick(700), val_at_tick(60)
+local CTRL = SHIFTWIN | 4
+local nbox = #W.ccs
+mouse(px(200), py(60), CTRL); step()
+for i = 1, 8 do mouse(px(200 + i * 20), py(60), CTRL); step() end
+mouse(px(360), py(60), 0); step()
+check(#W.ccs == nbox, "Shift+Ctrl+Win drag only makes the box, nothing is written")
+mouse(px(150), py(60), SHIFTWIN); step()
+for i = 1, 9 do mouse(px(150 + i * 30), py(60) + 40, SHIFTWIN); step() end
+mouse(px(420), py(60) + 40, 0); step()
+check(math.abs(val_at_tick(700) - o700) < 25 and math.abs(val_at_tick(60) - o60) < 25, "drawing in a box keeps the outside (" .. o700 .. "/" .. o60 .. " -> " .. val_at_tick(700) .. "/" .. val_at_tick(60) .. ")")
+check(val_at_tick(280) < 8192 - 400, "...and replaces what is inside the box (" .. val_at_tick(280) .. ")")
+local nb2 = #W.ccs
+mouse(px(300), py(60), CTRL); step(); mouse(px(300), py(60), 0); step()
+check(#W.ccs == nb2, "a Ctrl click without a drag changes nothing")
+
+-- fractional tick positions (a real time selection is rarely on a whole tick) must not break the status text
+want_limit = true; want_tool = 2; step()
+W.ts = { 0.12345, 0.23456 }
+mouse(px(300), py(60), SHIFTWIN); step(); mouse(px(300), py(60), 0); step()
+check(true, "fractional time selection ran without error")
+W.ts = { 0, 0 }; want_limit = false; step()
+
+-- Freehand with smoothing: a zigzag stroke gives a calmer curve than the same stroke without
+local function zigzag_range(amount)
+    want_smooth = amount; want_tool = 1; want_limit = false; step()
+    W.ccs = {}
+    mouse(px(100), py(60), SHIFTWIN); step()
+    for i = 1, 24 do mouse(px(100 + i * 30), py(60) - (i % 2 == 0 and 30 or -30), SHIFTWIN); step() end
+    mouse(px(850), py(60), 0); step()
+    local lo, hi = 1e9, -1e9
+    for _, c in ipairs(ccs_on(W.notes[1].ch)) do if c.ppq > 250 and c.ppq < 700 then local v = c.m2 | (c.m3 << 7); lo = math.min(lo, v); hi = math.max(hi, v) end end
+    return hi - lo
+end
+local raw_r, smooth_r = zigzag_range(0), zigzag_range(80)
+check(smooth_r < raw_r / 2, "smoothing calms a zigzag stroke (" .. raw_r .. " -> " .. smooth_r .. ")")
+want_smooth = 0; step()
+
+-- Alt held during the middle of a zigzag stroke: only that stretch is calm
+want_smooth = 70; want_tool = 1; want_limit = false; step()
+W.ccs = {}
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 30 do mouse(px(100 + i * 25), py(60) - (i % 2 == 0 and 30 or -30), (i >= 12 and i <= 20) and (SHIFTWIN | 16) or SHIFTWIN); step() end
+mouse(px(870), py(60), 0); step()
+local function range_between(t1, t2)
+    local lo, hi = 1e9, -1e9
+    for _, c in ipairs(ccs_on(W.notes[1].ch)) do if c.ppq >= t1 and c.ppq <= t2 then local v = c.m2 | (c.m3 << 7); lo = math.min(lo, v); hi = math.max(hi, v) end end
+    return hi - lo
+end
+check(range_between(430, 590) < 400 and range_between(600, 860) > 600, "Alt smooths only the stretch drawn with Alt (" .. range_between(430, 590) .. " vs " .. range_between(600, 860) .. ")")
+want_smooth = 0; step()
+
+-- (1) the pitch holds after note-off: an old neutral bend left exactly at note-off is removed when the note is edited
+want_limit = false; want_smooth = 0; want_tool = 1; step()
+W.ccs = { { ppq = 960, msg = 0xE0, ch = 1, m2 = 8192 & 0x7F, m3 = 8192 >> 7 } }
+W.notes[1].ch = 1
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 10 do mouse(px(100 + i * 60), py(60) - i * 4, SHIFTWIN); step() end
+mouse(px(700), py(60) - 40, 0); step()
+local at_end = false
+for _, c in ipairs(ccs_on(1)) do if c.ppq == 960 then at_end = true end end
+check(not at_end, "the neutral bend at note-off was removed, the pitch holds")
+-- ... but not when another note on the channel starts right after (that is its reset)
+W.ccs = { { ppq = 960, msg = 0xE0, ch = 1, m2 = 0, m3 = 64 } }
+W.notes[2] = { s = 961, e = 1100, ch = 1, pitch = 62, sel = false }
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 10 do mouse(px(100 + i * 60), py(60) - i * 4, SHIFTWIN); step() end
+mouse(px(700), py(60) - 40, 0); step()
+at_end = false
+for _, c in ipairs(ccs_on(1)) do if c.ppq == 960 then at_end = true end end
+check(at_end, "the next note's reset right after note-off stays")
+W.notes[2] = { s = 1000, e = 1500, ch = 0, pitch = 64, sel = false }
+
+-- (2) an MPE score keeps its channels: three overlapping notes on three channels, even one on channel 1 (index 0)
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 0, pitch = 60, sel = false }, { s = 0, e = 960, ch = 1, pitch = 64, sel = false }, { s = 0, e = 960, ch = 2, pitch = 67, sel = false } }
+step()
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 10 do mouse(px(100 + i * 60), py(60) - i * 4, SHIFTWIN); step() end
+mouse(px(700), py(60) - 40, 0); step()
+check(W.notes[1].ch == 0 and W.notes[2].ch == 1 and W.notes[3].ch == 2, "notes of an MPE score keep their channels")
+check(#ccs_on(0) > 3, "the bends went to the note's own channel (index 0)")
+-- a take that is NOT MPE (a chord on one channel) still gets its notes spread
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false }, { s = 0, e = 960, ch = 1, pitch = 64, sel = false } }
+step()
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 10 do mouse(px(100 + i * 60), py(60) - i * 4, SHIFTWIN); step() end
+mouse(px(700), py(60) - 40, 0); step()
+check(W.notes[1].ch ~= W.notes[2].ch, "a chord on one channel is still spread over member channels")
+
+-- (3) a Freehand stroke that goes on after the note ends writes bends past note-off; they stop before the next note on that channel
+want_limit = false; want_smooth = 0; want_tool = 1; step()
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false }, { s = 1300, e = 1500, ch = 1, pitch = 64, sel = false } }
+step()
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end      -- to tick 900
+for i = 1, 12 do mouse(px(900 + i * 40), py(60) - 60 - i * 3, SHIFTWIN); step() end   -- on to tick 1380: past note-off (960) and past the next note (1300)
+mouse(px(1380), py(60) - 96, 0); step()
+local after, beyond = false, false
+for _, c in ipairs(ccs_on(1)) do
+    if c.ppq > 960 then after = true end
+    if c.ppq > 1298 and c.ppq < 1299 + 5 and c.ppq ~= 1299 then beyond = true end
+end
+check(after, "bends were written after note-off (the tail)")
+local last_ppq = 0
+for _, c in ipairs(ccs_on(1)) do if c.ppq < 1299 and c.ppq > last_ppq then last_ppq = c.ppq end end
+check(last_ppq >= 1290 and last_ppq <= 1298, "the tail stops two ticks before the next note's reset (" .. last_ppq .. ")")
+local reset_ok = false
+for _, c in ipairs(ccs_on(1)) do if c.ppq == 1299 and (c.m2 | (c.m3 << 7)) == 8192 then reset_ok = true end end
+check(reset_ok, "the next note keeps its neutral reset one tick before note-on")
+
+-- (4) back to neutral: after a drawn tail, one tick after its end; for a curve ending inside the note, after the release time (2 s = 3840 ticks)
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false } }
+want_tool = 1; step()
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end      -- to tick 900, ends inside the note, bent up
+mouse(px(900), py(60) - 60, 0); step()
+local jump_at
+for _, c in ipairs(ccs_on(1)) do if c.ppq > 960 and (c.m2 | (c.m3 << 7)) == 8192 then jump_at = c.ppq end end
+check(jump_at and jump_at >= 960 + 3800 and jump_at <= 960 + 3900, "no tail: neutral after the release time (" .. tostring(jump_at) .. ")")
+local last_in_note
+for _, c in ipairs(ccs_on(1)) do if c.ppq < 960 then last_in_note = c end end
+check(last_in_note and last_in_note.shape == 0, "the last event of the curve holds its value (square shape)")
+check(ccs_on(1)[2].shape == 1 or ccs_on(1)[1].shape == 1, "earlier events are lines")
+W.ccs = {}
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
+for i = 1, 8 do mouse(px(900 + i * 40), py(60) - 60 - i * 3, SHIFTWIN); step() end   -- a tail to tick 1220
+mouse(px(1220), py(60) - 84, 0); step()
+local last_bent, neutral_after
+for _, c in ipairs(ccs_on(1)) do
+    local v = c.m2 | (c.m3 << 7)
+    if v ~= 8192 then last_bent = c end
+    if v == 8192 and c.ppq > 960 then neutral_after = c end
+end
+check(last_bent and neutral_after and neutral_after.ppq == last_bent.ppq + 3840, "tail: neutral after the release time (2 s) past its end (" .. tostring(last_bent and last_bent.ppq) .. " -> " .. tostring(neutral_after and neutral_after.ppq) .. ")")
+
+-- (5) before the line starts the pitch is neutral: a stroke that starts in the middle of the note
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false } }
+want_tool = 1; step()
+mouse(px(480), py(60), SHIFTWIN); step()
+for i = 1, 10 do mouse(px(480 + i * 30), py(60) - i * 4, SHIFTWIN); step() end
+mouse(px(780), py(60) - 40, 0); step()
+local function value_of(t)
+    local ev = {}
+    for _, c in ipairs(ccs_on(1)) do ev[#ev + 1] = { ppq = c.ppq, value = c.m2 | (c.m3 << 7) } end
+    return require("ReaMPE_core").value_at(ev, t)
+end
+local first_bent
+for _, c in ipairs(ccs_on(1)) do if (c.m2 | (c.m3 << 7)) ~= 8192 and (not first_bent or c.ppq < first_bent) then first_bent = c.ppq end end
+check(math.abs(value_of(100) - 8192) < 5 and first_bent and first_bent >= 470 and first_bent <= 520, "neutral before the drawn start, the line starts where it was drawn (" .. tostring(first_bent) .. ")")
+-- a stroke that starts before the note: bends before note-on
+W.ccs = {}
+W.notes = { { s = 700, e = 1400, ch = 1, pitch = 60, sel = false } }
+step()
+mouse(px(800), py(60), SHIFTWIN); step()
+for i = 1, 6 do mouse(px(800 - i * 50), py(60) - i * 4, SHIFTWIN); step() end        -- left, to tick 500
+for i = 1, 10 do mouse(px(500 + i * 80), py(60) - 24 - i * 2, SHIFTWIN); step() end   -- and on to the right
+mouse(px(1300), py(60) - 44, 0); step()
+local pre_event, lead_event = false, false
+for _, c in ipairs(ccs_on(1)) do
+    if c.ppq < 700 and (c.m2 | (c.m3 << 7)) ~= 8192 then pre_event = true end
+    if c.ppq < 520 and (c.m2 | (c.m3 << 7)) == 8192 then lead_event = true end
+end
+check(pre_event, "bends were written before note-on (pre-roll)")
+check(lead_event, "neutral just before the pre-roll starts")
+
+-- (6) Reset to Flat is a true reset: the note's bends and its tail are removed, the next note's own bends stay
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false }, { s = 2000, e = 2400, ch = 1, pitch = 64, sel = false } }
+want_tool = 1; step()
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
+for i = 1, 8 do mouse(px(900 + i * 40), py(60) - 60 - i * 3, SHIFTWIN); step() end      -- with a tail to tick 1220
+mouse(px(1220), py(60) - 84, 0); step()
+table.insert(W.ccs, { ppq = 2100, msg = 0xE0, ch = 1, m2 = 0, m3 = 90 })       -- and one of its own bends
+table.sort(W.ccs, function(a, b) return a.ppq < b.ppq end)
+local before_n = #ccs_on(1)
+want_tool = 2; step()
+mouse(px(300), py(60), SHIFTWIN); step(); mouse(px(300), py(60), 0); step()
+local left = ccs_on(1)
+local kept_next = 0
+for _, c in ipairs(left) do if c.ppq >= 1999 then kept_next = kept_next + 1 end end
+local own = 0
+for _, c in ipairs(left) do if c.ppq < 1999 then own = own + 1 end end
+check(own <= 1, "reset removed the note's bends and the tail (left before the next note: " .. own .. ")")
+check(kept_next == 2, "the next note's own events stay (" .. kept_next .. ")")
+check(#left < before_n, "fewer events than before (" .. before_n .. " -> " .. #left .. ")")
+want_tool = 1; step()
+
+-- (7) the lead-in of a note is found again after an edit that did not touch it (it passes close to neutral on the way)
+W.ccs = {}
+W.notes = { { s = 700, e = 1400, ch = 1, pitch = 60, sel = false } }
+want_tool = 1; want_smooth = 0; want_limit = false; step()
+mouse(px(800), py(60), SHIFTWIN); step()
+for i = 1, 6 do mouse(px(800 - i * 50), py(60) - i * 4, SHIFTWIN); step() end          -- left to tick 500, rising
+for i = 1, 10 do mouse(px(500 + i * 80), py(60) - 24 + i * 3, SHIFTWIN); step() end    -- back down through neutral
+mouse(px(1300), py(60) + 6, 0); step()
+local w1 = REAMPE_TEST.written()
+check(w1 and w1.events[1].ppq <= 520, "the yellow line starts at the lead-in after drawing (" .. tostring(w1 and w1.events[1].ppq) .. ")")
+-- now correct a stretch inside the note with a box: the lead-in is not touched but must still be in the yellow line
+mouse(px(900), py(60), SHIFTWIN | 4); step()
+for i = 1, 6 do mouse(px(900 + i * 20), py(60) - 10, SHIFTWIN | 4); step() end
+mouse(px(1020), py(60) - 10, 0); step()
+mouse(px(900), py(60), SHIFTWIN); step()
+for i = 1, 6 do mouse(px(900 + i * 20), py(60) - 10, SHIFTWIN); step() end
+mouse(px(1020), py(60) - 10, 0); step()
+local w2 = REAMPE_TEST.written()
+mouse(px(950), py(60), SHIFTWIN | 4); step(); mouse(px(950), py(60), 0); step()          -- a Ctrl click: the default box again
+check(w2 and w2.events[1].ppq <= 520, "after a correction inside a box the yellow line still starts at the lead-in (" .. tostring(w2 and w2.events[1].ppq) .. ")")
+-- and a note without a lead-in does not get one
+W.ccs = {}
+W.notes = { { s = 700, e = 1400, ch = 1, pitch = 60, sel = false } }
+step()
+mouse(px(800), py(60), SHIFTWIN); step()
+for i = 1, 8 do mouse(px(800 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
+mouse(px(1120), py(60) - 24, 0); step()
+local w3 = REAMPE_TEST.written()
+check(w3 and w3.events[1].ppq >= 690, "a note without a lead-in shows none (" .. tostring(w3 and w3.events[1].ppq) .. ")")
+
+-- (8) Reset to Flat with Ctrl + a drag: only that stretch becomes flat; a Ctrl click resets the whole note
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false } }
+want_tool = 1; want_limit = false; want_smooth = 0; step()
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 22 do mouse(px(100 + i * 35), py(60) - 40 - (i % 5) * 4, SHIFTWIN); step() end   -- a bent curve over most of the note
+mouse(px(900), py(60) - 40, 0); step()
+local v700, v400_before = value_of(700), value_of(400)
+want_tool = 2; step()
+mouse(px(300), py(60), SHIFTWIN | 4); step()
+for i = 1, 8 do mouse(px(300 + i * 12), py(60), SHIFTWIN | 4); step() end      -- across ticks 300..396
+mouse(px(396), py(60), 0); step()
+mouse(px(350), py(60), SHIFTWIN); step(); mouse(px(350), py(60), 0); step()                   -- a click now flattens only the box
+check(math.abs(value_of(350) - 8192) < 40, "Reset to Flat with a box flattens the box (" .. value_of(350) .. ")")
+check(math.abs(value_of(700) - v700) < 30, "the rest of the curve stays (" .. v700 .. " -> " .. value_of(700) .. ")")
+mouse(px(500), py(60), SHIFTWIN | 4); step(); mouse(px(500), py(60), 0); step()                -- a Ctrl click: the default box again
+mouse(px(500), py(60), SHIFTWIN); step(); mouse(px(500), py(60), 0); step()                   -- now a click resets the whole note
+local bent = false
+for _, c in ipairs(ccs_on(1)) do if math.abs((c.m2 | (c.m3 << 7)) - 8192) > 8 then bent = true end end
+check(not bent, "after clearing the box a click resets the whole note")
+
+-- (9) the yellow line follows the selection: a selected note with a curve shows it, an unselected one does not
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false }, { s = 1000, e = 1400, ch = 2, pitch = 64, sel = false } }
+want_tool = 1; step()
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
+mouse(px(900), py(60) - 60, 0); step()
+W.notes[1].sel = false; step(8)
+check(#REAMPE_TEST.sel() == 0, "an unselected note shows no yellow line")
+W.notes[1].sel = true; step(8)
+local sl = REAMPE_TEST.sel()
+check(#sl == 1 and sl[1].idx == 0 and #sl[1].events > 3, "a selected note with a curve shows its yellow line (" .. #sl .. ")")
+W.notes[2].sel = true; step(8)
+check(#REAMPE_TEST.sel() == 1, "a selected note without bends adds nothing")
+W.notes[1].sel = false; W.notes[2].sel = false; step(8)
+
+-- (10) snapping: the end of a line lands exactly on the corner of another note (its start, at its pitch), even if it is several notes away
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false }, { s = 1100, e = 1300, ch = 2, pitch = 64, sel = false }, { s = 1450, e = 1550, ch = 3, pitch = 67, sel = false } }
+want_tool = 1; want_snap = true; want_smooth = 0; want_limit = false; step()
+local function draw_to(tx, ty_pitch, off)       -- a stroke on note 1 that ends `off` pixels away from the corner (tx, pitch)
+    W.ccs = {}
+    mouse(px(100), py(60), SHIFTWIN); step()
+    for i = 1, 20 do
+        local f = i / 20
+        mouse(px(100 + f * (tx - 100)), py(60) + f * (py(ty_pitch) - py(60)) + (i == 20 and off or 0), SHIFTWIN); step()
+    end
+    mouse(px(tx), py(ty_pitch) + off, 0); step()
+end
+local function bend_before(ppq)
+    local ev = {}
+    for _, c in ipairs(ccs_on(1)) do ev[#ev + 1] = { ppq = c.ppq, value = c.m2 | (c.m3 << 7) } end
+    local best
+    for _, e in ipairs(ev) do if e.ppq <= ppq and (not best or e.ppq > best.ppq) and e.value ~= 8192 then best = e end end
+    return best and best.value
+end
+local want4 = 8192 + 4 / 48 * 8192
+draw_to(1100, 64, 6)
+local v1 = bend_before(1100)
+check(v1 and math.abs(v1 - want4) < 20, "the end snaps onto the pitch of the next note even when drawn 6 px off (" .. tostring(v1) .. " vs " .. math.floor(want4) .. ")")
+local want7 = 8192 + 7 / 48 * 8192
+draw_to(1450, 67, -6)
+local v2 = bend_before(1450)
+check(v2 and math.abs(v2 - want7) < 20, "...and onto a note that is two notes away (" .. tostring(v2) .. " vs " .. math.floor(want7) .. ")")
+want_snap = false; step()
+draw_to(1100, 64, 6)
+local v3 = bend_before(1100)
+check(v3 and math.abs(v3 - want4) > 40, "without snapping the end stays where it was drawn (" .. tostring(v3) .. ")")
+want_snap = true; step()
+draw_to(1100, 64, 25)
+local v4 = bend_before(1100)
+check(v4 and math.abs(v4 - want4) > 100, "far from a corner (25 px) nothing snaps (" .. tostring(v4) .. ")")
+
+-- (11) a release tail longer than 4 seconds is followed to its end (Reset to Flat removes all of it)
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false }, { s = 30000, e = 30400, ch = 1, pitch = 64, sel = false } }
+for k = 0, 9 do table.insert(W.ccs, { ppq = 1000 + k * 1000, msg = 0xE0, ch = 1, m2 = 0, m3 = 70 + k }) end   -- tail to tick 10000 (about 5 s)
+table.insert(W.ccs, { ppq = 10001, msg = 0xE0, ch = 1, m2 = 0, m3 = 64 })
+table.sort(W.ccs, function(a, b) return a.ppq < b.ppq end)
+local pre = 0
+for _, c in ipairs(ccs_on(1)) do if c.ppq > 4000 then pre = pre + 1 end end
+check(pre >= 5, "test setup: the long tail is on channel 1 (" .. pre .. ")")
+want_tool = 2; step()
+mouse(px(300), py(60), SHIFTWIN); step(); mouse(px(300), py(60), 0); step()
+local far = 0
+for _, c in ipairs(ccs_on(1)) do if c.ppq > 4000 and c.ppq < 29000 then far = far + 1 end end
+check(far == 0, "the whole long tail is removed (" .. far .. " events left beyond 4 s)")
+
+
+-- (12) start resets follow their notes when a note is moved natively
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false }, { s = 2000, e = 2400, ch = 1, pitch = 64, sel = false } }
+want_tool = 1; step()
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
+mouse(px(900), py(60) - 60, 0); step()
+step(10)
+local function neutral_at(ppq) for _, c in ipairs(ccs_on(1)) do if c.ppq == ppq and (c.m2 | (c.m3 << 7)) == 8192 then return true end end return false end
+check(neutral_at(1999), "the next note has its reset before the move")
+W.notes[2].s, W.notes[2].e = 3000, 3400            -- moved natively; the reset stays behind
+step(10)
+check(neutral_at(2999) and not neutral_at(1999), "the reset moved with the note (2999: " .. tostring(neutral_at(2999)) .. ", 1999: " .. tostring(neutral_at(1999)) .. ")")
+W.notes[2] = nil                                     -- the note is deleted: its reset goes
+step(10)
+check(not neutral_at(2999), "the reset of a deleted note is removed")
+
+-- (13) handles and segment shapes are kept in the take: they come back after the script's own memory is gone
+local rt = REAMPE_TEST.roundtrip({ { f = 0, value = 8192 }, { f = 0.5, value = 9000.5, shape = -300 }, { f = 1, value = 8192 } })
+check(rt and #rt == 3 and rt[2].shape == -300 and rt[1].shape == nil and math.abs(rt[2].value - 9000.5) < 0.01, "handles with a segment shape survive encoding")
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false } }
+want_tool = 4; step()
+for i = 0, 10 do mouse(px(40 + i * 80), py(60) - 40 * math.sin(i / 2), SHIFTWIN); step() end
+mouse(px(840), py(60), 0); step()
+local before = REAMPE_TEST.active()
+local ctl_before = {}
+for i, h in ipairs(before.ctl) do ctl_before[i] = { f = h.f, value = h.value, shape = h.shape } end
+check(#ctl_before >= 2 and (TAKE_EXT["P_EXT:ReaMPE_memory"] or ""):find("ctl~0:60~", 1, true), "the handles were stored in the take")
+REAMPE_TEST.forget()
+local after = REAMPE_TEST.activate(before.take, before.note)
+check(#after == #ctl_before and math.abs(after[2].f - ctl_before[2].f) < 1e-4 and math.abs(after[2].value - ctl_before[2].value) < 0.01 and math.abs((after[1].shape or 0) - (ctl_before[1].shape or 0)) < 0.01, "after the memory is cleared the same handles come back from the take (" .. #after .. " vs " .. #ctl_before .. ")")
+W.ccs[#W.ccs + 1] = { ppq = 500, msg = 0xE0, ch = W.notes[1].ch, m2 = 5, m3 = 100 }      -- a native edit: the stored handles no longer fit
+table.sort(W.ccs, function(a, b) return a.ppq < b.ppq end)
+local rebuilt = REAMPE_TEST.activate(before.take, before.note)
+check(#rebuilt ~= #ctl_before or math.abs(rebuilt[2].value - ctl_before[2].value) > 0.5 or (rebuilt[1].shape or 0) ~= (ctl_before[1].shape or 0), "after a native change the stored handles are ignored")
+
+-- (14) after a note is moved by hand the old yellow line (the last written curve) goes away
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false } }
+want_tool = 1; step()
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(100 + i * 40), py(60) - i * 3, SHIFTWIN); step() end
+mouse(px(900), py(60) - 60, 0); step()
+check(REAMPE_TEST.written() ~= nil, "the yellow line shows after writing")
+W.notes[1].s, W.notes[1].e = 2000, 2960
+for _, c in ipairs(W.ccs) do c.ppq = c.ppq + 2000 end
+step(10)
+check(REAMPE_TEST.written() == nil, "after the note and its bends are moved the old yellow line is gone")
+
+-- (15) Vibrato: Shift+Alt+Win click makes the vibrato weaker over the whole note (Alt = the opposite)
+W.ccs = {}
+W.notes = { { s = 0, e = 1500, ch = 1, pitch = 60, sel = false } }
+want_tool = 3; step()
+local ALT = 16
+mouse(px(100), py(60), SHIFTWIN); step(); mouse(px(100), py(60), 0); step()
+local function amp_all(a, b)
+    local mn, mx = math.huge, -math.huge
+    for _, c in ipairs(ccs_on(1)) do
+        if c.ppq >= a and c.ppq <= b then local v = c.m2 | (c.m3 << 7); mn = math.min(mn, v); mx = math.max(mx, v) end
+    end
+    return mx - mn
+end
+local w0 = amp_all(400, 1100)
+mouse(px(100), py(60), SHIFTWIN | ALT); step(); mouse(px(100), py(60), 0); step()
+local w1 = amp_all(400, 1100)
+check(w0 > 40 and w1 < w0 * 0.85, "Alt-click makes the vibrato weaker over the whole note (" .. w0 .. " -> " .. w1 .. ")")
+want_tool = 2; step()
+mouse(px(100), py(60), SHIFTWIN | ALT); step(); mouse(px(100), py(60), 0); step()
+check(amp_all(400, 1100) < 3, "Reset to Flat also works with Alt held")
+
+-- (16) Vibrato: Shift+Ctrl+Win selects a stretch (nothing is written); a drawn line is the depth envelope; a click is flat at the Depth
+W.ccs = {}
+W.notes = { { s = 0, e = 1500, ch = 1, pitch = 60, sel = false } }
+want_tool = 3; step()
+local CTRL = 4
+local function amp_in(a, b)
+    local mn, mx = math.huge, -math.huge
+    for _, c in ipairs(ccs_on(1)) do
+        if c.ppq >= a and c.ppq <= b then local v = c.m2 | (c.m3 << 7); mn = math.min(mn, v); mx = math.max(mx, v) end
+    end
+    return mx - mn
+end
+mouse(px(300), py(60), SHIFTWIN | CTRL); step()
+for i = 1, 9 do mouse(px(300 + i * 100), py(60), SHIFTWIN | CTRL); step() end
+mouse(px(1200), py(60), 0); step()
+check(#ccs_on(1) == 0, "selecting a stretch writes nothing")
+mouse(px(100), py(60), SHIFTWIN); step(); mouse(px(100), py(60), 0); step()           -- a click: flat vibrato, only inside the selection (ticks 300-1200)
+check(amp_in(400, 1100) > 80 and amp_in(0, 250) < 3 and amp_in(1300, 1500) < 3, "a click with a selection makes vibrato only inside it (" .. amp_in(400, 1100) .. ", outside " .. amp_in(0, 250) .. "/" .. amp_in(1300, 1500) .. ")")
+-- Alt click: weaker inside the selection only
+local before_in = amp_in(400, 1100)
+mouse(px(100), py(60), SHIFTWIN | 16); step(); mouse(px(100), py(60), 0); step()
+check(amp_in(400, 1100) < before_in * 0.85, "Alt-click makes the selected vibrato weaker (" .. before_in .. " -> " .. amp_in(400, 1100) .. ")")
+-- a click with Ctrl and no drag clears the selection: the next click is a whole-note vibrato
+mouse(px(100), py(60), SHIFTWIN | CTRL); step(); mouse(px(100), py(60), 0); step()
+W.ccs = {}
+mouse(px(100), py(60), SHIFTWIN); step(); mouse(px(100), py(60), 0); step()
+check(amp_in(0, 250) > 40 and amp_in(1300, 1480) > 40, "after clearing the selection a click covers the whole note")
+-- draw the envelope: a line 24 px (2 rows = 200 cents) above the note's pitch line from tick 400 to 1000, no selection
+W.ccs = {}
+mouse(px(400), py(60), SHIFTWIN); step()                                  -- the press is on the note, then the line goes up
+mouse(px(400), py(60) - 24, SHIFTWIN); step()
+for i = 1, 6 do mouse(px(400 + i * 100), py(60) - 24, SHIFTWIN); step() end
+mouse(px(1000), py(60) - 24, 0); step()
+local per_cent = 8192 / 48 / 100
+check(amp_in(500, 900) / 2 > 150 * per_cent and amp_in(500, 900) / 2 < 250 * per_cent, "the drawn height sets the depth (" .. amp_in(500, 900) / 2 .. " vs " .. 200 * per_cent .. ")")
+check(amp_in(0, 300) < 3 and amp_in(1100, 1500) < 3, "nothing outside the drawn line")
+
+-- (17) the box of the selected note: default box, scaling its edges, Win+Alt click shows/hides it
+W.ccs = {}
+W.notes = { { s = 0, e = 600, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; step(3)
+local bx = REAMPE_TEST.box()
+check(bx and bx.lo == 0 and bx.hi >= 590 and bx.hi <= 600, "a selected note has a default box over the note")
+check(bx and bx.A >= 8192 / 48 - 1, "the default box is at least two rows high")
+-- no selection, no box
+W.notes[1].sel = false; step(8)
+check(REAMPE_TEST.box() == nil, "no box when no note is selected")
+W.notes[1].sel = true; step(8)
+-- draw a curve, then scale it with the box
+mouse(px(50), py(60), SHIFTWIN); step()
+for i = 1, 12 do mouse(px(50 + i * 40), py(60) - i * 4, SHIFTWIN); step() end
+mouse(px(530), py(60) - 48, 0); step(8)
+local function maxdev()
+    local m = 0
+    for _, c in ipairs(ccs_on(W.notes[1].ch)) do if c.ppq < 700 then m = math.max(m, math.abs((c.m2 | (c.m3 << 7)) - 8192)) end end
+    return m
+end
+local function lastbend()          -- the last bent event (the neutral jump after the release time does not count)
+    local m = 0
+    for _, c in ipairs(ccs_on(W.notes[1].ch)) do if math.abs((c.m2 | (c.m3 << 7)) - 8192) > 8 then m = math.max(m, c.ppq) end end
+    return m
+end
+bx = REAMPE_TEST.box()
+check(bx and bx.A > 100, "the box is as high as the curve (" .. tostring(bx and bx.A) .. ")")
+local dev0 = maxdev()
+local cy = py(60)
+local hpx = bx.A / 8192 * 48 * ROWH
+local xm = px((bx.lo + bx.hi) / 2)
+mouse(xm, cy - hpx, SHIFTWIN); step()                       -- the top edge
+mouse(xm, cy - hpx * 1.5, SHIFTWIN); step()
+mouse(xm, cy - hpx * 2, SHIFTWIN); step()
+mouse(xm, cy - hpx * 2, 0); step(8)
+local dev1 = maxdev()
+check(dev1 > dev0 * 1.8 and dev1 < dev0 * 2.2, "dragging the top edge up doubles the amplitude (" .. dev0 .. " -> " .. dev1 .. ")")
+-- the right edge: twice as wide in time
+bx = REAMPE_TEST.box()
+local lo0, hi0 = bx.lo, bx.hi
+mouse(px(hi0), cy, SHIFTWIN); step()
+mouse(px(hi0 * 1.5), cy, SHIFTWIN); step()
+mouse(px(hi0 * 2), cy, SHIFTWIN); step()
+mouse(px(hi0 * 2), cy, 0); step(3)
+check(lastbend() >= hi0 * 1.9, "dragging the right edge makes the curve twice as long (" .. hi0 .. " -> " .. lastbend() .. ")")
+-- Win+Alt click hides the box and shows it again
+mouse(px(300), py(70), 1 | 16 | 32); step(); mouse(px(300), py(70), 0); step(3)
+check(REAMPE_TEST.box() == nil, "Win+Alt click hides the box")
+mouse(px(300), py(70), 1 | 16 | 32); step(); mouse(px(300), py(70), 0); step(3)
+check(REAMPE_TEST.box() ~= nil, "and shows it again")
+
+-- (18) the Flat command (the action script behind Ctrl+Delete) makes the content of the box flat
+W.ccs = {}
+W.notes = { { s = 0, e = 900, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; step(8)
+mouse(px(50), py(60), SHIFTWIN); step()
+for i = 1, 16 do mouse(px(50 + i * 25), py(60) - i * 3, SHIFTWIN); step() end
+mouse(px(450), py(60) - 48, 0); step(8)
+check(maxdev() > 100, "setup: a curve on the selected note")
+reaper.SetExtState("ReaMPE", "cmd", "flat_box", false); step(8)
+check(maxdev() < 10, "the Flat command makes the box content flat (" .. maxdev() .. ")")
+check(reaper.GetExtState("ReaMPE", "cmd") == "", "the command is taken (cleared)")
+
+-- (19) dots on the box edges: a double-click adds one, dragging sets the amplitude there; Apply writes, Cancel drops
+W.ccs = {}
+W.notes = { { s = 0, e = 900, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; step(8)
+mouse(px(60), py(60), SHIFTWIN); step()
+for i = 1, 30 do mouse(px(60 + i * 27), py(60) - 36 * math.sin(i / 30 * 2 * math.pi * 3), SHIFTWIN); step() end
+mouse(px(870), py(60), 0); step(8)
+local function dev_between(a, b)
+    local m = 0
+    for _, c in ipairs(ccs_on(W.notes[1].ch)) do if c.ppq >= a and c.ppq <= b then m = math.max(m, math.abs((c.m2 | (c.m3 << 7)) - 8192)) end end
+    return m
+end
+local mid0, out0 = dev_between(300, 600), dev_between(0, 100)
+bx = REAMPE_TEST.box()
+check(bx and bx.A > 400, "setup: a wavy curve (box height " .. tostring(bx and bx.A) .. ")")
+local cy2 = py(60)
+local hpx2 = bx.A / 8192 * 48 * ROWH
+local xmid = px(450)
+local xdot = px(300)                                                 -- on the top line, away from the middle square
+mouse(xdot, cy2 - hpx2, SHIFTWIN); step()                              -- one press adds the dot and takes it
+mouse(xdot, cy2 - hpx2 * 1.8, SHIFTWIN); step()
+mouse(xdot, cy2 - hpx2 * 2.5, SHIFTWIN); step()
+mouse(xdot, cy2 - hpx2 * 2.5, 0); step(3)
+local P = REAMPE_TEST.pend()
+check(P and #P.dots == 1 and P.dots[1].side == "t" and math.abs(P.dots[1].k - 2.5) < 0.2, "a press on the top line adds a dot that can be dragged (k " .. tostring(P and P.dots[1] and P.dots[1].k) .. ")")
+check(dev_between(300, 600) == mid0, "nothing is written while the edit waits")
+reaper.SetExtState("ReaMPE", "cmd", "apply_box", false); step(8)
+local mid1, out1 = dev_between(300, 600), dev_between(0, 100)
+check(mid1 > mid0 * 1.5, "Apply: the part under the dot is stronger (" .. mid0 .. " -> " .. mid1 .. ")")
+check(out1 < out0 * 1.45, "...and the ends hardly change (" .. out0 .. " -> " .. out1 .. ")")
+check(REAMPE_TEST.pend() == nil, "the waiting edit is gone after Apply")
+-- Cancel
+bx = REAMPE_TEST.box()
+hpx2 = bx.A / 8192 * 48 * ROWH
+mouse(xdot, cy2 - hpx2, SHIFTWIN); step(); mouse(xdot, cy2 - hpx2 * 0.5, SHIFTWIN); step(); mouse(xdot, cy2 - hpx2 * 0.5, 0); step(3)
+check(REAMPE_TEST.pend() ~= nil, "a second edit is waiting")
+local before_cancel = dev_between(300, 600)
+reaper.SetExtState("ReaMPE", "cmd", "cancel_box", false); step(8)
+check(REAMPE_TEST.pend() == nil and dev_between(300, 600) == before_cancel, "Cancel drops the waiting edit and writes nothing")
+
+print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
+os.exit(fail == 0 and 0 or 1)
