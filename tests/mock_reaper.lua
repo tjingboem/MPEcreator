@@ -88,7 +88,7 @@ R.ImGui_Button = function() return false end
 R.ImGui_TextDisabled = function() end
 local want_smooth = 0
 want_reduce = nil
-R.ImGui_SliderInt = function(_, label, v) if label:find("Smoothing") then return true, want_smooth end if label:find("Reduce") then if want_reduce then local w = want_reduce; want_reduce = nil; return true, w end return false, v end return false, v end
+R.ImGui_SliderInt = function(_, label, v) if label:find("Smoothing") or label:find("Smooth button") then return true, want_smooth end if label:find("Reduce") then if want_reduce then local w = want_reduce; want_reduce = nil; return true, w end return false, v end return false, v end
 R.ImGui_SliderDouble = function(_, _, v) return false, v end
 
 MPECREATOR_TEST = {}
@@ -1310,6 +1310,27 @@ reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 local r3 = MPECREATOR_TEST.active()
 check(r3 and not r3.reduced and #r3.ctl < n0 and #ccs_on(1) ~= ccs0, "Apply writes the thinned curve (" .. ccs0 .. " -> " .. #ccs_on(1) .. " bends)")
 want_tool = 1; step(8)
+end
+
+
+do
+-- (34) a stroke across the edge of the box: a point sits exactly on the edge
+MPECREATOR_TEST.write_now(false)
+W.ccs = {}
+W.notes = { { s = 500, e = 1400, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; step(8)
+mouse(px(700), py(60), SHIFTWIN | 4); step()
+for i = 1, 6 do mouse(px(700 + i * 50), py(60), SHIFTWIN | 4); step() end
+mouse(px(1000), py(60), 0); step(8)
+local eb = MPECREATOR_TEST.box()
+mouse(px(eb.lo + 60), py(60) - 10, SHIFTWIN); step()
+for i = 1, 12 do mouse(px(eb.lo + 60 + i * 37), py(60) - 10 - i * 6, SHIFTWIN); step() end
+mouse(px(eb.lo + 60 + 12 * 37), py(60) - 82, 0); step(8)
+local pe = MPECREATOR_TEST.pstroke()
+local lastp = pe and pe.pts[#pe.pts]
+check(pe and lastp.ppq == eb.hi and lastp.value > 8192, "the stroke is cut exactly at the box edge (last point at " .. tostring(lastp and lastp.ppq) .. ", edge " .. eb.hi .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+MPECREATOR_TEST.write_now(true)
 end
 
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))

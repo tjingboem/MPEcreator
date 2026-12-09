@@ -407,7 +407,7 @@ end
 -- ---- handles (Smooth tool) ----
 -- A curve as control points ctl = { {f = 0..1 along the note, value = 0..16383, shape = optional}, ... }, first f = 0, last f = 1, at most
 -- CTL_MAX. `shape` sits on the LEFT point of a segment: a bow in pitch-bend units (positive = up) added to the segment's curve.
-M.CTL_MAX = 64
+M.CTL_MAX = math.huge          -- no cap: curves imported from ReaCat / ReaNvelope must keep their points (the Reduce slider thins them)
 
 local function rdp_keep(xs, ys, eps)
     local n = #xs
@@ -434,7 +434,7 @@ local function rdp_keep(xs, ys, eps)
 end
 
 -- points {ppq, value} (see curve_points) -> control points, thinned until there are at most `maxn`
-function M.ctl_from_curve(pts, note_s, note_e, maxn)
+function M.ctl_from_curve(pts, note_s, note_e, maxn, eps0)
     maxn = math.min(maxn or M.CTL_MAX, M.CTL_MAX)
     if not pts or #pts < 2 then
         return { { f = 0, value = pts and pts[1] and pts[1].value or 8192 }, { f = 1, value = pts and pts[1] and pts[1].value or 8192 } }
@@ -444,7 +444,7 @@ function M.ctl_from_curve(pts, note_s, note_e, maxn)
     for i, p in ipairs(pts) do xs[i] = (p.ppq - note_s) / span; ys[i] = p.value end
     xs[1] = 0
     xs[#xs] = 1
-    local eps = 30
+    local eps = eps0 or 30
     local keep
     repeat
         keep = rdp_keep(xs, ys, eps)

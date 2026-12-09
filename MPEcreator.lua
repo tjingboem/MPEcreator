@@ -29,7 +29,7 @@ do
     end
 end
 local ctx = reaper.ImGui_CreateContext("MPEcreator")
-local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false, smooth_amt = 0, keep_channels = false, hold_on = true, hold_s = 2.0, vib_step = 0.4, show_box = true, write_now = false, reduce = 0, show_sel = true, snap = true, snap_r = 10,
+local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false, smooth_amt = 0, keep_channels = false, hold_on = true, hold_s = 2.0, vib_step = 0.4, show_box = true, write_now = false, reduce = 0, smooth_btn = 30, show_sel = true, snap = true, snap_r = 10,
            vib = { depth = C.VIB_DEFAULT.depth, rate = C.VIB_DEFAULT.rate, start = C.VIB_DEFAULT.start, ramp = C.VIB_DEFAULT.ramp } }   -- tool 1 Freehand, 2 Flat, 3 Vibrato, 4 Smooth   -- mod 1 = Ctrl+Alt, 2 = Win, 3 = Shift+Win
 local saved_range = tonumber(reaper.GetExtState("MPEcreator", "range")) or tonumber(reaper.GetExtState("ReaMPE", "range"))   -- (the old name as fallback)
 if saved_range and saved_range >= 1 and saved_range <= 96 then S.range = math.floor(saved_range) end
@@ -962,7 +962,7 @@ local function flat_box(take, b)
 end
 local function pend_preview(take, P)
     local evs, rlo, rhi = pend_events(P)
-    P.pre = { note = P.b.note, events = limited(take, P.b.note, evs, { rlo, rhi }, true) or {} }
+    P.pre = { note = P.b.note, events = limited(take, P.b.note, evs, { rlo, rhi }, true) or {}, glo = rlo, ghi = rhi }
 end
 -- a box edit is written to the pitch bends when you let go (so it can be judged), and stays "waiting" until Apply; Cancel puts the take back
 local function pend_trial(take)
@@ -1199,13 +1199,13 @@ local function redo_raw(take)
     local raw = raw_for(take, n)
     if not raw then          -- no raw stroke kept: smooth what is there, inside the white box
         local b = get_box(take)
-        if not b or b.flat or S.smooth_amt <= 0 then
-            S.status = (b and b.flat) and "smooth: the box has no curve in it" or (S.smooth_amt <= 0 and "smooth: set the Smoothing slider above 0" or "smooth: no box")
+        if not b or b.flat or S.smooth_btn <= 0 then
+            S.status = (b and b.flat) and "smooth: the box has no curve in it" or (S.smooth_btn <= 0 and "smooth: set the Smooth button slider above 0" or "smooth: no box")
             return
         end
         local bends = {}
         for _, p in ipairs(b.pts) do bends[#bends + 1] = { f = (p.ppq - b.lo) / (b.hi - b.lo), value = p.value } end
-        local sm = C.smooth_bends(bends, S.smooth_amt / 100)
+        local sm = C.smooth_bends(bends, S.smooth_btn / 100)
         local evs = {}
         for _, p in ipairs(sm) do
             local ppq = math.floor(b.lo + p.f * (b.hi - b.lo) + 0.5)
@@ -1214,7 +1214,7 @@ local function redo_raw(take)
         local out = limited(take, n, evs, { b.lo, b.hi }, true)
         local ch = out and write_curve(take, n, out, "smooth box", false)
         written = nil
-        S.status = ch and string.format("smoothed the curve inside the box (%d%%); no raw stroke was kept, so this is from the curve as it is", S.smooth_amt) or (S.lim_note or "nothing to change here")
+        S.status = ch and string.format("smoothed the curve inside the box (%d%%); no raw stroke was kept, so this is from the curve as it is", S.smooth_btn) or (S.lim_note or "nothing to change here")
         return
     end
     local box = S.show_box and boxes[bkey(take, n)] or nil
@@ -1223,10 +1223,10 @@ local function redo_raw(take)
         for _, sg in ipairs(raw.segs) do
             if sg.hi < box.lo or sg.lo > box.hi then segs[#segs + 1] = sg end          -- an older stretch that the new one does not touch
         end
-        segs[#segs + 1] = { lo = box.lo, hi = box.hi, amt = S.smooth_amt }
+        segs[#segs + 1] = { lo = box.lo, hi = box.hi, amt = S.smooth_btn }
         raw.segs = segs
     else                              -- no box: the whole curve
-        raw.base, raw.segs = S.smooth_amt, {}
+        raw.base, raw.segs = S.smooth_btn, {}
     end
     local events = raw_events(raw, n)
     local ch = write_curve(take, n, events, "redo from the raw stroke", true)
@@ -1235,7 +1235,7 @@ local function redo_raw(take)
     local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
     pers_set(take, "raw", vib_key(take, n), { hash = hashstr(C.serialize(note_bends(take, moved, ch))), raw = raw })
     S.raw_key = nil
-    S.status = string.format("redone from the raw stroke: %d bends, smoothing %d%%%s", #events, S.smooth_amt, box and box.lo and " inside the box" or " everywhere")
+    S.status = string.format("redone from the raw stroke: %d bends, smoothing %d%%%s", #events, S.smooth_btn, box and box.lo and " inside the box" or " everywhere")
 end
 
 -- ---------- a Freehand stroke that waits for Apply ----------
@@ -1382,6 +1382,7 @@ end
 local box_view = nil
 local btn_font = nil
 local btn_was = false
+local green_range, green_note = nil, nil          -- while an edit waits: the part of that note's curve inside this ppq range is green (editable), the rest yellow
 local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dots, hit)
     ensure_overlay(st)
     reaper.JS_LICE_Clear(ov.bm, 0)
@@ -1423,7 +1424,7 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
     if pts and #pts > 1 then
         for i = 2, #pts do thick(ov.bm, pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, 0xFF40FF70) end
     end
-    if pstroke and #pstroke.pts > 1 then          -- the stroke that waits for Apply: green, until it becomes the yellow line
+    if pstroke and not pstroke.written and #pstroke.pts > 1 then          -- the stroke that waits for Apply: green, until it becomes the yellow line
         local base, rh = mapper.y(pstroke.note.pitch), mapper.view.rowHeight
         local qx, qy
         for _, p in ipairs(pstroke.pts) do
@@ -1432,15 +1433,17 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             qx, qy = x, y
         end
     end
-    local function yellow(c, dashed)
+    local function yellow(c, dashed, gr)
         local base = mapper.y(c.note.pitch)
         local px, py
         local run = 0                                   -- along the line, for the dashes
+        local pe
         for _, e in ipairs(c.events) do
             local x, y = mapper.x(e.ppq), C.y_from_value(e.value, base, mapper.view.rowHeight)
             if px then
                 if not dashed then
-                    thick(ov.bm, px, py, x, y, 0xFFFFD040)
+                    local mid = (pe.ppq + e.ppq) / 2
+                    thick(ov.bm, px, py, x, y, (gr and mid >= gr[1] and mid <= gr[2]) and 0xFF40FF70 or 0xFFFFD040)
                 else          -- the old curve while a new one is shown: 8 px on, 6 px off
                     local len = math.sqrt((x - px) ^ 2 + (y - py) ^ 2)
                     local pos = 0
@@ -1455,7 +1458,7 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
                     end
                 end
             end
-            px, py = x, y
+            px, py, pe = x, y, e
         end
     end
     for _, d in ipairs(dots or {}) do
@@ -1470,9 +1473,10 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
     end
     for _, c in ipairs(selcurves or {}) do
         -- the curve that is written now is dashed while a preview of the same note is shown (so the two do not look like one)
-        yellow(c, curve and curve.note and c.note.s == curve.note.s and c.note.pitch == curve.note.pitch)
+        local same = green_note and c.note.s == green_note.s and c.note.pitch == green_note.pitch
+        yellow(c, curve and curve.note and c.note.s == curve.note.s and c.note.pitch == curve.note.pitch, same and green_range or nil)
     end
-    if curve then yellow(curve) end
+    if curve then yellow(curve, false, green_range) end
     if handles then
         for _, h in ipairs(handles.ctl) do
             local x, y = math.floor(mapper.x(handles.lo + h.f * (handles.hi - handles.lo))), math.floor(C.y_from_value(h.value, mapper.y(handles.note.pitch), mapper.view.rowHeight))
@@ -1605,7 +1609,7 @@ local function activate(take, note, lo, hi)
     if mem and mem.hash == hashstr(C.serialize(note_bends(take, note, note.ch))) then
         ctl = C.copy_ctl(mem.ctl)
     else
-        ctl = C.ctl_from_curve(C.curve_points(cache.ev[note.ch] or {}, lo, hi, 0), lo, hi)
+        ctl = C.ctl_from_curve(C.curve_points(cache.ev[note.ch] or {}, lo, hi, 0), lo, hi, nil, 1)          -- every point that matters (1 unit = a tiny fraction of a cent)
     end
     active = { take = take, note = note, ctl = ctl, lo = lo, hi = hi }
     S.reduce = 0
@@ -2096,9 +2100,22 @@ local function frame()
                 local base = mapper.y(n.pitch)
                 C.RANGE = S.range
                 local raw_pts = {}
+                -- the stroke is cut at the edges of the box; where it crosses an edge a point is put exactly there (on the line you drew), so the
+                -- written line follows your trajectory up to the edge and does not slope away from the last point inside
+                local prev
                 for _, p in ipairs(stroke.pts) do
-                    local ppq = math.floor(mapper.ppq(p.x) + 0.5)
-                    if ppq >= ub.lo and ppq <= ub.hi then raw_pts[#raw_pts + 1] = { ppq = ppq, value = C.value_from_y(p.y, base, rh), alt = p.alt and true or false } end
+                    local ppq = mapper.ppq(p.x)
+                    local cur = { ppq = ppq, value = C.value_from_y(p.y, base, rh), alt = p.alt and true or false }
+                    if prev then
+                        for _, edge in ipairs({ ub.lo, ub.hi }) do
+                            if (prev.ppq < edge and cur.ppq > edge) or (prev.ppq > edge and cur.ppq < edge) then
+                                local t = (edge - prev.ppq) / (cur.ppq - prev.ppq)
+                                raw_pts[#raw_pts + 1] = { ppq = edge, value = prev.value + (cur.value - prev.value) * t, alt = cur.alt }
+                            end
+                        end
+                    end
+                    if ppq >= ub.lo and ppq <= ub.hi then raw_pts[#raw_pts + 1] = { ppq = math.floor(ppq + 0.5), value = cur.value, alt = cur.alt } end
+                    prev = cur
                 end
                 local clean = stroke_clean(raw_pts)
                 if #clean < 2 then
@@ -2237,9 +2254,12 @@ local function frame()
         if written and written.hash ~= cache.hash then written = nil end      -- the MIDI changed since (a note moved by hand): the old yellow line goes
         S.rng = nil
         if show and S.limit then local lo, hi = time_range(st.take, show); if lo then S.rng = { lo, hi } end end
+        green_range, green_note = nil, nil
+        if pend and pend.pre and pend.pre.glo and (preview == nil or preview == pend.pre) then green_range, green_note = { pend.pre.glo, pend.pre.ghi }, pend.pre.note
+        elseif pstroke and cur_box then green_range, green_note = { cur_box.lo, cur_box.hi }, cur_box.note end
         draw(st, mapper, show, stroke and (stroke.tool == 1 or stroke.kind == "draw" or (stroke.tool == 3 and not S.bypass and not stroke.weaker)) and stroke.pts or nil, preview or (pend and pend.pre) or (S.tool == 4 and active and active.reduced and active.take == st.take and active.pre) or written, S.show and faint_curves(st.take, mapper, st.w) or nil,
              S.tool == 4 and active and active.take == st.take and active or nil,
-             S.show_sel and selected_curves(st.take, (stroke and stroke.note) or (pstroke and find_note(st.take, pstroke.note))) or nil,
+             S.show_sel and selected_curves(st.take, (stroke and stroke.note) or (pend and find_note(st.take, pend.b.note))) or nil,
              S.snap and inside and snap_dots(mapper, rx, ry, 50) or nil, stroke and snap_hit or nil)
     end
 end
@@ -2278,9 +2298,12 @@ local function gui()
                 reaper.ImGui_SameLine(ctx)
                 if reaper.ImGui_RadioButton(ctx, "Points", S.tool == 4) then S.tool = 4 end
                 reaper.ImGui_Separator(ctx)
+                local _, sbv = reaper.ImGui_SliderInt(ctx, "Smooth button (%)", S.smooth_btn, 0, 100); S.smooth_btn = sbv
+                reaper.ImGui_Text(ctx, "The Smooth button on the roll smooths the line inside the box by this value.")
+                reaper.ImGui_Separator(ctx)
                 if S.tool == 1 then
                     local _, sa = reaper.ImGui_SliderInt(ctx, "Smoothing (%)", S.smooth_amt, 0, 100); S.smooth_amt = sa
-                    reaper.ImGui_Text(ctx, "Draw with Shift+Win. Alt while drawing smooths only that stretch.\nThe Smooth button on the roll applies this value inside the box.")
+                    reaper.ImGui_Text(ctx, "Draw with Shift+Win. Alt while drawing smooths only that stretch.\nThe Smooth button on the roll has its own slider.")
                 end
                 if S.tool == 2 then
                     reaper.ImGui_Text(ctx, "Click a note: its bends and its release tail are removed.\nWith a box (Shift+Ctrl+Win drag): flat only inside the box.")
