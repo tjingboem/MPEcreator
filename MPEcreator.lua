@@ -840,6 +840,7 @@ local function side_knots(P, side)             -- scale of one side over the NEW
     k[#k + 1] = { 1, 1 }
     return k
 end
+local take_snapshot, restore_snapshot          -- the take as it was before a waiting edit wrote into it (defined below)
 local function new_pend(take, b)
     return { take = take, key = bkey(take, b.note), b = b, hash = cache.hash, lo2 = b.lo, hi2 = b.hi, kt = 1, kb = 1, dv = 0, dt = 0, dots = {} }
 end
@@ -952,6 +953,32 @@ local function pend_preview(take, P)
     local evs, rlo, rhi = pend_events(P)
     P.pre = { note = P.b.note, events = limited(take, P.b.note, evs, { rlo, rhi }, true) or {} }
 end
+-- a box edit is written to the pitch bends when you let go (so it can be judged), and stays "waiting" until Apply; Cancel puts the take back
+local function pend_trial(take)
+    local t0 = reaper.time_precise()
+    local P = pend
+    if not P or P.b.flat then return end
+    if P.snap and P.written then restore_snapshot(take, P.snap) end
+    P.snap = P.snap or take_snapshot(take)
+    P.written = false
+    local n = find_note(take, P.b.note)
+    local evs, rlo, rhi = pend_events(P)
+    local out = n and limited(take, n, evs, { rlo, rhi }, true)
+    local ch = out and write_curve(take, n, out, "warp box (waiting)", false)
+    if ch then
+        P.written = true
+        written = nil
+        local _, h = reaper.MIDI_GetHash(take, false, "")
+        P.hash = h
+        S.t_trial = (reaper.time_precise() - t0) * 1000
+    else
+        S.status = S.lim_note or "nothing to change here"
+    end
+end
+local function drop_pend(take)
+    if pend and pend.snap and pend.written then restore_snapshot(take, pend.snap) end
+    pend = nil
+end
 local function apply_pend(take)
     local P = pend
     if not P then return end
@@ -959,6 +986,12 @@ local function apply_pend(take)
     if P.b.flat then
         boxes[P.key] = { lo = P.lo2, hi = P.hi2, At = P.b.At * P.kt, Ab = P.b.Ab * P.kb }
         S.status = "box resized (it has no curve yet)"
+        return
+    end
+    if P.written then
+        boxes[P.key] = { lo = math.max(P.b.floor or P.b.note.s, P.lo2 + (P.dt or 0)), hi = P.hi2 + (P.dt or 0) }
+        written = nil
+        S.status = "box applied"
         return
     end
     local n = find_note(take, P.b.note)
@@ -1241,20 +1274,26 @@ local function pstroke_result(take)
 end
 -- The waiting stroke is written to the pitch bends at once, so it can be judged in the CC lane and by ear, but it stays green on screen until
 -- Apply. Every new stroke first puts the take back as it was (snapshot) and writes the merged line again; Cancel puts the take back.
-local function take_snapshot(take)
+take_snapshot = function(take)
     local ok, buf = reaper.MIDI_GetAllEvts(take, "")
     local _, mem = reaper.GetSetMediaItemTakeInfo_String(take, PEXT, "", false)
     local _, rst = reaper.GetSetMediaItemTakeInfo_String(take, EXT, "", false)
-    return ok and { evs = buf, mem = mem, rst = rst } or nil
+    refresh_cache(take)
+    local c = { take = cache.take, hash = cache.hash, notes = cache.notes, ev = cache.ev, chan_used = cache.chan_used, mpe_like = cache.mpe_like }
+    return ok and { evs = buf, mem = mem, rst = rst, cache = c } or nil
 end
-local function restore_snapshot(take, snap)
+restore_snapshot = function(take, snap)
     reaper.MIDI_SetAllEvts(take, snap.evs)
     reaper.GetSetMediaItemTakeInfo_String(take, PEXT, snap.mem, true)
     reaper.GetSetMediaItemTakeInfo_String(take, EXT, snap.rst, true)
     reaper.MIDI_Sort(take)
-    refresh_cache(take)
+    -- the cache of that moment is still right (the tables are only ever replaced, never changed): no slow rebuild
+    local _, h = reaper.MIDI_GetHash(take, false, "")
+    for k, v in pairs(snap.cache) do cache[k] = v end
+    cache.hash = h
 end
 local function pstroke_trial(take)
+    local t0 = reaper.time_precise()
     if pstroke.snap and pstroke.written then restore_snapshot(take, pstroke.snap) end
     pstroke.written = false
     pstroke.amt = S.smooth_amt
@@ -1271,8 +1310,9 @@ local function pstroke_trial(take)
     pstroke.written = true
     written = nil
     S.raw_key = nil
-    refresh_cache(take)
-    pstroke.hash = cache.hash
+    local _, h = reaper.MIDI_GetHash(take, false, "")
+    pstroke.hash = h
+    S.t_trial = (reaper.time_precise() - t0) * 1000
     return true
 end
 local function apply_stroke(take)
@@ -1715,6 +1755,7 @@ local function frame()
         pend = nil
         S.status = "box edit dropped (the note or its MIDI changed)"
     end
+    if pend and cur_box and pend.b then cur_box = pend.b end          -- while an edit waits, the box is the one the edit started from
     if pstroke and (not cur_box or pstroke.key ~= bkey(st.take, cur_box.note) or (pstroke.hash ~= cache.hash and not stroke)) then
         pstroke = nil
         S.status = "the waiting stroke was dropped (the note or its MIDI changed)"
@@ -1729,7 +1770,7 @@ local function frame()
     if cmd ~= "" then
         reaper.DeleteExtState("MPEcreator", "cmd", false)
         if cmd == "flat_box" then
-            if cur_box and not stroke then pend = nil; flat_box(st.take, cur_box) else S.status = "Flat: no box (select exactly one note)" end
+            if cur_box and not stroke then drop_pend(st.take); cur_box = get_box(st.take); flat_box(st.take, cur_box) else S.status = "Flat: no box (select exactly one note)" end
         elseif cmd == "apply_box" then
             if pstroke and not stroke then apply_stroke(st.take)
             elseif pend and not stroke then apply_pend(st.take)
@@ -1737,7 +1778,7 @@ local function frame()
         elseif cmd == "redo_raw" or cmd == "smooth_box" then
             if not stroke then redo_raw(st.take) end
         elseif cmd == "cancel_box" then
-            if pstroke or pend then cancel_stroke(st.take); pend = nil; S.status = "cancelled" else S.status = "Cancel arrived, but nothing is waiting" end
+            if pstroke or pend then cancel_stroke(st.take); drop_pend(st.take); S.status = "cancelled" else S.status = "Cancel arrived, but nothing is waiting" end
         else
             S.status = "unknown command: " .. cmd
         end
@@ -1910,7 +1951,8 @@ local function frame()
             p = nil
         elseif pend then
             pend_preview(st.take, pend)
-            S.status = "box waiting: Apply or Cancel (buttons at the top left of the roll)"
+            pend_trial(st.take)
+            S.status = string.format("box edit written to the pitch bends in %.0f ms, still waiting: Apply to finish, Cancel to take it back", S.t_trial or 0)
             p = nil
         end
         if p and (p.lo2 ~= b.lo or p.hi2 ~= b.hi or math.abs(p.ky - 1) > 0.01) then
@@ -1945,6 +1987,11 @@ local function frame()
             stroke = nil
             goto done
         end
+        if stroke.tool == 1 and pend then
+            S.status = "a box edit waits: Apply or Cancel it first"
+            stroke = nil
+            goto done
+        end
         if stroke.tool == 1 and not S.write_now then
             local ub = box_universe(st.take, n)
             if ub then
@@ -1968,7 +2015,7 @@ local function frame()
                 if pstroke and pstroke.key == key then pstroke.pts = stroke_merge(pstroke.pts, clean)
                 else pstroke = { take = st.take, key = key, hash = cache.hash, note = n, pts = clean, snap = take_snapshot(st.take) } end
                 if pstroke_trial(st.take) then
-                    S.status = "stroke written to the pitch bends, still green: Apply to finish it, Cancel to take it back; draw again to redo a stretch"
+                    S.status = string.format("stroke written to the pitch bends in %.0f ms, still green: Apply to finish it, Cancel to take it back; draw again to redo a stretch", S.t_trial or 0)
                 end
                 stroke = nil
                 goto done
