@@ -45,6 +45,7 @@ local ctx = reaper.ImGui_CreateContext("MPEcreator")
 local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false, smooth_amt = 0, keep_channels = false, hold_on = true, hold_s = 2.0, vib_step = 0.4, show_box = true, write_now = false, reduce = 0, glide_order = "pitch", smooth_btn = 30, show_sel = true, snap = true, snap_r = 10,
            vib = { depth = C.VIB_DEFAULT.depth, rate = C.VIB_DEFAULT.rate, start = C.VIB_DEFAULT.start, ramp = C.VIB_DEFAULT.ramp } }   -- tool 1 Freehand, 2 Flat, 3 Vibrato, 4 Smooth   -- mod 1 = Ctrl+Alt, 2 = Win, 3 = Shift+Win
 local saved_range = tonumber(reaper.GetExtState("MPEcreator", "range")) or tonumber(reaper.GetExtState("ReaMPE", "range"))   -- (the old name as fallback)
+S.show_vibrato = reaper.GetExtState("MPEcreator", "show_vibrato") == "1"          -- the Vibrato tool is hidden unless this is ticked in Settings
 do local go = reaper.GetExtState("MPEcreator", "glide_order"); if go == "pitch" or go == "sequence" then S.glide_order = go end end
 if saved_range and saved_range >= 1 and saved_range <= 96 then S.range = math.floor(saved_range) end
 local ov = { bm = nil, roll = nil, w = 0, h = 0 }
@@ -611,6 +612,7 @@ local function write_curve(take, note, events, label, lead)
                 end
             end
         end
+        if S.glide_writing then jump = nil end          -- Glide: no jump back to neutral, the last pitch stays
         if jump and (jump > lim or jump <= (events[#events].ppq or 0)) then jump = nil end
     end
     S.t_ins0 = (reaper.time_precise() - tp) * 1000; tp = reaper.time_precise()
@@ -1401,16 +1403,33 @@ end
 -- ---------- Glide: the first note glides to the pitch where the next note starts ----------
 -- The line runs over the first note (start spot anchored at the note start, end spot at the note end, moving up and down; it clicks onto the pitch where
 -- the next note starts). It is written on the first note's own channel, relative to that note's pitch; the last value then holds (the usual tail).
+-- A note starts neutral. If the channel still holds a pitch from an earlier note (no bend of its own at the note start), that pitch has leaked in.
+local function leaked_start(ev, s)
+    if math.abs(C.value_at(ev, s) - 8192) <= 8 then return false end
+    for _, e in ipairs(ev) do
+        if e.ppq >= s - 1 and e.ppq <= s then return false end
+        if e.ppq > s then break end
+    end
+    return true
+end
 local function glide_item(take, A, B)
     C.RANGE = S.range
     local ev = cache.ev[A.ch] or {}
     -- the glide runs over the note: the start spot sits at the note start (anchored), the end spot at the note end (up/down only)
-    local sv = C.value_at(ev, A.s)
-    local gv = C.value_at(ev, math.max(A.s, math.ceil(A.e) - 1))
+    local gx = math.max(math.ceil(A.e), B.s)
+    local sv = leaked_start(ev, A.s) and 8192 or C.value_at(ev, A.s)          -- a note starts neutral
+    local gv = C.value_at(ev, math.max(A.s, gx - 1))
     local vB = C.value_at(cache.ev[B.ch] or {}, B.s)
     local absB = B.pitch + (vB - 8192) / 8192 * S.range
     local tv = math.max(0, math.min(16383, math.floor(8192 + (absB - A.pitch) / S.range * 8192 + 0.5)))
-    return { note = A, B = B, sx = A.s, sv = math.floor(sv + 0.5), gx = math.max(math.ceil(A.e), B.s), gv = math.floor(gv + 0.5), tx = B.s, tv = tv, bd = 0 }
+    -- a glide that is already written keeps its shape: the bend is how far the curve sits from the straight line at 2/3 of the way
+    local bd = 0
+    if gx - A.s > 4 then
+        local u = 2 / 3
+        bd = C.value_at(ev, A.s + (gx - 1 - A.s) * u) - (sv + (gv - sv) * u)
+        if math.abs(bd) < 40 then bd = 0 end
+    end
+    return { note = A, B = B, sx = A.s, sv = math.floor(sv + 0.5), gx = gx, gv = math.floor(gv + 0.5), tx = B.s, tv = tv, bd = math.floor(bd + 0.5) }
 end
 -- the selected notes in glide order (Glide works on several: every note is a note to glide to and a note to glide from).
 -- S.glide_order "pitch": by start time, notes that start together (within min_ticks) by pitch, low to high.
@@ -1597,8 +1616,22 @@ local function glide_trial(take)
     G.snap = G.snap or take_snapshot(take)
     G.written = false
     local any = false
+    do          -- every note of the glide starts at 0: a pitch left on the channel by an earlier note is reset just before the note-on
+        refresh_cache(take)
+        local done, any_reset = {}, false
+        local function reset(n)
+            if not n or done[n.s .. ":" .. n.pitch] or n.s <= 0 then return end
+            done[n.s .. ":" .. n.pitch] = true
+            if leaked_start(cache.ev[n.ch] or {}, n.s) then
+                reaper.MIDI_InsertCC(take, false, false, n.s - 1, 0xE0, n.ch, 0, 64, true)
+                any_reset = true
+            end
+        end
+        for _, it in ipairs(G.items) do reset(it.note); reset(it.B) end
+        if any_reset then reaper.MIDI_Sort(take); refresh_cache(take) end
+    end
     local hold_was = S.hold_on
-    S.hold_on = false          -- Glide has no release time: back to neutral right after the glide has arrived
+    S.hold_on = false; S.glide_writing = true          -- Glide has no release time and no jump back to neutral: the glide stays on its last pitch
     for _, it in ipairs(G.items) do
         if it.touched then
             refresh_cache(take)
@@ -1606,11 +1639,11 @@ local function glide_trial(take)
             local events = glide_events(it)
             local out = n and limited(take, n, events, { it.sx, it.gx + 1 }, true, 0)          -- no blend at the ends: the glide must arrive exactly
             local ch = out and write_curve(take, n, out, "glide (waiting)", false)
-            if not ch then S.hold_on = hold_was; S.status = S.lim_note or "glide: nothing to write"; return false end
+            if not ch then S.hold_on = hold_was; S.glide_writing = false; S.status = S.lim_note or "glide: nothing to write"; return false end
             any = true
         end
     end
-    S.hold_on = hold_was
+    S.hold_on = hold_was; S.glide_writing = false
     G.written = any
     written = nil
     local _, h = reaper.MIDI_GetHash(take, false, "")
@@ -2768,8 +2801,10 @@ local function gui()
                 reaper.ImGui_SameLine(ctx)
                 if reaper.ImGui_RadioButton(ctx, "Reset to Flat", S.tool == 2) then S.tool = 2 end
                 reaper.ImGui_SameLine(ctx)
-                if reaper.ImGui_RadioButton(ctx, "Vibrato", S.tool == 3) then S.tool = 3 end
-                reaper.ImGui_SameLine(ctx)
+                if S.show_vibrato then
+                    if reaper.ImGui_RadioButton(ctx, "Vibrato", S.tool == 3) then S.tool = 3 end
+                    reaper.ImGui_SameLine(ctx)
+                elseif S.tool == 3 then S.tool = 1 end
                 if reaper.ImGui_RadioButton(ctx, "Points", S.tool == 4) then S.tool = 4 end
                 reaper.ImGui_SameLine(ctx)
                 if reaper.ImGui_RadioButton(ctx, "Glide", S.tool == 6) then S.tool = 6 end
@@ -2826,6 +2861,8 @@ local function gui()
                 reaper.ImGui_Text(ctx, "What is shown")
                 local _, sh = reaper.ImGui_Checkbox(ctx, "Show all curves (faint)", S.show); S.show = sh
                 local _, ss = reaper.ImGui_Checkbox(ctx, "Yellow line for the selected notes", S.show_sel); S.show_sel = ss
+                local _, sv = reaper.ImGui_Checkbox(ctx, "Show the Vibrato tool", S.show_vibrato)
+                if sv ~= S.show_vibrato then S.show_vibrato = sv; reaper.SetExtState("MPEcreator", "show_vibrato", sv and "1" or "0", true) end
                 if reaper.ImGui_Button(ctx, "Clear curve") then written = nil end
                 reaper.ImGui_Separator(ctx)
                 reaper.ImGui_Text(ctx, "Behaviour")
@@ -2845,7 +2882,7 @@ local function gui()
                 local _, ho = reaper.ImGui_Checkbox(ctx, "Back to neutral after the release", S.hold_on); S.hold_on = ho
                 if S.hold_on then
                     local _, hs = reaper.ImGui_SliderDouble(ctx, "Release time (s)", S.hold_s, 0.2, 8, "%.1f"); S.hold_s = hs
-                    reaper.ImGui_TextDisabled(ctx, "Not used by Glide: a glide goes back to neutral right after it has arrived.")
+                    reaper.ImGui_TextDisabled(ctx, "Not used by Glide: a glide stays on the pitch it arrived at.")
                 end
                 local _, mt = reaper.ImGui_SliderInt(ctx, "Min ticks", S.min_ticks, 1, 60); S.min_ticks = mt
                 reaper.ImGui_Separator(ctx)
@@ -2883,6 +2920,6 @@ local function main()
 end
 reaper.atexit(remove_overlay)
 if MPECREATOR_TEST then MPECREATOR_TEST.written = function() return written end; MPECREATOR_TEST.sel = function() return sel_cache.list end
-    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
+    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.glide = function() return glide, glide_draw end; MPECREATOR_TEST.show_vibrato = function(v) S.show_vibrato = v end
     MPECREATOR_TEST.roundtrip = function(ctl) return dec_ctl(enc_ctl(ctl)) end; MPECREATOR_TEST.activate = function(take, note) activate(take, note) return active.ctl end end   -- for tests/mock_reaper.lua only
 main()

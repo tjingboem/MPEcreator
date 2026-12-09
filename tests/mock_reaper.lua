@@ -133,6 +133,7 @@ local function ccs_on(ch) local o = {} for _, c in ipairs(W.ccs) do if c.msg == 
 
 -- a note: pitch 60, 0..960 ticks, channel 1 (index 0)
 W.notes = { { s = 0, e = 960, ch = 0, pitch = 60, sel = false }, { s = 1000, e = 1500, ch = 0, pitch = 64, sel = false } }
+MPECREATOR_TEST.show_vibrato(true)
 step(2)
 
 -- FREEHAND: tool 1, press on the note, draw a ramp up, release
@@ -1481,6 +1482,23 @@ local ax2, ay2 = px(i1.sx + (i1.gx - i1.sx) * u), yv(glide_check_value and 0 or 
 mouse(ax2, ay2, SHIFTWIN); step(); mouse(ax2, ay2, 0); step(8)
 local g2 = MPECREATOR_TEST.glide()
 check(g2 and g2.items[1].bd == 0, "a click on the arrow makes the glide straight again")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+want_tool = 1; step(8)
+end
+
+do
+-- (41) Glide: a pitch left on a channel by an earlier note is reset just before the note-on of every note of the glide
+MPECREATOR_TEST.write_now(true)
+W.ccs = { { ppq = 50, msg = 0xE0, ch = 2, m2 = 0, m3 = 90 } }
+W.notes = { { s = 0, e = 100, ch = 2, pitch = 55, sel = false }, { s = 200, e = 600, ch = 1, pitch = 60, sel = true }, { s = 700, e = 1000, ch = 2, pitch = 64, sel = true } }
+want_tool = 6; step(8)
+local _, gl = MPECREATOR_TEST.glide()
+local gd = gl and gl[2] or gl and gl[1]
+check(gl and gl[1] and gl[1].B.pitch == 64, "the glide goes to the note on channel 3")
+MPECREATOR_TEST.glide_all(); step(8)
+local reset
+for _, c in ipairs(ccs_on(2)) do if c.ppq == 699 and c.m2 == 0 and c.m3 == 64 then reset = true end end
+check(reset, "the target note starts neutral: a reset just before its note-on")
 reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
 want_tool = 1; step(8)
 end
