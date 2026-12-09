@@ -1235,12 +1235,29 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
     if pts and #pts > 1 then
         for i = 2, #pts do thick(ov.bm, pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, 0xFF40FF70) end
     end
-    local function yellow(c)
+    local function yellow(c, dashed)
         local base = mapper.y(c.note.pitch)
         local px, py
+        local run = 0                                   -- along the line, for the dashes
         for _, e in ipairs(c.events) do
             local x, y = mapper.x(e.ppq), C.y_from_value(e.value, base, mapper.view.rowHeight)
-            if px then thick(ov.bm, px, py, x, y, 0xFFFFD040) end
+            if px then
+                if not dashed then
+                    thick(ov.bm, px, py, x, y, 0xFFFFD040)
+                else          -- the old curve while a new one is shown: 8 px on, 6 px off
+                    local len = math.sqrt((x - px) ^ 2 + (y - py) ^ 2)
+                    local pos = 0
+                    while pos < len do
+                        local ph = run % 14
+                        local step = math.min(len - pos, ph < 8 and 8 - ph or 14 - ph)
+                        if ph < 8 then
+                            reaper.JS_LICE_Line(ov.bm, px + (x - px) * pos / len, py + (y - py) * pos / len, px + (x - px) * (pos + step) / len, py + (y - py) * (pos + step) / len, 0xFFFFD040, 0.8, "COPY", true)
+                        end
+                        pos = pos + step
+                        run = run + step
+                    end
+                end
+            end
             px, py = x, y
         end
     end
@@ -1254,7 +1271,10 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
         reaper.JS_LICE_FillRect(ov.bm, x - 6, y - 6, 2, 13, 0xFFFFFFFF, 1, "COPY")
         reaper.JS_LICE_FillRect(ov.bm, x + 5, y - 6, 2, 13, 0xFFFFFFFF, 1, "COPY")
     end
-    for _, c in ipairs(selcurves or {}) do yellow(c) end
+    for _, c in ipairs(selcurves or {}) do
+        -- the curve that is written now is dashed while a preview of the same note is shown (so the two do not look like one)
+        yellow(c, curve and curve.note and c.note.s == curve.note.s and c.note.pitch == curve.note.pitch)
+    end
     if curve then yellow(curve) end
     if handles then
         for _, h in ipairs(handles.ctl) do
