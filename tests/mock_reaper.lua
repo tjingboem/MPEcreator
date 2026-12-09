@@ -1371,21 +1371,21 @@ for _, second in ipairs({ 800, 400, 300 }) do
     want_tool = 6; step(8)
     local _, gl = MPECREATOR_TEST.glide()
     local gd = gl and gl[1]
-    check(gd and gd.sx == 0 and gd.gx == 400 and gd.tx == second and gd.tv > 8192 + 600, "next note at " .. second .. ": start spot at the note start, end spot at the note end, ring at the next start")
+    check(gd and gd.sx == 0 and gd.gx == math.max(400, second) and gd.tx == second and gd.tv > 8192 + 600, "next note at " .. second .. ": start spot at the note start, end spot at the note end, ring at the next start")
     local base = py(60)
     local function yv(v) return base - (v - 8192) / 8192 * 48 * ROWH end
     mouse(px(gd.gx), yv(gd.gv), SHIFTWIN); step(); mouse(px(gd.gx + 80), yv(gd.gv) - 8, SHIFTWIN); step(); mouse(px(gd.gx + 80), yv(gd.gv) - 16, SHIFTWIN); step()
     mouse(px(gd.gx + 80), yv(gd.gv) - 16, 0); step(8)
     local g1 = MPECREATOR_TEST.glide()
     local i1 = g1 and g1.items[1]
-    check(i1 and i1.gx == 400 and i1.gv > 8192 + 100 and i1.gv ~= i1.tv and g1.written, "dragging moves the end spot up, not sideways (" .. tostring(i1 and i1.gv) .. ")")
+    check(i1 and i1.gx == math.max(400, second) and i1.gv > 8192 + 100 and i1.gv ~= i1.tv and g1.written, "dragging moves the end spot up, not sideways (" .. tostring(i1 and i1.gv) .. ")")
     mouse(px(i1.gx), yv(i1.gv), SHIFTWIN); step(); mouse(px(i1.gx), yv(i1.gv), 0); step(8)
     local g2 = MPECREATOR_TEST.glide()
     local i2 = g2 and g2.items[1]
     check(i2 and i2.gv == i2.tv, "a click puts the end spot on the next note's pitch")
     local at_end
-    for _, c in ipairs(ccs_on(1)) do if c.ppq == 400 then at_end = c.m2 | (c.m3 << 7) end end
-    check(at_end and math.abs(at_end - i2.tv) < 5, "channel 1 reaches the next note's pitch at the end of its own note (" .. tostring(at_end) .. " vs " .. i2.tv .. ")")
+    for _, c in ipairs(ccs_on(1)) do if c.ppq == math.max(400, second) then at_end = c.m2 | (c.m3 << 7) end end
+    check(at_end and math.abs(at_end - i2.tv) < 5, "channel 1 reaches the next note's pitch at the end of its line, at the next note's start when there is a gap (" .. tostring(at_end) .. " vs " .. i2.tv .. ")")
     reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
     check(MPECREATOR_TEST.glide() == nil and first_nonneutral() == nil, "Cancel takes the glide back")
 end

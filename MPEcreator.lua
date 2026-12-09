@@ -1398,7 +1398,7 @@ local function glide_item(take, A, B)
     local vB = C.value_at(cache.ev[B.ch] or {}, B.s)
     local absB = B.pitch + (vB - 8192) / 8192 * S.range
     local tv = math.max(0, math.min(16383, math.floor(8192 + (absB - A.pitch) / S.range * 8192 + 0.5)))
-    return { note = A, B = B, sx = A.s, sv = math.floor(sv + 0.5), gx = math.ceil(A.e), gv = math.floor(gv + 0.5), tx = B.s, tv = tv }
+    return { note = A, B = B, sx = A.s, sv = math.floor(sv + 0.5), gx = math.max(math.ceil(A.e), B.s), gv = math.floor(gv + 0.5), tx = B.s, tv = tv }
 end
 -- the selected notes in glide order (Glide works on several: every note is a note to glide to and a note to glide from).
 -- S.glide_order "pitch": by start time, notes that start together (within min_ticks) by pitch, low to high.

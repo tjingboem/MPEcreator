@@ -130,7 +130,7 @@ The fifth tool, **Glide**, makes a note glide to the pitch where the next note s
 1. Select the first note with Shift+Win click and choose **Glide** in the Tools tab.
 2. A **red line** appears over the note (with a **>** in its middle that shows the direction of the glide, from the start of the note to its end), with red spots:
    - the **start spot**, at the start of the note, is anchored (it stays at the note's own pitch);
-   - the **end spot**, at the end of the note, moves **up and down** only;
+   - the **end spot**, at the end of the note, moves **up and down** only. When there is a **gap** before the next note, the line runs on over the gap and the end spot sits at the start of the next note (the pitch bends are written there; only the release time after the note's end is heard of that stretch, so for a longer audible glide let the first note reach the next one);
    - the **ring** marks the pitch where the next note starts.
 3. **Drag the end spot** up or down. Near the ring's pitch it **clicks** onto it. A plain **click** on the end spot puts it on the ring's pitch at once.
 4. When you let go, the line is written to the pitch bends of the first note's channel (relative to that note's own pitch) and shown green. After the end of the note the last pitch holds, as with every curve (the Hold setting). **Apply** makes it final and **Cancel** takes it back.
