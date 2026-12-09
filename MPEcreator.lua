@@ -18,6 +18,16 @@ if not reaper.JS_Window_FindChildByID or not reaper.ImGui_CreateContext then
     return
 end
 
+-- count the undo steps this script creates (REAPER keeps them all in memory; a long session with many strokes and trial writes slows it down)
+local undo_count, undo_last = 0, ""
+do
+    local orig = reaper.Undo_EndBlock2
+    reaper.Undo_EndBlock2 = function(proj, label, flags)
+        undo_count = undo_count + 1
+        undo_last = label or ""
+        return orig(proj, label, flags)
+    end
+end
 local ctx = reaper.ImGui_CreateContext("MPEcreator")
 local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false, smooth_amt = 0, keep_channels = false, hold_on = true, hold_s = 2.0, vib_step = 0.4, show_box = true, write_now = false, show_sel = true, snap = true, snap_r = 10,
            vib = { depth = C.VIB_DEFAULT.depth, rate = C.VIB_DEFAULT.rate, start = C.VIB_DEFAULT.start, ramp = C.VIB_DEFAULT.ramp } }   -- tool 1 Freehand, 2 Flat, 3 Vibrato, 4 Smooth   -- mod 1 = Ctrl+Alt, 2 = Win, 3 = Shift+Win
@@ -2272,6 +2282,7 @@ local function gui()
                 reaper.ImGui_Text(ctx, string.format("mouse/key state: %d (1 left, 4 ctrl, 8 shift, 16 alt, 32 win)", S.keys or 0))
                 reaper.ImGui_Text(ctx, string.format("editor time base: %s (%s)", tostring(S.tb), S.tb and (C.beats({ timebase = S.tb }) and "beats" or "seconds") or "?"))
                 reaper.ImGui_Text(ctx, string.format("last write %.0f ms; preview refresh %.0f ms; vibrato preview %.0f ms (%d CC events in the take)\nwrite parts: delete %.0f, find reset %.0f, insert %.0f, sort %.0f, shapes %.0f ms", S.t_write or 0, S.t_cache or 0, S.t_prev or 0, S.n_events or 0, S.t_del or 0, S.t_ins0 or 0, S.t_ins or 0, S.t_sort or 0, S.t_shape or 0))
+                reaper.ImGui_Text(ctx, string.format("Undo steps made by MPEcreator since the script started: %d (last: %s)", undo_count, undo_last))
                 reaper.ImGui_EndTabItem(ctx)
             end
             reaper.ImGui_EndTabBar(ctx)
