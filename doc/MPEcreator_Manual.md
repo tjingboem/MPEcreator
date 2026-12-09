@@ -143,7 +143,9 @@ In Glide mode there are **no yellow lines** either (the glide is the red line; t
 
 **Glide!** The button next to Assign channels makes all the connections at once: every selected note except the last gets its glide, with its end spot on the pitch where the next selected note starts (as if you had clicked every end spot). The glides are written and shown as a preview, waiting for **Apply** (or **Cancel**). You can still drag any end spot afterwards. The usual order for many notes: select them, press **Assign channels**, press **Glide!**, press **Apply**.
 
-The glide replaces the bends of the first note. It is a straight line for now; Bezier handles to shape it are planned. The "next note" is the next note in time after the selected one, on any channel.
+**Bending a glide.** The **arrow** at 2/3 of the red line is a handle. Drag it **up or down** and the line becomes a curve: up makes the glide fast at first and slow at the end, down makes it slow at first and fast at the end (go far enough and it overshoots the target and comes back). Near the straight line the handle clicks onto it, and a plain click on the arrow makes the line straight again. The curve is written as several pitch bends when you let go, and waits for Apply or Cancel like the rest. The bend stays when you move the end spot.
+
+The glide replaces the bends of the first note. Presets for the curve (and more handles) are planned. The "next note" is the next note in time after the selected one, on any channel.
 
 ### Import a curve from ReaCat or ReaNvelopes
 

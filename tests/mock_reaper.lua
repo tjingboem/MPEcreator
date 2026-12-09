@@ -1458,5 +1458,32 @@ check(MPECREATOR_TEST.glide() == nil and val_at(1, 400) ~= nil, "Apply keeps the
 want_tool = 1; step(8)
 end
 
+do
+-- (40) Glide bend: the arrow at 2/3 of the line is a handle; dragging it up bends the glide, a click makes it straight again
+MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 0, e = 400, ch = 1, pitch = 60, sel = true }, { s = 500, e = 900, ch = 2, pitch = 67, sel = false } }
+want_tool = 6; step(8)
+local _, gl = MPECREATOR_TEST.glide()
+local gd = gl and gl[1]
+local base = py(60)
+local function yv(v) return base - (v - 8192) / 8192 * 48 * ROWH end
+local u = 2 / 3
+local ax = px(gd.sx + (gd.gx - gd.sx) * u)
+local ay = yv(gd.sv + (gd.gv - gd.sv) * u)
+mouse(ax, ay, SHIFTWIN); step(); mouse(ax, ay - 10, SHIFTWIN); step(); mouse(ax, ay - 30, SHIFTWIN); step()
+mouse(ax, ay - 30, 0); step(8)
+local g1 = MPECREATOR_TEST.glide()
+local i1 = g1 and g1.items[1]
+check(i1 and i1.bd > 100 and g1.written, "dragging the arrow up bends the glide (" .. tostring(i1 and i1.bd) .. ")")
+check(#ccs_on(1) > 4, "a bent glide is written as several bends (" .. #ccs_on(1) .. ")")
+local ax2, ay2 = px(i1.sx + (i1.gx - i1.sx) * u), yv(glide_check_value and 0 or (i1.sv + (i1.gv - i1.sv) * u + i1.bd))
+mouse(ax2, ay2, SHIFTWIN); step(); mouse(ax2, ay2, 0); step(8)
+local g2 = MPECREATOR_TEST.glide()
+check(g2 and g2.items[1].bd == 0, "a click on the arrow makes the glide straight again")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+want_tool = 1; step(8)
+end
+
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

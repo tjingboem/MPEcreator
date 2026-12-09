@@ -66,3 +66,4 @@ Glide now handles several selected notes: `glide_notes` (selection in time order
 Glide! button (`glide_req`): sets every item `touched` with `gv = tv`, one `glide_trial`, then `refresh_cache` so the same frame's validity check (hash) does not drop it. Mock test (39). The mock's `MIDI_Sort` now orders equal ticks by channel and value so hashes are stable.
 
 10 Dec: `S.glide_order` ("pitch" default / "sequence", ExtState glide_order): `glide_notes` keeps `sel_seq`, the selection order across frames; pitch mode sorts notes that start within `min_ticks` by pitch. Red line thinner (2 px), one white chevron, start spot radius 2.
+Glide bend: item field `bd` (bend units, largest at u = 2/3 = GLIDE_U); `glide_value`, `glide_events` (16 samples when bd ~= 0); the arrow is the handle (`glide_press` kind "bend", click resets). Mock test (40).
