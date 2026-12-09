@@ -1475,7 +1475,7 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
     if curve then yellow(curve) end
     if handles then
         for _, h in ipairs(handles.ctl) do
-            local x, y = math.floor(mapper.x(handles.note.s + h.f * (handles.note.e - handles.note.s))), math.floor(C.y_from_value(h.value, mapper.y(handles.note.pitch), mapper.view.rowHeight))
+            local x, y = math.floor(mapper.x(handles.lo + h.f * (handles.hi - handles.lo))), math.floor(C.y_from_value(h.value, mapper.y(handles.note.pitch), mapper.view.rowHeight))
             reaper.JS_LICE_FillRect(ov.bm, x - 5, y - 5, 11, 11, 0xFF000000, 1, "COPY")
             reaper.JS_LICE_FillRect(ov.bm, x - 4, y - 4, 9, 9, 0xFFFFFFFF, 1, "COPY")
         end
@@ -1590,39 +1590,46 @@ local function refind(take, note)
         if n and n.s == note.s and n.pitch == note.pitch then return n end
     end
 end
-local function activate(take, note)
+-- The handles cover the white box (the universe of the edits): lo..hi, by default the note; the stored handles are only for the whole note.
+local function activate(take, note, lo, hi)
     refresh_cache(take)
-    local mem = pers_load(take).ctl[ctl_key(take, note)]
+    lo, hi = lo or note.s, hi or note.e
+    local whole = lo == note.s and hi == note.e
+    local mem = whole and pers_load(take).ctl[ctl_key(take, note)] or nil
     local ctl
     if mem and mem.hash == hashstr(C.serialize(note_bends(take, note, note.ch))) then
         ctl = C.copy_ctl(mem.ctl)
     else
-        ctl = C.ctl_from_curve(C.curve_points(cache.ev[note.ch] or {}, note.s, note.e, 0), note.s, note.e)
+        ctl = C.ctl_from_curve(C.curve_points(cache.ev[note.ch] or {}, lo, hi, 0), lo, hi)
     end
-    active = { take = take, note = note, ctl = ctl }
+    active = { take = take, note = note, ctl = ctl, lo = lo, hi = hi }
 end
 local function ctl_events(note, ctl)
-    return C.bends_to_events(C.ctl_sample(ctl, not S.straight, 16), note.s, note.e, 4, 15)
+    return C.bends_to_events(C.ctl_sample(ctl, not S.straight, 16), active.lo, active.hi, 4, 15)
 end
 local function handle_xy(mapper, note, h)
-    return mapper.x(note.s + h.f * (note.e - note.s)), C.y_from_value(h.value, mapper.y(note.pitch), mapper.view.rowHeight)
+    return mapper.x(active.lo + h.f * (active.hi - active.lo)), C.y_from_value(h.value, mapper.y(note.pitch), mapper.view.rowHeight)
 end
-local function f_at(mapper, note, x) return (mapper.ppq(x) - note.s) / (note.e - note.s) end
+local function f_at(mapper, note, x) return (mapper.ppq(x) - active.lo) / (active.hi - active.lo) end
 
 local function commit_ctl(take)
     local n = refind(take, active.note)
     if not n then S.status = "note not found"; return end
-    local events = limited(take, n, ctl_events(n, active.ctl), active.drawn)
+    local events          -- the white box is the universe of the edit: handles over a stretch only change that stretch
+    if active.drawn or (active.lo == n.s and active.hi == n.e) then events = limited(take, n, ctl_events(n, active.ctl), active.drawn)
+    else events = limited(take, n, ctl_events(n, active.ctl), { active.lo, active.hi }, true) end
     if not events then S.status = S.lim_note or "nothing to change here"; return end
     local ch = write_curve(take, n, events, "smooth curve")
     if not ch then S.status = "refused: no free member channel (2-16) left in this take"; return end
     written = { note = n, events = written_events(take, n, ch, events[1] and events[1].ppq), t = reaper.time_precise(), hash = cache.hash }
     local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
-    pers_set(take, "ctl", ctl_key(take, n), { ctl = C.copy_ctl(active.ctl), hash = hashstr(C.serialize(note_bends(take, moved, ch))) })
+    if active.lo == n.s and active.hi == n.e then
+        pers_set(take, "ctl", ctl_key(take, n), { ctl = C.copy_ctl(active.ctl), hash = hashstr(C.serialize(note_bends(take, moved, ch))) })
+    end
     local old = n.ch
     n.ch = ch
     active.note = n
-    if time_range(take, n) or (S.bypass and active.drawn) then pers_set(take, "ctl", ctl_key(take, n), nil); activate(take, n) end   -- only part was changed: rebuild the handles from the MIDI
+    if time_range(take, n) or (S.bypass and active.drawn) then pers_set(take, "ctl", ctl_key(take, n), nil); activate(take, n, active.lo, active.hi) end   -- only part was changed: rebuild the handles from the MIDI
     S.status = string.format("smooth: %d handles, %d bends; channel %d -> %d%s", #active.ctl, #events, old + 1, ch + 1, ch ~= old and " (moved)" or "")
 end
 
@@ -1696,7 +1703,8 @@ local function smooth_drag(st, mapper, rx, ry)
     else
         return nil
     end
-    return { note = n, events = limited(st.take, n, ctl_events(n, ctl)) or {} }
+    if active.lo == n.s and active.hi == n.e then return { note = n, events = limited(st.take, n, ctl_events(n, ctl)) or {} } end
+    return { note = n, events = limited(st.take, n, ctl_events(n, ctl), { active.lo, active.hi }, true) or {} }
 end
 
 local function smooth_release(st, mapper)
@@ -1705,10 +1713,10 @@ local function smooth_release(st, mapper)
     if sk.kind == "draw" then
         if #sk.pts >= 4 and (math.abs(sk.pts[#sk.pts].x - sk.x0) > 6 or math.abs(sk.pts[#sk.pts].y - sk.y0) > 6) then
             local n = active.note
-            local bends = C.stroke_to_bends(sk.pts, mapper.x(n.s), mapper.x(n.e), mapper.y(n.pitch), mapper.view.rowHeight)
+            local bends = C.stroke_to_bends(sk.pts, mapper.x(active.lo), mapper.x(active.hi), mapper.y(n.pitch), mapper.view.rowHeight)
             local pts = {}
-            for i, b in ipairs(bends) do pts[i] = { ppq = n.s + b.f * (n.e - n.s), value = b.value } end
-            active.ctl = C.ctl_from_curve(pts, n.s, n.e, 12)
+            for i, b in ipairs(bends) do pts[i] = { ppq = active.lo + b.f * (active.hi - active.lo), value = b.value } end
+            active.ctl = C.ctl_from_curve(pts, active.lo, active.hi, 12)
             local x1, x2 = math.huge, -math.huge
             for _, p in ipairs(sk.pts) do x1 = math.min(x1, p.x); x2 = math.max(x2, p.x) end
             active.drawn = { mapper.ppq(x1), mapper.ppq(x2) }
@@ -1764,6 +1772,18 @@ local function frame()
     if tg and not toggle_was then S.show_box = not S.show_box end
     toggle_was = tg
     local cur_box = S.show_box and get_box(st.take) or nil
+    if S.tool == 4 and S.enabled and cur_box and not stroke and not cur_box.flat then
+        local same_note = active and active.take == st.take and active.note.s == cur_box.note.s and active.note.pitch == cur_box.note.pitch
+        local same_range = same_note and active.lo == cur_box.lo and active.hi == cur_box.hi
+        -- Smooth mode: the curve inside the box of the selected note turns into handles at once (a note picked by hand with a click stays)
+        local just_switched = S.tool_prev ~= 4
+        if not same_range and (just_switched or not active or active.take ~= st.take or active.auto or same_note) then
+            activate(st.take, cur_box.note, cur_box.lo, cur_box.hi)
+            active.auto = true
+        end
+    end
+    S.tool_prev = S.tool
+
     do          -- is a raw Freehand stroke kept for the selected note?
         local key = tostring(cache.hash) .. ":" .. S.range
         local sn = sel_note(st.take)

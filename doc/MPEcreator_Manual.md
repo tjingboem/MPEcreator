@@ -124,6 +124,8 @@ Vibrato is added on top of the curve that the note already has. Making vibrato a
 
 ### Smooth
 
+**Switching to Smooth mode** turns the curve inside the white box of the selected note into handles at once, so you can start dragging them without a first click. The white box is the universe: the handles exist only inside it, from its start to its end (the first and last handle sit on the box edges), and an edit changes only that stretch. Make the box smaller first (Shift+Win+Ctrl on its handles) to work on one part. A note with an empty box has nothing to turn into handles; a click on a note still shows the handles of the whole note.
+
 Click a note to show its **handles**: white squares on the curve, at most 64. They are built from the bends the note already has. A note without a bend gets two handles, one at each end.
 
 - **Move a handle.** Drag it up and down for pitch, and left and right for time. The two end handles keep their place in time.

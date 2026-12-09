@@ -1247,5 +1247,41 @@ local bz2 = MPECREATOR_TEST.box()
 check(bz2 and bz2.At > bz1.At * 1.5 and #ccs_on(1) == c0, "Ctrl on the top handle gives the box more room above (" .. bz1.At .. " -> " .. tostring(bz2 and bz2.At) .. ")")
 end
 
+
+do
+-- (31) switching to Smooth mode turns the curve of the selected note into handles
+W.ccs = {}
+W.notes = { { s = 500, e = 1400, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; step(8)
+mouse(px(600), py(60), SHIFTWIN); step()
+for i = 1, 10 do mouse(px(600 + i * 60), py(60) - 25 * math.sin(i), SHIFTWIN); step() end
+mouse(px(1200), py(60), 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+want_tool = 4; step(8)
+local ac = MPECREATOR_TEST.active()
+check(ac ~= nil and #ac.ctl >= 2, "Smooth mode: the selected note's curve is handles at once (" .. tostring(ac and #ac.ctl) .. ")")
+want_tool = 1; step(8)
+end
+
+
+do
+-- (32) Smooth mode: the handles exist only inside the white box
+W.ccs = {}
+W.notes = { { s = 500, e = 1400, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; step(8)
+mouse(px(600), py(60), SHIFTWIN); step()
+for i = 1, 10 do mouse(px(600 + i * 60), py(60) - 25 * math.sin(i), SHIFTWIN); step() end
+mouse(px(1200), py(60), 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+mouse(px(700), py(60), SHIFTWIN | 4); step()
+for i = 1, 6 do mouse(px(700 + i * 50), py(60), SHIFTWIN | 4); step() end
+mouse(px(1000), py(60), 0); step(8)
+local sb = MPECREATOR_TEST.box()
+want_tool = 4; step(8)
+local sa = MPECREATOR_TEST.active()
+check(sa and sa.lo == sb.lo and sa.hi == sb.hi and sb.hi - sb.lo < 500, "Smooth mode: the handles cover the box only (" .. tostring(sa and sa.lo) .. ".." .. tostring(sa and sa.hi) .. ")")
+want_tool = 1; step(8)
+end
+
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)
