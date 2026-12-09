@@ -976,5 +976,20 @@ local second = MPECREATOR_TEST.box()
 check(maxdev() > 400 and val_at_tick(600) > 8192 + 200, "a stroke starting at the note start draws a curve (maxdev " .. maxdev() .. ")")
 check(first and second and first.lo == second.lo, "...and the box did not move (" .. tostring(first and first.lo) .. " / " .. tostring(second and second.lo) .. ")")
 
+
+-- (25) the Smooth button next to Flat (top left of the roll) smooths the box content
+W.ccs = {}
+W.notes = { { s = 0, e = 900, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_smooth = 0; want_limit = false; step(8)
+mouse(px(300), py(60), SHIFTWIN | 4); step(); mouse(px(300), py(60), 0); step()
+mouse(px(60), py(60), SHIFTWIN); step()
+for i = 1, 40 do mouse(px(60 + i * 20), py(60) - 30 * ((i % 2 == 0) and 1 or -1), SHIFTWIN); step() end
+mouse(px(860), py(60), 0); step(8)
+local rj0 = roughness()
+want_smooth = 80; step()
+mouse(LEFT + 80, TOP + 15, SHIFTWIN); step(); mouse(LEFT + 80, TOP + 15, 0); step(8)           -- on the Smooth button (x 50..110, y 4..26)
+check(roughness() < rj0 * 0.6, "pressing the Smooth button smooths the line (" .. rj0 .. " -> " .. roughness() .. ")")
+want_smooth = 0; step()
+
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

@@ -881,7 +881,7 @@ local function box_geom(mapper, b, P)
     return g
 end
 -- the buttons above the white box: Apply and Cancel while an edit waits, Flat always (pressed with the base gesture, like everything else)
-local BTN = { { "apply_box", "Apply", 52, true }, { "cancel_box", "Cancel", 56, true }, { "flat_box", "Flat", 40, false } }
+local BTN = { { "apply_box", "Apply", 52, true }, { "cancel_box", "Cancel", 56, true }, { "flat_box", "Flat", 40, false }, { "redo_raw", "Smooth", 60, false } }
 local function box_buttons(mapper, b, P, roll_w)
     local g = box_geom(mapper, b, P)
     local ytop = g.cm - g.hpx0 * g.kt
@@ -1588,7 +1588,7 @@ local function frame()
             if cur_box and not stroke then pend = nil; flat_box(st.take, cur_box) else S.status = "Flat: no box (select exactly one note)" end
         elseif cmd == "apply_box" then
             if pend and not stroke then apply_pend(st.take) else S.status = "Apply arrived, but no box edit is waiting (add a dot first)" end
-        elseif cmd == "redo_raw" then
+        elseif cmd == "redo_raw" or cmd == "smooth_box" then
             if not stroke then redo_raw(st.take) end
         elseif cmd == "cancel_box" then
             if pend then pend = nil; S.status = "box edit cancelled" else S.status = "Cancel arrived, but no box edit is waiting" end
@@ -1916,7 +1916,7 @@ local function gui()
         if reaper.ImGui_Button(ctx, "Flat") then reaper.SetExtState("MPEcreator", "cmd", "flat_box", false) end
         if reaper.ImGui_Button(ctx, "Back to the default box") then boxes = {} end
         if reaper.ImGui_CollapsingHeader(ctx, "Keys") then
-            reaper.ImGui_Text(ctx, "Shift+Win: draw / click (the tool's main action). Drag an edge of the white box: scale.\nShift+Ctrl+Win drag (every tool): make the box over a stretch of the note (a click = the default box). Freehand and Reset to Flat then work only inside it.\nShift+Alt+Win: the opposite (Freehand: smooth, Vibrato: weaker, Smooth: delete a handle).\nWin+Alt click: show or hide the box. Dots: press on the top or bottom line (not on the middle square) to add one and drag it; Shift+Alt+Win click removes it.\nRound handle in the middle of the box: drag = shift the content up/down and sideways (waits for Apply).\nApply, Cancel and Flat: the buttons at the top edge of the roll (Shift+Win click).")
+            reaper.ImGui_Text(ctx, "Shift+Win: draw / click (the tool's main action). Drag an edge of the white box: scale.\nShift+Ctrl+Win drag (every tool): make the box over a stretch of the note (a click = the default box). Freehand and Reset to Flat then work only inside it.\nShift+Alt+Win: the opposite (Freehand: smooth, Vibrato: weaker, Smooth: delete a handle).\nWin+Alt click: show or hide the box. Dots: press on the top or bottom line (not on the middle square) to add one and drag it; Shift+Alt+Win click removes it.\nRound handle in the middle of the box: drag = shift the content up/down and sideways (waits for Apply).\nApply, Cancel, Flat and Smooth: the buttons at the top edge of the roll (Shift+Win click).")
             if S.tool == 1 then reaper.ImGui_Text(ctx, "Freehand: Shift+Win drag draws. With Alt: smoothed.\nWith a box (Shift+Ctrl+Win drag): only what is inside the box is replaced.") end
             if S.tool == 2 then reaper.ImGui_Text(ctx, "Reset to Flat: Shift+Win click = flat. With a box (Shift+Ctrl+Win drag): flat only inside the box.") end
             if S.tool == 3 then reaper.ImGui_Text(ctx, "Vibrato: click = flat vibrato; drag = draw the depth envelope (height = depth).\nShift+Ctrl+Win drag = make the box; Shift+Alt+Win click = weaker.") end
@@ -1969,10 +1969,7 @@ local function gui()
         if reaper.ImGui_Button(ctx, "Clear curve") then written = nil end
         reaper.ImGui_Text(ctx, string.format("editor time base: %s (%s)", tostring(S.tb), S.tb and (C.beats({ timebase = S.tb }) and "beats" or "seconds") or "?"))
         reaper.ImGui_Text(ctx, string.format("last write %.0f ms; preview refresh %.0f ms; vibrato preview %.0f ms (%d CC events in the take)\nwrite parts: delete %.0f, find reset %.0f, insert %.0f, sort %.0f, shapes %.0f ms", S.t_write or 0, S.t_cache or 0, S.t_prev or 0, S.n_events or 0, S.t_del or 0, S.t_ins0 or 0, S.t_ins or 0, S.t_sort or 0, S.t_shape or 0))
-        reaper.ImGui_Text(ctx, "Shift+Ctrl+Win: draw, and only the stretch you draw over is replaced.")
-        if reaper.ImGui_Button(ctx, "Redo with the Smoothing slider") then reaper.SetExtState("MPEcreator", "cmd", "redo_raw", false) end
-        reaper.ImGui_SameLine(ctx)
-        reaper.ImGui_TextDisabled(ctx, S.raw_state or "")
+                reaper.ImGui_TextDisabled(ctx, S.raw_state or "")
         reaper.ImGui_Text(ctx, S.lim_note or "")
         reaper.ImGui_Text(ctx, S.status)
         reaper.ImGui_End(ctx)
