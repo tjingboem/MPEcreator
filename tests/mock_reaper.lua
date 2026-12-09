@@ -1369,29 +1369,47 @@ for _, second in ipairs({ 800, 400, 300 }) do
     W.ccs = {}
     W.notes = { { s = 0, e = 400, ch = 1, pitch = 60, sel = true }, { s = second, e = second + 400, ch = 2, pitch = 64, sel = false } }
     want_tool = 6; step(8)
-    local _, gd = MPECREATOR_TEST.glide()
+    local _, gl = MPECREATOR_TEST.glide()
+    local gd = gl and gl[1]
     check(gd and gd.sx == 0 and gd.gx == 400 and gd.tx == second and gd.tv > 8192 + 600, "next note at " .. second .. ": start spot at the note start, end spot at the note end, ring at the next start")
     local base = py(60)
     local function yv(v) return base - (v - 8192) / 8192 * 48 * ROWH end
-    -- a drag moves the end spot up and down only
     mouse(px(gd.gx), yv(gd.gv), SHIFTWIN); step(); mouse(px(gd.gx + 80), yv(gd.gv) - 8, SHIFTWIN); step(); mouse(px(gd.gx + 80), yv(gd.gv) - 16, SHIFTWIN); step()
     mouse(px(gd.gx + 80), yv(gd.gv) - 16, 0); step(8)
     local g1 = MPECREATOR_TEST.glide()
-    check(g1 and g1.gx == 400 and g1.gv > 8192 + 100 and g1.gv ~= g1.tv and g1.written, "dragging moves the end spot up, not sideways (" .. tostring(g1 and g1.gv) .. ")")
-    -- a click snaps it to the next note's pitch
-    mouse(px(g1.gx), yv(g1.gv), SHIFTWIN); step(); mouse(px(g1.gx), yv(g1.gv), 0); step(8)
+    local i1 = g1 and g1.items[1]
+    check(i1 and i1.gx == 400 and i1.gv > 8192 + 100 and i1.gv ~= i1.tv and g1.written, "dragging moves the end spot up, not sideways (" .. tostring(i1 and i1.gv) .. ")")
+    mouse(px(i1.gx), yv(i1.gv), SHIFTWIN); step(); mouse(px(i1.gx), yv(i1.gv), 0); step(8)
     local g2 = MPECREATOR_TEST.glide()
-    check(g2 and g2.gv == g2.tv, "a click puts the end spot on the next note's pitch")
-    local at_end, at_mid = nil, nil
-    for _, c in ipairs(ccs_on(1)) do
-        local v = c.m2 | (c.m3 << 7)
-        if c.ppq == 400 then at_end = v end
-        if c.ppq >= 190 and c.ppq <= 210 then at_mid = v end
-    end
-    check(at_end and math.abs(at_end - g2.tv) < 5, "channel 1 reaches the next note's pitch at the end of its own note (" .. tostring(at_end) .. " vs " .. g2.tv .. ")")
+    local i2 = g2 and g2.items[1]
+    check(i2 and i2.gv == i2.tv, "a click puts the end spot on the next note's pitch")
+    local at_end
+    for _, c in ipairs(ccs_on(1)) do if c.ppq == 400 then at_end = c.m2 | (c.m3 << 7) end end
+    check(at_end and math.abs(at_end - i2.tv) < 5, "channel 1 reaches the next note's pitch at the end of its own note (" .. tostring(at_end) .. " vs " .. i2.tv .. ")")
     reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
     check(MPECREATOR_TEST.glide() == nil and first_nonneutral() == nil, "Cancel takes the glide back")
 end
+want_tool = 1; step(8)
+end
+
+do
+-- (37) Glide with three selected notes: each glides to the next; only a spot you touch is written
+MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 0, e = 400, ch = 1, pitch = 60, sel = true }, { s = 500, e = 900, ch = 2, pitch = 64, sel = true }, { s = 1000, e = 1400, ch = 3, pitch = 59, sel = true } }
+want_tool = 6; step(8)
+local _, gl = MPECREATOR_TEST.glide()
+check(gl and #gl == 2 and gl[1].tx == 500 and gl[2].tx == 1000 and gl[2].tv < 8192, "three selected notes give two glides (the second goes down)")
+local base = py(60)
+local function yv2(pitch, v) return py(pitch) - (v - 8192) / 8192 * 48 * ROWH end
+local it2 = gl[2]
+mouse(px(it2.gx), yv2(64, it2.gv), SHIFTWIN); step(); mouse(px(it2.gx), yv2(64, it2.gv), 0); step(8)
+local g = MPECREATOR_TEST.glide()
+local c1, c2 = 0, 0
+for _, c in ipairs(ccs_on(1)) do if math.abs((c.m2 | (c.m3 << 7)) - 8192) > 100 then c1 = c1 + 1 end end
+for _, c in ipairs(ccs_on(2)) do if math.abs((c.m2 | (c.m3 << 7)) - 8192) > 100 then c2 = c2 + 1 end end
+check(g and g.written and c2 > 0 and c1 == 0, "only the touched glide is written (note 2: " .. c2 .. " bends, note 1: " .. c1 .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
 want_tool = 1; step(8)
 end
 

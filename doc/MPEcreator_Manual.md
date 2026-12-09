@@ -135,7 +135,9 @@ The fifth tool, **Glide**, makes a note glide to the pitch where the next note s
 3. **Drag the end spot** up or down. Near the ring's pitch it **clicks** onto it. A plain **click** on the end spot puts it on the ring's pitch at once.
 4. When you let go, the line is written to the pitch bends of the first note's channel (relative to that note's own pitch) and shown green. After the end of the note the last pitch holds, as with every curve (the Hold setting). **Apply** makes it final and **Cancel** takes it back.
 
-In Glide mode there are **no yellow lines** either (the glide is the red line; the yellow line belongs to the other system and returns when you choose another tool). There is **no white box** (it is hidden and its handles do not react); only the red spots, and Apply and Cancel while a glide waits. The glide replaces the bends of the first note. It is a straight line for now; Bezier handles to shape it are planned. The "next note" is the next note in time after the selected one, on any channel.
+In Glide mode there are **no yellow lines** either (the glide is the red line; the yellow line belongs to the other system and returns when you choose another tool). There is **no white box** (it is hidden and its handles do not react); only the red spots, and Apply and Cancel while a glide waits. **Several notes.** Every note is a note to glide to and a note to glide from. Select two or more notes (with REAPER's own selection: Ctrl+click more notes, or draw a rectangle around them) and each selected note gets its own red line that glides to the next selected note in time. Three notes give two glides. Only a glide whose end spot you touch is written; the others stay as they are. With one note selected it glides to the next note in time, whether that one is selected or not.
+
+The glide replaces the bends of the first note. It is a straight line for now; Bezier handles to shape it are planned. The "next note" is the next note in time after the selected one, on any channel.
 
 ### Import a curve from ReaCat or ReaNvelopes
 
