@@ -1503,5 +1503,36 @@ reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
 want_tool = 1; step(8)
 end
 
+do
+-- (42) Glide presets: a preset shapes every glide of the selected notes (written, waiting)
+MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 0, e = 400, ch = 1, pitch = 60, sel = true }, { s = 500, e = 900, ch = 2, pitch = 67, sel = true } , { s = 1000, e = 1400, ch = 3, pitch = 60, sel = true } }
+want_tool = 6; step(8)
+local function val_at(ch, ppq)
+    local a, b
+    for _, c in ipairs(ccs_on(ch)) do
+        if c.ppq <= ppq then a = c elseif not b then b = c end
+    end
+    if not a then return nil end
+    local va = a.m2 | (a.m3 << 7)
+    if not b then return va end
+    local vb = b.m2 | (b.m3 << 7)
+    return va + (vb - va) * (ppq - a.ppq) / (b.ppq - a.ppq)
+end
+MPECREATOR_TEST.preset("straight"); step(8)
+local straight = val_at(1, 350)
+MPECREATOR_TEST.preset("ease_in"); step(8)
+local slow = val_at(1, 350)
+MPECREATOR_TEST.preset("ease_out"); step(8)
+local fast = val_at(1, 350)
+check(straight and slow and fast and slow < straight and fast > straight, "presets: slow start is behind the straight line, slow end is ahead of it (" .. tostring(slow) .. " < " .. tostring(straight) .. " < " .. tostring(fast) .. ")")
+MPECREATOR_TEST.preset("s_curve"); step(8)
+local mid = val_at(1, 200)
+check(mid and straight and math.abs(mid - val_at(1, 200)) < 1 and #ccs_on(1) > 10, "the S-curve is written as several bends (" .. #ccs_on(1) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+want_tool = 1; step(8)
+end
+
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

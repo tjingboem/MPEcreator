@@ -145,7 +145,9 @@ In Glide mode there are **no yellow lines** either (the glide is the red line; t
 
 **Bending a glide.** The **arrow** at 2/3 of the red line is a handle. Drag it **up or down** and the line becomes a curve: up makes the glide fast at first and slow at the end, down makes it slow at first and fast at the end (go far enough and it overshoots the target and comes back). Near the straight line the handle clicks onto it (drag it there to make the glide straight). A plain **click on the arrow removes the glide**: the note goes flat again, and Apply or Cancel decides, like everything else. Glide! makes it again. The curve is written as several pitch bends when you let go, and waits for Apply or Cancel like the rest. The bend stays when you move the end spot.
 
-The glide replaces the bends of the first note. Presets for the curve (and more handles) are planned. The "next note" is the next note in time after the selected one, on any channel.
+**Presets.** In the Tools tab, under Glide, the buttons **Straight**, **Slow start**, **Slow end**, **S-curve** and **Reverse S** shape the glides of all the selected notes at once (a glide that is still flat first goes to the next note's pitch, like Glide!). They are written and wait for Apply or Cancel. After a preset you can still bend one glide with its arrow; the arrow then moves the curve from the preset's shape. When a written S-curve is read back later (you select the notes again), the arrow shows it as the nearest simple bend.
+
+The glide replaces the bends of the first note. A second handle is planned. The "next note" is the next note in time after the selected one, on any channel.
 
 ### Import a curve from ReaCat or ReaNvelopes
 

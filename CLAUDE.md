@@ -72,3 +72,4 @@ Vibrato tool hidden unless S.show_vibrato (ExtState show_vibrato, Settings tick)
 Glide writes no jump back to neutral: S.glide_writing (set in glide_trial) makes write_curve skip `jump`.
 Glide: `leaked_start(ev, s)`; `glide_trial` resets (8192 at s-1) the channel of every note A and B of the items when a pitch has leaked in; `glide_item` reads sv = 8192 for such a note. Mock test (41).
 A click on the glide arrow now removes the glide (sv = gv = 8192, bd = 0, written flat) instead of straightening it.
+Glide presets (`GLIDE_PRESETS`, `glide_set_preset`, request `glide_preset_req`): item fields `sc` (S-curve blend -1..1, smoothstep) and `bd`; buttons in the Glide Tools tab; mock test (42). A read-back item has sc = 0 (shown as the nearest parabola bend).

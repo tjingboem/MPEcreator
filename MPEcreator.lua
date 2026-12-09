@@ -24,6 +24,7 @@ local ReaCatRx = (function()
 end)()
 local assign_req = false
 local glide_req = false
+local glide_preset_req = nil          -- the name of a glide curve preset the Tools tab asked for
 local import_req = nil          -- a curve taken from ReaCat, waiting for the next frame (which knows the box)
 
 if not reaper.JS_Window_FindChildByID or not reaper.ImGui_CreateContext then
@@ -1595,12 +1596,28 @@ end
 
 -- the glide curve: the straight line plus a bend `bd` (bend units) that is largest at 2/3 of the way, where the arrow (the handle) sits
 local GLIDE_U = 2 / 3
+-- `sc` (-1..1) blends in an S-curve (smoothstep) and its reverse; `bd` is the bend on top of that, largest at the arrow
+local function glide_base(it, u)
+    local sm = u * u * (3 - 2 * u)
+    return it.sv + (it.gv - it.sv) * (u + (it.sc or 0) * (sm - u))
+end
 local function glide_value(it, u)
-    return it.sv + (it.gv - it.sv) * u + (it.bd or 0) * u * (1 - u) / (GLIDE_U * (1 - GLIDE_U))
+    return glide_base(it, u) + (it.bd or 0) * u * (1 - u) / (GLIDE_U * (1 - GLIDE_U))
+end
+-- presets: name -> { sc, bd as a fraction of the glide's pitch change }
+local GLIDE_PRESETS = {
+    straight = { sc = 0, f = 0 }, ease_in = { sc = 0, f = -1 / 4.5 }, ease_out = { sc = 0, f = 1 / 4.5 },
+    s_curve = { sc = 1, f = 0 }, s_reverse = { sc = -1, f = 0 },
+}
+local function glide_set_preset(it, name)
+    local p = GLIDE_PRESETS[name]
+    if not p then return end
+    it.sc = p.sc
+    it.bd = (it.gv - it.sv) * p.f
 end
 local function glide_events(it)
     local ev = { { ppq = it.sx, value = math.floor(it.sv + 0.5) } }
-    if (it.bd or 0) ~= 0 and it.gx - it.sx > 4 then
+    if ((it.bd or 0) ~= 0 or (it.sc or 0) ~= 0) and it.gx - it.sx > 4 then
         local n = 16
         for k = 1, n - 1 do
             local u = k / n
@@ -1888,7 +1905,7 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             return mapper.x(g.sx + (g.gx - g.sx) * u), C.y_from_value(glide_value(g, u), base, rh)
         end
         do          -- the line (a curve when it has a bend), thin: two pixels
-            local n = (g.bd or 0) ~= 0 and 24 or 1
+            local n = ((g.bd or 0) ~= 0 or (g.sc or 0) ~= 0) and 24 or 1
             local px, py = x1, y1
             for k = 1, n do
                 local qx, qy = cpt(k / n)
@@ -2260,6 +2277,28 @@ local function frame()
             end
         end
     end
+    if glide_preset_req then
+        local name = glide_preset_req
+        glide_preset_req = nil
+        if not stroke then
+            local gnotes = glide_notes(st.take)
+            local items, why
+            if glide then items = glide.items else items, why = glide_items(st.take, gnotes) end
+            if not items then S.status = why or "Glide preset: nothing to glide"
+            else
+                refresh_cache(st.take)
+                if not glide then glide = { items = items, key = glide_sig(gnotes), hash = cache.hash } end
+                for _, it in ipairs(items) do
+                    it.touched = true
+                    if math.abs(it.gv - it.sv) <= 8 then it.gv = it.tv end          -- a glide that is still flat goes to the next note first
+                    glide_set_preset(it, name)
+                end
+                local okg = glide_trial(st.take)
+                refresh_cache(st.take)
+                if okg then S.status = string.format("glide preset on %d glides, still waiting: Apply to finish, Cancel to take them back", #items) end
+            end
+        end
+    end
     if assign_req then
         assign_req = false
         if stroke then
@@ -2389,8 +2428,8 @@ local function frame()
                 C.RANGE = S.range
                 local base, rh = mapper.y(G.note.pitch), mapper.view.rowHeight
                 local line = G.sv + (G.gv - G.sv) * GLIDE_U
-                local bd = C.value_from_y(ryy, base, rh) - line
-                if math.abs(ryy - C.y_from_value(line, base, rh)) <= 6 then bd = 0 end          -- clicks onto the straight line
+                local bd = C.value_from_y(ryy, base, rh) - glide_base(G, GLIDE_U)
+                if math.abs(ryy - C.y_from_value(line, base, rh)) <= 6 then bd = 0; G.sc = 0 end          -- clicks onto the straight line
                 G.bd = math.max(-16383, math.min(16383, bd))
                 if math.abs(rxx - stroke.x0) > 3 or math.abs(ryy - stroke.y0) > 3 then stroke.moved = true end
                 S.status = string.format("glide bend: %+.2f semitones from the straight line", G.bd / 8192 * S.range)
@@ -2822,6 +2861,11 @@ local function gui()
                     if reaper.ImGui_Button(ctx, "Glide!") then glide_req = true end
                     reaper.ImGui_SameLine(ctx)
                     reaper.ImGui_TextDisabled(ctx, "(every selected note glides to the next one)")
+                    reaper.ImGui_Text(ctx, "Curve of all glides:")
+                    for _, pr in ipairs({ { "straight", "Straight" }, { "ease_in", "Slow start" }, { "ease_out", "Slow end" }, { "s_curve", "S-curve" }, { "s_reverse", "Reverse S" } }) do
+                        reaper.ImGui_SameLine(ctx)
+                        if reaper.ImGui_Button(ctx, pr[2]) then glide_preset_req = pr[1] end
+                    end
                     reaper.ImGui_Text(ctx, "Order of the glides:")
                     reaper.ImGui_SameLine(ctx)
                     if reaper.ImGui_RadioButton(ctx, "by pitch (notes that start together)", S.glide_order == "pitch") then S.glide_order = "pitch"; reaper.SetExtState("MPEcreator", "glide_order", "pitch", true) end
@@ -2922,6 +2966,6 @@ local function main()
 end
 reaper.atexit(remove_overlay)
 if MPECREATOR_TEST then MPECREATOR_TEST.written = function() return written end; MPECREATOR_TEST.sel = function() return sel_cache.list end
-    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.glide = function() return glide, glide_draw end; MPECREATOR_TEST.show_vibrato = function(v) S.show_vibrato = v end
+    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.preset = function(n) glide_preset_req = n end; MPECREATOR_TEST.glide = function() return glide, glide_draw end; MPECREATOR_TEST.show_vibrato = function(v) S.show_vibrato = v end
     MPECREATOR_TEST.roundtrip = function(ctl) return dec_ctl(enc_ctl(ctl)) end; MPECREATOR_TEST.activate = function(take, note) activate(take, note) return active.ctl end end   -- for tests/mock_reaper.lua only
 main()
