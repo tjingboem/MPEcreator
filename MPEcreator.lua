@@ -814,13 +814,15 @@ local function side_knots(P, side)             -- scale of one side over the NEW
     return k
 end
 local function new_pend(take, b)
-    return { take = take, key = bkey(take, b.note), b = b, hash = cache.hash, lo2 = b.lo, hi2 = b.hi, kt = 1, kb = 1, dots = {} }
+    return { take = take, key = bkey(take, b.note), b = b, hash = cache.hash, lo2 = b.lo, hi2 = b.hi, kt = 1, kb = 1, dv = 0, dt = 0, dots = {} }
 end
 -- the box's content, moved, warped and scaled. Neutral where the old box was and the new one is not. Returns the events and the range they replace.
 local function pend_events(P)
     local b = P.b
     local span = b.hi - b.lo
-    local rlo, rhi = math.min(b.lo, P.lo2), math.max(b.hi, P.hi2)
+    local dt, dv = P.dt or 0, P.dv or 0                 -- the shift: later (+) / earlier (-) in ticks, up (+) / down (-) in bend units
+    local clo, chi = P.lo2 + dt, P.hi2 + dt             -- where the content now lies
+    local rlo, rhi = math.max(b.note.s, math.min(b.lo, clo)), math.max(b.hi, chi)
     local out = {}
     local function put(ppq, v)
         ppq = math.floor(ppq + 0.5)
@@ -837,14 +839,23 @@ local function pend_events(P)
     end
     table.sort(pts, function(x, y) return x.u < y.u end)
     local wk, tk, bk = warp_knots(P), side_knots(P, "t"), side_knots(P, "b")
-    if P.lo2 > rlo then put(rlo, 8192); put(P.lo2 - 1, 8192) end
+    if clo > rlo then put(rlo, 8192); put(clo - 1, 8192) end                 -- (a content that starts before the note is cut at the note start)
+    local ns = b.note.s
+    local before                                   -- the last point that fell before the start of the note (a shift to the left)
     for _, p in ipairs(pts) do
         local u2 = pl(wk, p.u, 1, 2)
         local dev = p.v - 8192
         local k = dev >= 0 and pl(tk, u2, 1, 2) * P.kt or pl(bk, u2, 1, 2) * P.kb
-        put(P.lo2 + u2 * (P.hi2 - P.lo2), 8192 + dev * k)
+        local ppq, v = clo + u2 * (P.hi2 - P.lo2), 8192 + dev * k + dv
+        if ppq < ns then
+            before = { ppq, v }
+        else
+            if before and ppq > ns then put(ns, before[2] + (v - before[2]) * (ns - before[1]) / (ppq - before[1])) end
+            before = nil
+            put(ppq, v)
+        end
     end
-    if P.hi2 < rhi then put(P.hi2 + 1, 8192); put(rhi, 8192) end
+    if chi < rhi then put(chi + 1, 8192); put(rhi, 8192) end
     return out, rlo, rhi
 end
 local function box_events(b, lo2, hi2, ky)
@@ -856,11 +867,16 @@ local function box_geom(mapper, b, P)
     local rh = mapper.view.rowHeight
     local g = { cy = mapper.y(b.note.pitch), hpx0 = b.A / 8192 * C.RANGE * rh }
     local lo2, hi2, kt, kb = b.lo, b.hi, 1, 1
-    if P then lo2, hi2, kt, kb = P.lo2, P.hi2, P.kt, P.kb end
+    g.dvpx = 0
+    if P then
+        lo2, hi2, kt, kb = P.lo2 + (P.dt or 0), P.hi2 + (P.dt or 0), P.kt, P.kb
+        g.dvpx = (P.dv or 0) / 8192 * C.RANGE * rh              -- a shift up moves the box up while you drag; Apply gives the fitting box back
+    end
+    g.cm = g.cy - g.dvpx                                        -- the middle of the box
     g.x1, g.x2, g.kt, g.kb, g.P = mapper.x(lo2), mapper.x(hi2), kt, kb, P
     g.tk, g.bk = P and side_knots(P, "t") or { { 0, 1 }, { 1, 1 } }, P and side_knots(P, "b") or { { 0, 1 }, { 1, 1 } }
-    function g.top(u2) return g.cy - g.hpx0 * kt * pl(g.tk, u2, 1, 2) end
-    function g.bot(u2) return g.cy + g.hpx0 * kb * pl(g.bk, u2, 1, 2) end
+    function g.top(u2) return g.cm - g.hpx0 * kt * pl(g.tk, u2, 1, 2) end
+    function g.bot(u2) return g.cm + g.hpx0 * kb * pl(g.bk, u2, 1, 2) end
     function g.px(u2) return g.x1 + u2 * (g.x2 - g.x1) end
     return g
 end
@@ -868,7 +884,7 @@ end
 local BTN = { { "apply_box", "Apply", 52, true }, { "cancel_box", "Cancel", 56, true }, { "flat_box", "Flat", 40, false } }
 local function box_buttons(mapper, b, P, roll_w)
     local g = box_geom(mapper, b, P)
-    local ytop = g.cy - g.hpx0 * g.kt
+    local ytop = g.cm - g.hpx0 * g.kt
     for _, kn in ipairs(g.tk) do ytop = math.min(ytop, g.top(kn[1])) end
     local total, list = 0, {}
     for _, d in ipairs(BTN) do
@@ -922,7 +938,7 @@ local function apply_pend(take)
     local out = n and limited(take, n, evs, { rlo, rhi }, true)
     local ch = out and write_curve(take, n, out, "warp box", false)
     if ch then
-        boxes[P.key] = { lo = P.lo2, hi = P.hi2 }
+        boxes[P.key] = { lo = math.max(P.b.note.s, P.lo2 + (P.dt or 0)), hi = P.hi2 + (P.dt or 0) }
         written = nil
         S.status = "box applied"
     else
@@ -939,12 +955,13 @@ local function box_hit(mapper, b, x, y)
             if (x - dx) ^ 2 + (y - dy) ^ 2 <= 100 then return { kind = "dot", i = i } end
         end
     end
+    if not b.flat and (x - g.px(0.5)) ^ 2 + (y - g.cm) ^ 2 <= 144 then return { kind = "move" } end     -- the round handle in the middle shifts the content
     local tol = 8
     local in_x = x >= g.x1 - tol and x <= g.x2 + tol
     local u2 = (x - g.x1) / math.max(1, g.x2 - g.x1)
     local ytop = in_x and g.top(math.max(0, math.min(1, u2))) or nil
     local ybot = in_x and g.bot(math.max(0, math.min(1, u2))) or nil
-    local hi_y, lo_y = g.cy - g.hpx0 * g.kt, g.cy + g.hpx0 * g.kb
+    local hi_y, lo_y = g.cm - g.hpx0 * g.kt, g.cm + g.hpx0 * g.kb
     local in_y = y >= math.min(hi_y, ytop or hi_y) - tol and y <= math.max(lo_y, ybot or lo_y) + tol
     local ex = in_y and (math.abs(x - g.x1) <= tol and "l" or math.abs(x - g.x2) <= tol and "r") or nil
     local ey = (ytop and math.abs(y - ytop) <= tol and "t") or (ybot and math.abs(y - ybot) <= tol and "b") or nil
@@ -1051,7 +1068,12 @@ local function ensure_overlay(st)
 end
 local function remove_overlay()
     if ov.bm then
-        if ov.roll then reaper.JS_Composite_Unlink(ov.roll, ov.bm) end
+        if ov.roll then
+            reaper.JS_Composite_Unlink(ov.roll, ov.bm)
+            -- the picture stays on the screen until the window is painted again: ask for it, over the whole window
+            pcall(reaper.JS_Window_InvalidateRect, ov.roll, 0, 0, math.max(ov.w, 4000), math.max(ov.h, 3000), true)
+            pcall(function() if reaper.JS_Window_Update then reaper.JS_Window_Update(ov.roll) end end)
+        end
         reaper.JS_LICE_DestroyBitmap(ov.bm)
         ov.bm, ov.roll = nil, nil
     end
@@ -1162,8 +1184,14 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             reaper.JS_LICE_FillRect(ov.bm, x - 6, y - 6, 13, 13, 0xFF000000, 1, "COPY")
             reaper.JS_LICE_FillRect(ov.bm, x - 5, y - 5, 11, 11, fill, 1, "COPY")
         end
-        square(g.x1, g.cy, col); square(g.x2, g.cy, col)
+        square(g.x1, g.cm, col); square(g.x2, g.cm, col)
         square(g.px(0.5), g.top(0.5), col); square(g.px(0.5), g.bot(0.5), col)
+        if not bv.b.flat and reaper.JS_LICE_FillCircle then          -- the round shift handle in the middle
+            local hx, hy = math.floor(g.px(0.5)), math.floor(g.cm)
+            reaper.JS_LICE_FillCircle(ov.bm, hx, hy, 8, 0xFF000000, 1, "COPY", true)
+            reaper.JS_LICE_FillCircle(ov.bm, hx, hy, 7, 0xFFFFFFFF, 1, "COPY", true)
+            reaper.JS_LICE_FillCircle(ov.bm, hx, hy, 3, 0xFF000000, 1, "COPY", true)
+        end
         if bv.P then
             for _, d in ipairs(bv.P.dots) do square(g.px(d.t2), d.side == "t" and g.top(d.t2) or g.bot(d.t2), 0xFF40C8FF) end
         end
@@ -1440,7 +1468,11 @@ local function frame()
         local alt = (state & 16) ~= 0
         local now = reaper.time_precise()
         local nb = cur_box.note
-        if bh.kind == "dot" then
+        if bh.kind == "move" then
+            pend = pend or new_pend(st.take, cur_box)
+            stroke = { tool = 5, kind = "move", note = nb, pts = {}, x0 = rx, y0 = ry, dv0 = pend.dv or 0, dt0 = pend.dt or 0 }
+            S.status = "shift: drag the content up/down and sideways"
+        elseif bh.kind == "dot" then
             if alt then
                 table.remove(pend.dots, bh.i)
                 pend_preview(st.take, pend)
@@ -1501,18 +1533,30 @@ local function frame()
                     if o ~= d and o.u > d.u then hi_t = math.min(hi_t, o.t2 - 0.005) end
                 end
                 d.t2 = math.max(lo_t, math.min(hi_t, u2))
-                d.k = math.max(0, math.min(8, d.side == "t" and (g.cy - ryy) / (g.hpx0 * P.kt) or (ryy - g.cy) / (g.hpx0 * P.kb)))
+                d.k = math.max(0, math.min(8, d.side == "t" and (g.cm - ryy) / (g.hpx0 * P.kt) or (ryy - g.cm) / (g.hpx0 * P.kb)))
                 local tnow = reaper.time_precise()
                 if not stroke.pt or tnow - stroke.pt > 0.08 then stroke.pt = tnow; pend_preview(st.take, P) end
                 S.status = string.format("dot: amplitude x%.2f, at %.0f%% of the box", d.k, d.t2 * 100)
+            end
+        elseif stroke.tool == 5 and stroke.kind == "move" then
+            local P = pend
+            if P then
+                local rh = mapper.view.rowHeight
+                P.dv = stroke.dv0 + (stroke.y0 - ryy) / (rh * C.RANGE) * 8192
+                local dt = stroke.dt0 + (mapper.ppq(rxx) - mapper.ppq(stroke.x0))
+                P.dt = math.max(P.b.note.s + 20 - P.hi2, math.min(P.b.lim - P.hi2, math.floor(dt + 0.5)))      -- the part before the note start is cut; not into the next note
+                local tnow = reaper.time_precise()
+                if not stroke.pt or tnow - stroke.pt > 0.08 then stroke.pt = tnow; pend_preview(st.take, P) end
+                S.status = string.format("shift: %+.0f cents, %+.0f ticks (Apply to write)", P.dv / 8192 * C.RANGE * 100, P.dt)
             end
         elseif stroke.tool == 5 and stroke.kind == "none" then
             -- nothing to drag
         elseif stroke.tool == 5 then
             local b, e = stroke.box, stroke.edge
             local lo2, hi2, ky = b.lo, b.hi, 1
-            if e.x == "l" then lo2 = math.max(b.note.s, math.min(math.floor(mapper.ppq(rxx)), b.hi - 20)) end
-            if e.x == "r" then hi2 = math.min(b.lim, math.max(math.floor(mapper.ppq(rxx)), b.lo + 20)) end
+            local sdt = pend and pend.dt or 0                       -- a shift that waits moves the edges with it
+            if e.x == "l" then lo2 = math.max(b.note.s, math.min(math.floor(mapper.ppq(rxx)) - sdt, b.hi - 20)) end
+            if e.x == "r" then hi2 = math.min(b.lim, math.max(math.floor(mapper.ppq(rxx)) - sdt, b.lo + 20)) end
             if e.y then
                 local hpx = b.A / 8192 * C.RANGE * mapper.view.rowHeight
                 ky = math.max(0.05, math.min(8, math.abs(ryy - mapper.y(b.note.pitch)) / hpx))
@@ -1732,7 +1776,7 @@ local function gui()
         if reaper.ImGui_Button(ctx, "Flat") then reaper.SetExtState("MPEcreator", "cmd", "flat_box", false) end
         if reaper.ImGui_Button(ctx, "Back to the default box") then boxes = {} end
         if reaper.ImGui_CollapsingHeader(ctx, "Keys") then
-            reaper.ImGui_Text(ctx, "Shift+Win: draw / click (the tool's main action). Drag an edge of the white box: scale.\nShift+Ctrl+Win drag (every tool): make the box over a stretch of the note (a click = the default box). Freehand and Reset to Flat then work only inside it.\nShift+Alt+Win: the opposite (Freehand: smooth, Vibrato: weaker, Smooth: delete a handle).\nWin+Alt click: show or hide the box. Dots: press on the top or bottom line (not on the middle square) to add one and drag it; Shift+Alt+Win click removes it.\nApply, Cancel and Flat: the buttons at the top edge of the roll (Shift+Win click).")
+            reaper.ImGui_Text(ctx, "Shift+Win: draw / click (the tool's main action). Drag an edge of the white box: scale.\nShift+Ctrl+Win drag (every tool): make the box over a stretch of the note (a click = the default box). Freehand and Reset to Flat then work only inside it.\nShift+Alt+Win: the opposite (Freehand: smooth, Vibrato: weaker, Smooth: delete a handle).\nWin+Alt click: show or hide the box. Dots: press on the top or bottom line (not on the middle square) to add one and drag it; Shift+Alt+Win click removes it.\nRound handle in the middle of the box: drag = shift the content up/down and sideways (waits for Apply).\nApply, Cancel and Flat: the buttons at the top edge of the roll (Shift+Win click).")
             if S.tool == 1 then reaper.ImGui_Text(ctx, "Freehand: Shift+Win drag draws. With Alt: smoothed.\nWith a box (Shift+Ctrl+Win drag): only what is inside the box is replaced.") end
             if S.tool == 2 then reaper.ImGui_Text(ctx, "Reset to Flat: Shift+Win click = flat. With a box (Shift+Ctrl+Win drag): flat only inside the box.") end
             if S.tool == 3 then reaper.ImGui_Text(ctx, "Vibrato: click = flat vibrato; drag = draw the depth envelope (height = depth).\nShift+Ctrl+Win drag = make the box; Shift+Alt+Win click = weaker.") end

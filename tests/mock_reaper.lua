@@ -794,5 +794,64 @@ local before_cancel = dev_between(300, 600)
 reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
 check(MPECREATOR_TEST.pend() == nil and dev_between(300, 600) == before_cancel, "Cancel drops the waiting edit and writes nothing")
 
+
+-- (20) the round shift handle in the middle of the box: drag up (and sideways), Apply writes the moved content
+W.ccs = {}
+W.notes = { { s = 0, e = 900, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; step(8)
+mouse(px(60), py(60), SHIFTWIN); step()
+for i = 1, 30 do mouse(px(60 + i * 27), py(60) - 36 * math.sin(i / 30 * 2 * math.pi * 3), SHIFTWIN); step() end
+mouse(px(870), py(60), 0); step(8)
+local function mean_between(a, b)
+    local s, n = 0, 0
+    for _, c in ipairs(ccs_on(W.notes[1].ch)) do if c.ppq >= a and c.ppq <= b then s = s + ((c.m2 | (c.m3 << 7)) - 8192); n = n + 1 end end
+    return n > 0 and s / n or 0, n
+end
+local function first_bend()
+    for _, c in ipairs(ccs_on(W.notes[1].ch)) do if c.ppq >= 0 and math.abs((c.m2 | (c.m3 << 7)) - 8192) > 30 then return c.ppq end end
+end
+bx = MPECREATOR_TEST.box()
+local m0 = mean_between(300, 600)
+local f0 = lastbend()
+local cy3 = py(60)
+local xc = px((bx.lo + bx.hi) / 2)
+mouse(xc, cy3, SHIFTWIN); step()
+mouse(xc + 20, cy3 - 20, SHIFTWIN); step()
+mouse(px((bx.lo + bx.hi) / 2 + 40), cy3 - 40, SHIFTWIN); step()
+mouse(px((bx.lo + bx.hi) / 2 + 40), cy3 - 40, 0); step(3)
+local P3 = MPECREATOR_TEST.pend()
+check(P3 and P3.dv > 0 and P3.dt > 0, "the shift handle makes a waiting edit: up and later (dv " .. tostring(P3 and P3.dv) .. ", dt " .. tostring(P3 and P3.dt) .. ")")
+check(mean_between(300, 600) == m0, "nothing is written while the shift waits")
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local m1 = mean_between(300, 600)
+local want = 40 / (ROWH * 48) * 8192
+check(m1 - m0 > want * 0.6 and m1 - m0 < want * 1.4, "Apply: the content moved up by about the dragged amount (" .. m0 .. " -> " .. m1 .. ", wanted +" .. want .. ")")
+check(lastbend() > f0 + 20, "...and later in time (the curve ends at " .. tostring(f0) .. " -> " .. tostring(lastbend()) .. ")")
+local bx2 = MPECREATOR_TEST.box()
+check(bx2 and bx2.A > bx.A, "the box grew to fit the shifted content (" .. bx.A .. " -> " .. tostring(bx2 and bx2.A) .. ")")
+
+
+-- (21) the shift handle to the left: the content slides earlier, the part before the note start is cut
+W.ccs = {}
+W.notes = { { s = 0, e = 900, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; step(8)
+mouse(px(60), py(60), SHIFTWIN); step()
+for i = 1, 30 do mouse(px(60 + i * 27), py(60) - 36 * math.sin(i / 30 * 2 * math.pi * 3), SHIFTWIN); step() end
+mouse(px(870), py(60), 0); step(8)
+bx = MPECREATOR_TEST.box()
+local e0 = lastbend()
+local xc2 = px((bx.lo + bx.hi) / 2)
+mouse(xc2, py(60), SHIFTWIN); step()
+mouse(xc2 - 20, py(60), SHIFTWIN); step()
+mouse(px((bx.lo + bx.hi) / 2 - 80), py(60), SHIFTWIN); step()
+mouse(px((bx.lo + bx.hi) / 2 - 80), py(60), 0); step(3)
+local P4 = MPECREATOR_TEST.pend()
+check(P4 and P4.dt < -20, "the shift handle can go to the left (dt " .. tostring(P4 and P4.dt) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+check(lastbend() < e0 - 20, "Apply: the curve now ends earlier (" .. e0 .. " -> " .. lastbend() .. ")")
+local early = true
+for _, c in ipairs(ccs_on(W.notes[1].ch)) do if c.ppq < 0 then early = false end end
+check(early, "nothing is written before the start of the note")
+
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)
