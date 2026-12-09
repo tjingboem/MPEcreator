@@ -956,14 +956,16 @@ local function box_geom(mapper, b, P)
     return g
 end
 -- the buttons above the white box: Apply and Cancel while an edit waits, Flat always (pressed with the base gesture, like everything else)
-local BTN = { { "apply_box", "Apply", 52, true }, { "cancel_box", "Cancel", 56, true }, { "flat_box", "Flat", 40, false }, { "redo_raw", "Smooth", 60, false } }
+local BTN = { { "apply_box", "Apply", 52, true }, { "cancel_box", "Cancel", 56, true }, { "flat_box", "Flat", 40, false }, { "redo_raw", "Smooth", 60, false },
+              { "gp_straight", "Straight", 66, false, true }, { "gp_ease_in", "Slow start", 78, false, true }, { "gp_ease_out", "Slow end", 70, false, true },
+              { "gp_s_curve", "S-curve", 64, false, true }, { "gp_s_reverse", "Reverse S", 78, false, true } }          -- 5th field: the Glide curve presets (shown only in Glide mode)
 local function box_buttons(mapper, b, P, roll_w, waiting)
     local g = box_geom(mapper, b, P)
     local ytop = g.cm - g.hpxT * g.kt
     for _, kn in ipairs(g.tk) do ytop = math.min(ytop, g.top(kn[1])) end
     local total, list = 0, {}
     for _, d in ipairs(BTN) do
-        if (S.tool ~= 6 and (P or waiting or not d[4])) or (S.tool == 6 and waiting and d[4]) then list[#list + 1] = d; total = total + d[3] + 4 end          -- Glide mode: no box, only Apply and Cancel while a glide waits
+        if (S.tool ~= 6 and not d[5] and (P or waiting or not d[4])) or (S.tool == 6 and ((waiting and d[4]) or d[5])) then list[#list + 1] = d; total = total + d[3] + 4 end          -- Glide mode: no box; Apply and Cancel while a glide waits, and the curve presets
     end
     local x = 6                        -- fixed in the top left corner: it does not move with zoom or scrolling
     local y = 4                      -- a row at the top edge of the roll
@@ -2342,6 +2344,8 @@ local function frame()
             elseif pend and not stroke then apply_pend(st.take)
             elseif active and active.reduced and not stroke then commit_ctl(st.take); S.status = "points reduced and written"
             else S.status = "Apply arrived, but nothing is waiting" end
+        elseif cmd:sub(1, 3) == "gp_" then
+            if S.tool == 6 and not stroke then glide_preset_req = cmd:sub(4) end
         elseif cmd == "redo_raw" or cmd == "smooth_box" then
             if not stroke then redo_raw(st.take) end
         elseif cmd == "cancel_box" then
@@ -2861,11 +2865,7 @@ local function gui()
                     if reaper.ImGui_Button(ctx, "Glide!") then glide_req = true end
                     reaper.ImGui_SameLine(ctx)
                     reaper.ImGui_TextDisabled(ctx, "(every selected note glides to the next one)")
-                    reaper.ImGui_Text(ctx, "Curve of all glides:")
-                    for _, pr in ipairs({ { "straight", "Straight" }, { "ease_in", "Slow start" }, { "ease_out", "Slow end" }, { "s_curve", "S-curve" }, { "s_reverse", "Reverse S" } }) do
-                        reaper.ImGui_SameLine(ctx)
-                        if reaper.ImGui_Button(ctx, pr[2]) then glide_preset_req = pr[1] end
-                    end
+                    reaper.ImGui_TextDisabled(ctx, "The curve presets are the buttons at the top of the roll (Shift+Win click).")
                     reaper.ImGui_Text(ctx, "Order of the glides:")
                     reaper.ImGui_SameLine(ctx)
                     if reaper.ImGui_RadioButton(ctx, "by pitch (notes that start together)", S.glide_order == "pitch") then S.glide_order = "pitch"; reaper.SetExtState("MPEcreator", "glide_order", "pitch", true) end
