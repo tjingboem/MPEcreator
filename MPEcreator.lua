@@ -29,7 +29,7 @@ do
     end
 end
 local ctx = reaper.ImGui_CreateContext("MPEcreator")
-local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false, smooth_amt = 0, keep_channels = false, hold_on = true, hold_s = 2.0, vib_step = 0.4, show_box = true, write_now = false, show_sel = true, snap = true, snap_r = 10,
+local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false, smooth_amt = 0, keep_channels = false, hold_on = true, hold_s = 2.0, vib_step = 0.4, show_box = true, write_now = false, reduce = 0, show_sel = true, snap = true, snap_r = 10,
            vib = { depth = C.VIB_DEFAULT.depth, rate = C.VIB_DEFAULT.rate, start = C.VIB_DEFAULT.start, ramp = C.VIB_DEFAULT.ramp } }   -- tool 1 Freehand, 2 Flat, 3 Vibrato, 4 Smooth   -- mod 1 = Ctrl+Alt, 2 = Win, 3 = Shift+Win
 local saved_range = tonumber(reaper.GetExtState("MPEcreator", "range")) or tonumber(reaper.GetExtState("ReaMPE", "range"))   -- (the old name as fallback)
 if saved_range and saved_range >= 1 and saved_range <= 96 then S.range = math.floor(saved_range) end
@@ -1583,7 +1583,11 @@ end
 -- ---------- Points tool (formerly Smooth): handles ----------
 local active = nil          -- { take, note, ctl }: the note whose handles are shown
 local last_press = nil
-local function ctl_key(take, note) return note.s .. ":" .. note.pitch end
+local function ctl_key(take, note, lo, hi)          -- the stored handles: of the whole note, or of a stretch of it (the white box)
+    local k = note.s .. ":" .. note.pitch
+    if lo and (lo ~= note.s or hi ~= note.e) then k = k .. ":" .. lo .. ":" .. hi end
+    return k
+end
 local function refind(take, note)
     local _, nn = reaper.MIDI_CountEvts(take)
     for i = 0, nn - 1 do
@@ -1596,7 +1600,7 @@ local function activate(take, note, lo, hi)
     refresh_cache(take)
     lo, hi = lo or note.s, hi or note.e
     local whole = lo == note.s and hi == note.e
-    local mem = whole and pers_load(take).ctl[ctl_key(take, note)] or nil
+    local mem = pers_load(take).ctl[ctl_key(take, note, lo, hi)]
     local ctl
     if mem and mem.hash == hashstr(C.serialize(note_bends(take, note, note.ch))) then
         ctl = C.copy_ctl(mem.ctl)
@@ -1604,6 +1608,7 @@ local function activate(take, note, lo, hi)
         ctl = C.ctl_from_curve(C.curve_points(cache.ev[note.ch] or {}, lo, hi, 0), lo, hi)
     end
     active = { take = take, note = note, ctl = ctl, lo = lo, hi = hi }
+    S.reduce = 0
 end
 local function ctl_events(note, ctl)
     return C.bends_to_events(C.ctl_sample(ctl, not S.straight, 16), active.lo, active.hi, 4, 15)
@@ -1614,6 +1619,7 @@ end
 local function f_at(mapper, note, x) return (mapper.ppq(x) - active.lo) / (active.hi - active.lo) end
 
 local function commit_ctl(take)
+    if active then active.reduced, active.base, active.red, active.pre = false, nil, 0, nil; S.reduce = 0 end
     local n = refind(take, active.note)
     if not n then S.status = "note not found"; return end
     local events          -- the white box is the universe of the edit: handles over a stretch only change that stretch
@@ -1624,14 +1630,31 @@ local function commit_ctl(take)
     if not ch then S.status = "refused: no free member channel (2-16) left in this take"; return end
     written = { note = n, events = written_events(take, n, ch, events[1] and events[1].ppq), t = reaper.time_precise(), hash = cache.hash }
     local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
-    if active.lo == n.s and active.hi == n.e then
-        pers_set(take, "ctl", ctl_key(take, n), { ctl = C.copy_ctl(active.ctl), hash = hashstr(C.serialize(note_bends(take, moved, ch))) })
-    end
+    pers_set(take, "ctl", ctl_key(take, n, active.lo, active.hi), { ctl = C.copy_ctl(active.ctl), hash = hashstr(C.serialize(note_bends(take, moved, ch))) })
     local old = n.ch
     n.ch = ch
     active.note = n
-    if time_range(take, n) or (S.bypass and active.drawn) then pers_set(take, "ctl", ctl_key(take, n), nil); activate(take, n, active.lo, active.hi) end   -- only part was changed: rebuild the handles from the MIDI
+    if time_range(take, n) or (S.bypass and active.drawn) then pers_set(take, "ctl", ctl_key(take, n, active.lo, active.hi), nil); activate(take, n, active.lo, active.hi) end   -- only part was changed: rebuild the handles from the MIDI
     S.status = string.format("smooth: %d handles, %d bends; channel %d -> %d%s", #active.ctl, #events, old + 1, ch + 1, ch ~= old and " (moved)" or "")
+end
+
+-- the Reduce slider: thin the handles of the box; the result waits for Apply (it is previewed, not written)
+local function reduce_step(take)
+    if not (active and active.take == take) then return end
+    if S.reduce == (active.red or 0) then return end
+    if (active.red or 0) == 0 or not active.base then active.base = C.copy_ctl(active.ctl) end
+    active.ctl = C.ctl_reduce(active.base, S.reduce)
+    active.red = S.reduce
+    active.reduced = S.reduce > 0
+    if not active.reduced then active.base, active.pre = nil, nil; return end
+    local n = refind(take, active.note)
+    active.pre = n and { note = n, events = limited(take, n, ctl_events(n, active.ctl), { active.lo, active.hi }, true) or {} } or nil
+    S.status = string.format("%d points left: Apply to write, Cancel to go back", #active.ctl)
+end
+local function reduce_cancel()
+    if active and active.reduced and active.base then active.ctl = active.base end
+    if active then active.reduced, active.base, active.red, active.pre = false, nil, 0, nil end
+    S.reduce = 0
 end
 
 local function smooth_press(st, mapper, rx, ry, alt)
@@ -1784,6 +1807,7 @@ local function frame()
         end
     end
     S.tool_prev = S.tool
+    if S.tool == 4 and not stroke then reduce_step(st.take) end
 
     do          -- is a raw Freehand stroke kept for the selected note?
         local key = tostring(cache.hash) .. ":" .. S.range
@@ -1803,7 +1827,7 @@ local function frame()
         S.status = "the waiting stroke was dropped (the note or its MIDI changed)"
     end
     if pstroke and not stroke and pstroke.amt ~= S.smooth_amt then pstroke_trial(st.take) end        -- the Smoothing slider moved
-    local btn = cur_box and gesture and not stroke and inside and not S.bypass and button_at(mapper, cur_box, pend, st.w, rx, ry, pstroke ~= nil) or nil
+    local btn = cur_box and gesture and not stroke and inside and not S.bypass and button_at(mapper, cur_box, pend, st.w, rx, ry, pstroke ~= nil or (active and active.reduced and S.tool == 4) or false) or nil
     local btn_cmd = nil
     if btn and not btn_was then btn_cmd = btn.cmd end
     btn_was = btn ~= nil
@@ -1816,11 +1840,13 @@ local function frame()
         elseif cmd == "apply_box" then
             if pstroke and not stroke then apply_stroke(st.take)
             elseif pend and not stroke then apply_pend(st.take)
+            elseif active and active.reduced and not stroke then commit_ctl(st.take); S.status = "points reduced and written"
             else S.status = "Apply arrived, but nothing is waiting" end
         elseif cmd == "redo_raw" or cmd == "smooth_box" then
             if not stroke then redo_raw(st.take) end
         elseif cmd == "cancel_box" then
-            if pstroke or pend then cancel_stroke(st.take); drop_pend(st.take); S.status = "cancelled" else S.status = "Cancel arrived, but nothing is waiting" end
+            if active and active.reduced then reduce_cancel(); S.status = "cancelled: the points are back"
+            elseif pstroke or pend then cancel_stroke(st.take); drop_pend(st.take); S.status = "cancelled" else S.status = "Cancel arrived, but nothing is waiting" end
         else
             S.status = "unknown command: " .. cmd
         end
@@ -2200,7 +2226,7 @@ local function frame()
         if stroke then written = nil end
         box_view = nil
         if cur_box then
-            box_view = { note = cur_box.note, lo = cur_box.lo, hi = cur_box.hi, A = cur_box.A, At = cur_box.At, Ab = cur_box.Ab, b = cur_box, P = pend, waiting = pstroke ~= nil }
+            box_view = { note = cur_box.note, lo = cur_box.lo, hi = cur_box.hi, A = cur_box.A, At = cur_box.At, Ab = cur_box.Ab, b = cur_box, P = pend, waiting = pstroke ~= nil or (active and active.reduced and S.tool == 4) or false }
             if stroke and stroke.tool == 5 and stroke.p and not pend then
                 local pp = stroke.p
                 box_view.P = { b = cur_box, lo2 = pp.lo2, hi2 = pp.hi2, kt = pp.ky, kb = pp.ky, dots = {} }
@@ -2211,7 +2237,7 @@ local function frame()
         if written and written.hash ~= cache.hash then written = nil end      -- the MIDI changed since (a note moved by hand): the old yellow line goes
         S.rng = nil
         if show and S.limit then local lo, hi = time_range(st.take, show); if lo then S.rng = { lo, hi } end end
-        draw(st, mapper, show, stroke and (stroke.tool == 1 or stroke.kind == "draw" or (stroke.tool == 3 and not S.bypass and not stroke.weaker)) and stroke.pts or nil, preview or (pend and pend.pre) or written, S.show and faint_curves(st.take, mapper, st.w) or nil,
+        draw(st, mapper, show, stroke and (stroke.tool == 1 or stroke.kind == "draw" or (stroke.tool == 3 and not S.bypass and not stroke.weaker)) and stroke.pts or nil, preview or (pend and pend.pre) or (S.tool == 4 and active and active.reduced and active.take == st.take and active.pre) or written, S.show and faint_curves(st.take, mapper, st.w) or nil,
              S.tool == 4 and active and active.take == st.take and active or nil,
              S.show_sel and selected_curves(st.take, (stroke and stroke.note) or (pstroke and find_note(st.take, pstroke.note))) or nil,
              S.snap and inside and snap_dots(mapper, rx, ry, 50) or nil, stroke and snap_hit or nil)
@@ -2266,8 +2292,8 @@ local function gui()
                     reaper.ImGui_Text(ctx, "Click: flat vibrato. Drag: draw the depth envelope (height above the pitch line).\nShift+Alt+Win click: weaker.")
                 end
                 if S.tool == 4 then
-                    local _, sg = reaper.ImGui_Checkbox(ctx, "Straight segments (no smoothing)", S.straight); S.straight = sg
-                    reaper.ImGui_Text(ctx, "Click a note to show its handles. Drag a handle; drag the curve up/down to bend\na segment; double-click the curve to add a handle; Alt-click a handle deletes it;\ndrag elsewhere to draw a new curve.")
+                    local _, rd = reaper.ImGui_SliderInt(ctx, "Reduce points (%)", S.reduce, 0, 100); S.reduce = rd
+                    reaper.ImGui_Text(ctx, "The slider thins the points inside the box (the two ends stay); the result waits\nfor Apply (or Cancel). Drag a handle; drag the curve up/down to bend a segment;\ndouble-click the curve to add a handle; Alt-click a handle deletes it;\ndrag elsewhere to draw a new curve.")
                 end
                 reaper.ImGui_Separator(ctx)
                 local _, sb = reaper.ImGui_Checkbox(ctx, "Show the box of the selected note (Win+Alt click)", S.show_box); S.show_box = sb

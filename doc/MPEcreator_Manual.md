@@ -56,7 +56,7 @@ A curve is measured in piano roll rows from the middle of the note: **one row up
 
 The window has three tabs and a status area. **Tools** holds what you use while you work. **Settings** holds what you set once. **Help** has the key summary and the lines for finding problems. The **On** tick at the top and the status lines at the bottom are always there.
 
-- **Tools tab:** the tool (Freehand, Reset to Flat, Vibrato, Points) with the settings of the chosen tool (Smoothing, Depth, Rate, Weaker step, Straight segments), the tick "Show the box of the selected note" and "Back to the default box".
+- **Tools tab:** the tool (Freehand, Reset to Flat, Vibrato, Points) with the settings of the chosen tool (Smoothing, Depth, Rate, Weaker step, Reduce points), the tick "Show the box of the selected note" and "Back to the default box".
 - **Settings tab:** the keys for the mouse gestures (the modifier), what is shown, behaviour (snap, time selection, channels), pitch bend range, release and Min ticks, and the Offset X and Y of the overlay.
 - **Help tab:** the key summary and the diagnostic lines (mouse state, time base, write times).
 
@@ -133,7 +133,7 @@ Click a note to show its **handles**: white squares on the curve, at most 64. Th
 - **Add a handle.** Double-click the curve. Keep dragging to place it.
 - **Delete a handle.** Alt-click it. The end handles cannot be deleted. This needs the Shift+Win or the Win choice.
 - **Draw a new curve.** Drag away from the curve and the handles. Your stroke is turned into a few smooth handles.
-- **Straight segments.** A checkbox. When it is ticked the handles are joined by straight lines instead of smooth curves.
+- **Reduce points (%).** A slider that replaces the old Straight segments tick. It thins the points inside the box: points that lie almost on the line between their neighbours go first, and the two end points stay. The thinned curve is previewed (yellow) and waits: **Apply** writes it, **Cancel** brings all points back. At 0 nothing is removed. The pitch between the points is always a smooth curve; zoom in to check that no jump you want is lost, because the ear hears every pitch jump. Dragging a handle writes at once and resets the slider.
 
 The curve between handles is smooth and never overshoots its handles. Each edit is written as ordinary pitch bend events, so the result plays without MPEcreator.
 

@@ -568,6 +568,19 @@ function M.set_shape(ctl, i, base_shape, up_units)
     ctl[i].shape = (base_shape or 0) + up_units
 end
 
+-- fewer control points: pct 0 = all of them, 100 = a coarse outline. The two ends stay. Points that lie (almost) on the line between their
+-- neighbours go first (the pitch error allowed grows with pct, in bend units).
+function M.ctl_reduce(ctl, pct)
+    if pct <= 0 or #ctl <= 2 then return M.copy_ctl(ctl) end
+    local xs, ys = {}, {}
+    for i, h in ipairs(ctl) do xs[i] = h.f; ys[i] = h.value end
+    local eps = (pct / 100) ^ 2 * 2000
+    local keep = rdp_keep(xs, ys, eps)
+    local out = {}
+    for i, h in ipairs(ctl) do if keep[i] then out[#out + 1] = { f = h.f, value = h.value } end end
+    return out
+end
+
 function M.copy_ctl(ctl)
     local c = {}
     for i, h in ipairs(ctl) do c[i] = { f = h.f, value = h.value, shape = h.shape } end

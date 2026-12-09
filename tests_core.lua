@@ -268,5 +268,15 @@ do
     check(whole, "events are on whole ticks")
 end
 
+
+do
+local ctl = {}
+for i = 0, 20 do ctl[#ctl + 1] = { f = i / 20, value = 8192 + (i % 2) * 40 + i * 10 } end
+local r0, r50, r100 = C.ctl_reduce(ctl, 0), C.ctl_reduce(ctl, 50), C.ctl_reduce(ctl, 100)
+check(#r0 == #ctl, "reduce 0 keeps every point")
+check(#r100 < #r50 + 1 and #r100 >= 2 and #r50 < #ctl, "more reduction, fewer points (" .. #ctl .. " / " .. #r50 .. " / " .. #r100 .. ")")
+check(r100[1].f == 0 and r100[#r100].f == 1, "the two ends stay")
+end
+
 print(string.format("RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

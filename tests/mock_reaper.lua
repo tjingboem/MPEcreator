@@ -87,7 +87,8 @@ R.ImGui_RadioButton = function() return false end
 R.ImGui_Button = function() return false end
 R.ImGui_TextDisabled = function() end
 local want_smooth = 0
-R.ImGui_SliderInt = function(_, label, v) if label:find("Smoothing") then return true, want_smooth end return false, v end
+want_reduce = nil
+R.ImGui_SliderInt = function(_, label, v) if label:find("Smoothing") then return true, want_smooth end if label:find("Reduce") then if want_reduce then local w = want_reduce; want_reduce = nil; return true, w end return false, v end return false, v end
 R.ImGui_SliderDouble = function(_, _, v) return false, v end
 
 MPECREATOR_TEST = {}
@@ -1280,6 +1281,34 @@ local sb = MPECREATOR_TEST.box()
 want_tool = 4; step(8)
 local sa = MPECREATOR_TEST.active()
 check(sa and sa.lo == sb.lo and sa.hi == sb.hi and sb.hi - sb.lo < 500, "Smooth mode: the handles cover the box only (" .. tostring(sa and sa.lo) .. ".." .. tostring(sa and sa.hi) .. ")")
+want_tool = 1; step(8)
+end
+
+
+do
+-- (33) Points mode: the Reduce slider thins the points, the result waits for Apply or Cancel
+W.ccs = {}
+W.notes = { { s = 500, e = 1400, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; step(8)
+mouse(px(600), py(60), SHIFTWIN); step()
+for i = 1, 40 do mouse(px(600 + i * 15), py(60) - 25 * math.sin(i / 3) - 3 * math.sin(i * 2.1), SHIFTWIN); step() end
+mouse(px(1200), py(60), 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+want_tool = 4; step(8)
+local r0 = MPECREATOR_TEST.active()
+local n0 = r0 and #r0.ctl or 0
+local ccs0 = #ccs_on(1)
+want_reduce = 70; step(8)
+local r1 = MPECREATOR_TEST.active()
+check(r1 and r1.reduced and #r1.ctl < n0 and #r1.ctl >= 2, "the Reduce slider thins the points (" .. n0 .. " -> " .. tostring(r1 and #r1.ctl) .. ")")
+check(#ccs_on(1) == ccs0, "...and nothing is written yet")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+local r2 = MPECREATOR_TEST.active()
+check(r2 and not r2.reduced and #r2.ctl == n0, "Cancel brings all points back (" .. tostring(r2 and #r2.ctl) .. ")")
+want_reduce = 70; step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local r3 = MPECREATOR_TEST.active()
+check(r3 and not r3.reduced and #r3.ctl < n0 and #ccs_on(1) ~= ccs0, "Apply writes the thinned curve (" .. ccs0 .. " -> " .. #ccs_on(1) .. " bends)")
 want_tool = 1; step(8)
 end
 
