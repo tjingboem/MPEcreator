@@ -578,13 +578,15 @@ end
 -- existing: the channel's bends (sorted, may be empty); new_events: the full-note curve a tool made. Returns events over the whole note in
 -- which only [lo, hi) follows the new curve (blended in over `edge` ticks at both ends, so there is no jump), and the rest is the existing
 -- curve (sampled at its own events). Values are always read by linear interpolation.
-function M.limit_events(existing, new_events, note_s, note_e, lo, hi, edge, tail)
+-- first (optional, default note_s): the earliest tick the edit may reach, before the note start (a lead-in); events before it are not touched
+function M.limit_events(existing, new_events, note_s, note_e, lo, hi, edge, tail, first)
+    first = first or note_s
     local last = math.max(note_s, math.ceil(note_e) - 1)
     if tail and tail > last then last = math.floor(tail) end
-    lo, hi = math.max(note_s, math.floor(lo)), math.min(last + 1, math.floor(hi))
+    lo, hi = math.max(first, math.floor(lo)), math.min(last + 1, math.floor(hi))
     edge = math.max(1, math.min(edge or 60, (hi - lo) // 3))
-    local at = { [note_s] = true, [last] = true, [lo] = true, [math.max(note_s, hi - 1)] = true, [math.min(last, lo + edge)] = true, [math.max(note_s, hi - edge)] = true }
-    for _, e in ipairs(existing) do if e.ppq >= note_s and e.ppq <= last then at[e.ppq] = true end end
+    local at = { [first] = true, [last] = true, [lo] = true, [math.max(first, hi - 1)] = true, [math.min(last, lo + edge)] = true, [math.max(first, hi - edge)] = true }
+    for _, e in ipairs(existing) do if e.ppq >= first and e.ppq <= last then at[e.ppq] = true end end
     for _, e in ipairs(new_events) do if e.ppq >= lo and e.ppq < hi then at[e.ppq] = true end end
     local ticks = {}
     for t in pairs(at) do ticks[#ticks + 1] = t end

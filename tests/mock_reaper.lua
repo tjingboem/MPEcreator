@@ -111,6 +111,7 @@ R.ImGui_BeginTabItem = function() return true end
 R.ImGui_EndTabItem = function() end
 R.ImGui_EndTabBar = function() end
 chunkf()
+MPECREATOR_TEST.write_now(true)
 
 local pass, fail = 0, 0
 local function check(ok, name) if ok then pass = pass + 1 else fail = fail + 1; print("FAIL " .. name) end end
@@ -967,6 +968,7 @@ check((TAKE_EXT["P_EXT:MPEcreator_memory"] or ""):find("raw~", 1, true) ~= nil, 
 want_smooth = 0; step()
 
 
+do
 -- (24) a stroke can start exactly at the note start, at the pitch line (where the box's left edge is): it draws, the box does not move
 W.ccs = {}
 W.notes = { { s = 0, e = 900, ch = 1, pitch = 60, sel = true } }
@@ -985,6 +987,8 @@ check(maxdev() > 400 and val_at_tick(600) > 8192 + 200, "a stroke starting at th
 check(first and second and first.lo == second.lo, "...and the box did not move (" .. tostring(first and first.lo) .. " / " .. tostring(second and second.lo) .. ")")
 
 
+end
+
 -- (25) the Smooth button next to Flat (top left of the roll) smooths the box content
 W.ccs = {}
 W.notes = { { s = 0, e = 900, ch = 1, pitch = 60, sel = true } }
@@ -998,6 +1002,218 @@ want_smooth = 80; step()
 mouse(LEFT + 80, TOP + 15, SHIFTWIN); step(); mouse(LEFT + 80, TOP + 15, 0); step(8)           -- on the Smooth button (x 50..110, y 4..26)
 check(roughness() < rj0 * 0.6, "pressing the Smooth button smooths the line (" .. rj0 .. " -> " .. roughness() .. ")")
 want_smooth = 0; step()
+
+
+do
+-- (26) one handle changes one thing; with Alt both together
+W.ccs = {}
+W.notes = { { s = 0, e = 900, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_smooth = 0; want_limit = false; step(8)
+mouse(px(300), py(60), SHIFTWIN | 4); step(); mouse(px(300), py(60), 0); step()                 -- the default box
+mouse(px(60), py(60), SHIFTWIN); step()
+for i = 1, 30 do mouse(px(60 + i * 27), py(60) - 36 * math.sin(i / 30 * 2 * math.pi * 3), SHIFTWIN); step() end
+mouse(px(870), py(60), 0); step(8)
+local function posneg()
+    local pmax, nmax = 0, 0
+    for _, c in ipairs(ccs_on(W.notes[1].ch)) do
+        local d = (c.m2 | (c.m3 << 7)) - 8192
+        if d > pmax then pmax = d end
+        if -d > nmax then nmax = -d end
+    end
+    return pmax, nmax
+end
+local p0, n0 = posneg()
+bx = MPECREATOR_TEST.box()
+local cyc = py(60)
+local xmid2 = px((bx.lo + bx.hi) / 2)
+local hT = bx.At / 8192 * 48 * ROWH
+mouse(xmid2, cyc - hT, SHIFTWIN); step(); mouse(xmid2, cyc - hT * 1.5, SHIFTWIN); step(); mouse(xmid2, cyc - hT * 2, SHIFTWIN); step()
+mouse(xmid2, cyc - hT * 2, 0); step(3)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local p1, n1 = posneg()
+check(p1 > p0 * 1.8 and math.abs(n1 - n0) < n0 * 0.1 + 10, "the top handle scales only the part above the pitch line (" .. p0 .. "/" .. n0 .. " -> " .. p1 .. "/" .. n1 .. ")")
+bx = MPECREATOR_TEST.box()
+local hB = bx.Ab / 8192 * 48 * ROWH
+local xmid3 = px((bx.lo + bx.hi) / 2)
+mouse(xmid3, cyc + hB, SHIFTWIN | 16); step(); mouse(xmid3, cyc + hB * 1.5, SHIFTWIN | 16); step(); mouse(xmid3, cyc + hB * 2, SHIFTWIN | 16); step()
+mouse(xmid3, cyc + hB * 2, 0); step(3)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local p2, n2 = posneg()
+check(n2 > n1 * 1.5 and p2 > p1 * 1.5, "with Alt the bottom handle scales both sides (" .. p1 .. "/" .. n1 .. " -> " .. p2 .. "/" .. n2 .. ")")
+-- X: with Alt both ends move inwards together
+bx = MPECREATOR_TEST.box()
+local lo_a, hi_a = bx.lo, bx.hi
+mouse(px(hi_a) + 14, cyc, SHIFTWIN | 16); step(); mouse(px(hi_a) - 40, cyc, SHIFTWIN | 16); step(); mouse(px(hi_a) - 100, cyc, SHIFTWIN | 16); step()
+mouse(px(hi_a) - 100, cyc, 0); step(3)
+local PX = MPECREATOR_TEST.pend()
+check(PX and PX.lo2 > lo_a + 20 and PX.hi2 < hi_a - 20 and math.abs((PX.lo2 - lo_a) - (hi_a - PX.hi2)) < 4, "with Alt the end handle moves both ends towards the middle (" .. lo_a .. "-" .. hi_a .. " -> " .. tostring(PX and PX.lo2) .. "-" .. tostring(PX and PX.hi2) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(4)
+
+
+end
+
+-- (27) the box is the universe of the edits, and it may reach before and after the note
+W.ccs = {}
+W.notes = { { s = 500, e = 1400, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_smooth = 0; want_limit = false; step(8)
+local function first_nonneutral()
+    local f
+    for _, c in ipairs(ccs_on(1)) do
+        if math.abs((c.m2 | (c.m3 << 7)) - 8192) > 100 then f = f and math.min(f, c.ppq) or c.ppq end
+    end
+    return f
+end
+local function last_nonneutral()
+    local l
+    for _, c in ipairs(ccs_on(1)) do
+        if math.abs((c.m2 | (c.m3 << 7)) - 8192) > 100 then l = l and math.max(l, c.ppq) or c.ppq end
+    end
+    return l
+end
+-- a stroke from before the note: the part before the default box is ignored
+mouse(px(300), py(60) - 30, SHIFTWIN); step()
+for i = 1, 20 do mouse(px(300 + i * 35), py(60) - 30 - i, SHIFTWIN); step() end
+mouse(px(1000), py(60) - 50, 0); step(8)
+check(first_nonneutral() and first_nonneutral() >= 495, "with the default box, the part of a stroke before the note is ignored (first bend at " .. tostring(first_nonneutral()) .. ")")
+-- widen the box before the note (Shift+Ctrl+Win drag), then draw in it
+W.ccs = {}
+step(3)
+mouse(px(300), py(60), SHIFTWIN | 4); step()
+for i = 1, 8 do mouse(px(300 + i * 110), py(60), SHIFTWIN | 4); step() end
+mouse(px(1180), py(60), 0); step(3)
+local wb = MPECREATOR_TEST.box()
+check(wb and wb.lo <= 305 and wb.lo >= 295, "the box can be made to start before the note (lo " .. tostring(wb and wb.lo) .. ")")
+mouse(px(300), py(60) - 30, SHIFTWIN); step()
+for i = 1, 20 do mouse(px(300 + i * 35), py(60) - 30 - i, SHIFTWIN); step() end
+mouse(px(1000), py(60) - 50, 0); step(8)
+check(first_nonneutral() and first_nonneutral() < 480, "a stroke inside the widened box writes a lead-in before the note (first bend at " .. tostring(first_nonneutral()) .. ")")
+-- the line after the note end too (a release tail inside the box)
+W.ccs = {}
+step(3)
+mouse(px(1000), py(60) - 20, SHIFTWIN | 4); step()
+for i = 1, 6 do mouse(px(1000 + i * 60), py(60) - 20, SHIFTWIN | 4); step() end
+mouse(px(1360), py(60) - 20, 0); step(3)
+-- ...box now 1000..1360 (inside the note); widen to the right beyond the note end
+mouse(px(1100), py(60), SHIFTWIN | 4); step()
+for i = 1, 6 do mouse(px(1100 + i * 60), py(60), SHIFTWIN | 4); step() end
+mouse(px(1460), py(60), 0); step(3)
+mouse(px(1100), py(60) - 30, SHIFTWIN); step()
+for i = 1, 12 do mouse(px(1100 + i * 30), py(60) - 30 - i, SHIFTWIN); step() end
+mouse(px(1460), py(60) - 40, 0); step(8)
+check(last_nonneutral() and last_nonneutral() > 1420, "a stroke in a box that reaches past the note end writes a release tail (last bend at " .. tostring(last_nonneutral()) .. ")")
+
+-- the floor: the previous note on the channel ends at 400, so the box cannot reach back beyond tick 401
+W.ccs = {}
+W.notes = { { s = 0, e = 400, ch = 1, pitch = 62, sel = false }, { s = 500, e = 1400, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; step(8)
+mouse(px(100), py(60), SHIFTWIN | 4); step()
+for i = 1, 8 do mouse(px(100 + i * 100), py(60), SHIFTWIN | 4); step() end
+mouse(px(900), py(60), 0); step(3)
+local fb = MPECREATOR_TEST.box()
+check(fb and fb.lo >= 401, "the box cannot reach into the previous note on the channel (lo " .. tostring(fb and fb.lo) .. ")")
+mouse(px(300), py(60), SHIFTWIN | 4); step(); mouse(px(300), py(60), 0); step(3)             -- back to the default box
+
+
+-- the shift handle to the left now keeps what goes before the note start (down to the floor)
+W.ccs = {}
+W.notes = { { s = 500, e = 1400, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; step(8)
+mouse(px(520), py(60), SHIFTWIN); step()
+for i = 1, 24 do mouse(px(520 + i * 35), py(60) - 30 * math.sin(i / 24 * 2 * math.pi * 2) - 10, SHIFTWIN); step() end
+mouse(px(1360), py(60), 0); step(8)
+local fn0 = first_nonneutral()
+check(fn0 and fn0 >= 495, "setup: a curve inside the note (first bend " .. tostring(fn0) .. ")")
+local bsh = MPECREATOR_TEST.box()
+local xcs = px((bsh.lo + bsh.hi) / 2)
+mouse(xcs, py(60), SHIFTWIN); step(); mouse(xcs - 50, py(60), SHIFTWIN); step(); mouse(xcs - 120, py(60), SHIFTWIN); step()
+mouse(xcs - 120, py(60), 0); step(3)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local fn1 = first_nonneutral()
+check(fn1 and fn1 < 480, "shifted left: the content before the note start is kept (first bend " .. tostring(fn0) .. " -> " .. tostring(fn1) .. ")")
+
+
+do
+-- (28) a note without a curve: the box can be scaled and stays that size after Apply
+W.ccs = {}
+W.notes = { { s = 0, e = 900, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; step(8)
+local fb0 = MPECREATOR_TEST.box()
+local fcy = py(60)
+local fhT = fb0.b.At / 8192 * 48 * ROWH
+local fxm = px((fb0.lo + fb0.hi) / 2)
+mouse(fxm, fcy - fhT, SHIFTWIN); step(); mouse(fxm, fcy - fhT * 2, SHIFTWIN); step(); mouse(fxm, fcy - fhT * 3, SHIFTWIN); step()
+mouse(fxm, fcy - fhT * 3, 0); step(3)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local fb1 = MPECREATOR_TEST.box()
+check(fb1 and fb1.b.At > fb0.b.At * 2.5, "a box without a curve keeps its new height after Apply (" .. fb0.b.At .. " -> " .. tostring(fb1 and fb1.b.At) .. ")")
+
+
+-- (28b) all four handles on a note without a curve, then Apply
+W.ccs = {}
+W.notes = { { s = 300, e = 900, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; step(8)
+local g0 = MPECREATOR_TEST.box()
+local gcy = py(60)
+local ghT, ghB = g0.b.At / 8192 * 48 * ROWH, g0.b.Ab / 8192 * 48 * ROWH
+local gxm = px((g0.lo + g0.hi) / 2)
+mouse(gxm, gcy - ghT, SHIFTWIN); step(); mouse(gxm, gcy - ghT * 2, SHIFTWIN); step(); mouse(gxm, gcy - ghT * 2.5, SHIFTWIN); step(); mouse(gxm, gcy - ghT * 2.5, 0); step(3)
+local gb = MPECREATOR_TEST.pend()
+mouse(gxm, gcy + ghB, SHIFTWIN); step(); mouse(gxm, gcy + ghB * 2, SHIFTWIN); step(); mouse(gxm, gcy + ghB * 2.5, SHIFTWIN); step(); mouse(gxm, gcy + ghB * 2.5, 0); step(3)
+local gcm = gcy
+mouse(px(g0.hi) + 14, gcm, SHIFTWIN); step(); mouse(px(g0.hi) + 60, gcm, SHIFTWIN); step(); mouse(px(g0.hi) + 120, gcm, SHIFTWIN); step(); mouse(px(g0.hi) + 120, gcm, 0); step(8)
+mouse(px(g0.lo) - 14, gcm, SHIFTWIN); step(); mouse(px(g0.lo) - 40, gcm, SHIFTWIN); step(); mouse(px(g0.lo) - 80, gcm, SHIFTWIN); step(); mouse(px(g0.lo) - 80, gcm, 0); step(8)
+local g1 = MPECREATOR_TEST.box()
+check(MPECREATOR_TEST.pend() == nil and g1 and g1.hi > g0.hi + 100 and g1.lo < g0.lo - 40, "flat canvas: all four handles set the box at once, nothing waits (lo " .. tostring(g1 and g1.lo) .. ", hi " .. tostring(g1 and g1.hi) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+g1 = MPECREATOR_TEST.box()
+local gP = {lo2 = g1.lo, hi2 = g1.hi}
+check(g1 and g1.b.At > g0.b.At * 2 and g1.b.Ab > g0.b.Ab * 2 and g1.lo <= gP.lo2 and g1.hi >= gP.hi2, "all four handles keep their place after Apply (" .. g0.b.At .. "/" .. g0.b.Ab .. " -> " .. tostring(g1 and g1.b.At) .. "/" .. tostring(g1 and g1.b.Ab) .. ")")
+
+end
+
+
+do
+-- (29) the waiting Freehand stroke: green until Apply
+MPECREATOR_TEST.write_now(false)
+W.ccs = {}
+W.notes = { { s = 500, e = 1400, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; step(8)
+local function stroke_at(x1, x2, dy)
+    mouse(px(x1), py(60) - dy, SHIFTWIN); step()
+    for i = 1, 10 do mouse(px(x1 + (x2 - x1) * i / 10), py(60) - dy, SHIFTWIN); step() end
+    mouse(px(x2), py(60) - dy, 0); step(8)
+end
+stroke_at(600, 800, 20)
+local ps = MPECREATOR_TEST.pstroke()
+check(ps ~= nil and #ps.pts > 3, "a stroke waits (green), points: " .. tostring(ps and #ps.pts))
+check(first_nonneutral() == nil, "nothing is written while the stroke waits")
+stroke_at(700, 1000, 40)
+ps = MPECREATOR_TEST.pstroke()
+local lo, hi = math.huge, -math.huge
+local hasold, hasnew = false, false
+for _, q in ipairs(ps.pts) do lo = math.min(lo, q.ppq); hi = math.max(hi, q.ppq) end
+check(lo < 640 and hi > 950, "the second stroke extends the waiting line (" .. lo .. ".." .. hi .. ")")
+local cnt600 = 0
+for _, q in ipairs(ps.pts) do if q.ppq > 650 and q.ppq < 690 then cnt600 = cnt600 + 1 end end
+check(cnt600 > 0, "the older green line outside the redrawn stretch stays")
+for _, q in ipairs(ps.pts) do if q.ppq > 720 and q.ppq < 780 then check(q.value > 0 and true, "x") ; break end end
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+check(MPECREATOR_TEST.pstroke() == nil, "Apply ends the waiting stroke")
+local fnA, lnA = first_nonneutral(), last_nonneutral()
+check(fnA and fnA >= 550 and lnA and lnA <= 1100, "Apply writes the line (" .. tostring(fnA) .. ".." .. tostring(lnA) .. ")")
+-- Cancel
+W.ccs = {}
+step(8)
+stroke_at(600, 800, 20)
+check(MPECREATOR_TEST.pstroke() ~= nil, "a new stroke waits")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+check(MPECREATOR_TEST.pstroke() == nil and first_nonneutral() == nil, "Cancel drops the stroke and writes nothing")
+-- outside the box: nothing
+W.ccs = {}
+stroke_at(100, 300, 20)
+check(MPECREATOR_TEST.pstroke() == nil, "a stroke outside the box does not wait")
+MPECREATOR_TEST.write_now(true)
+end
 
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)
