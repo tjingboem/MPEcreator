@@ -1896,80 +1896,95 @@ local function frame()
 end
 
 local function gui()
-    reaper.ImGui_SetNextWindowSize(ctx, 540, 830, reaper.ImGui_Cond_FirstUseEver())
+    reaper.ImGui_SetNextWindowSize(ctx, 540, 640, reaper.ImGui_Cond_FirstUseEver())
     local visible, open = reaper.ImGui_Begin(ctx, "MPEcreator", true)
     if visible then
-        local _, en = reaper.ImGui_Checkbox(ctx, "On (modifier + left drag over a note)", S.enabled); S.enabled = en
-        if reaper.ImGui_RadioButton(ctx, "Ctrl+Alt", S.mod == 1) then S.mod = 1 end
-        reaper.ImGui_SameLine(ctx)
-        if reaper.ImGui_RadioButton(ctx, "Win key", S.mod == 2) then S.mod = 2 end
-        reaper.ImGui_SameLine(ctx)
-        if reaper.ImGui_RadioButton(ctx, "Shift+Win", S.mod == 3) then S.mod = 3 end
-        reaper.ImGui_Text(ctx, string.format("mouse/key state: %d (1 left, 4 ctrl, 8 shift, 16 alt, 32 win)", S.keys or 0))
-        local _, sh = reaper.ImGui_Checkbox(ctx, "Show all curves (faint)", S.show); S.show = sh
-        local _, ss = reaper.ImGui_Checkbox(ctx, "Yellow line for the selected notes", S.show_sel); S.show_sel = ss
-        local _, sb = reaper.ImGui_Checkbox(ctx, "Show the box of the selected note (Win+Alt click)", S.show_box); S.show_box = sb
-        if reaper.ImGui_Button(ctx, "Apply") then reaper.SetExtState("MPEcreator", "cmd", "apply_box", false) end
-        reaper.ImGui_SameLine(ctx)
-        if reaper.ImGui_Button(ctx, "Cancel") then reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false) end
-        reaper.ImGui_SameLine(ctx)
-        if reaper.ImGui_Button(ctx, "Flat") then reaper.SetExtState("MPEcreator", "cmd", "flat_box", false) end
-        if reaper.ImGui_Button(ctx, "Back to the default box") then boxes = {} end
-        if reaper.ImGui_CollapsingHeader(ctx, "Keys") then
-            reaper.ImGui_Text(ctx, "Shift+Win: draw / click (the tool's main action). Drag an edge of the white box: scale.\nShift+Ctrl+Win drag (every tool): make the box over a stretch of the note (a click = the default box). Freehand and Reset to Flat then work only inside it.\nShift+Alt+Win: the opposite (Freehand: smooth, Vibrato: weaker, Smooth: delete a handle).\nWin+Alt click: show or hide the box. Dots: press on the top or bottom line (not on the middle square) to add one and drag it; Shift+Alt+Win click removes it.\nRound handle in the middle of the box: drag = shift the content up/down and sideways (waits for Apply).\nApply, Cancel, Flat and Smooth: the buttons at the top edge of the roll (Shift+Win click).")
-            if S.tool == 1 then reaper.ImGui_Text(ctx, "Freehand: Shift+Win drag draws. With Alt: smoothed.\nWith a box (Shift+Ctrl+Win drag): only what is inside the box is replaced.") end
-            if S.tool == 2 then reaper.ImGui_Text(ctx, "Reset to Flat: Shift+Win click = flat. With a box (Shift+Ctrl+Win drag): flat only inside the box.") end
-            if S.tool == 3 then reaper.ImGui_Text(ctx, "Vibrato: click = flat vibrato; drag = draw the depth envelope (height = depth).\nShift+Ctrl+Win drag = make the box; Shift+Alt+Win click = weaker.") end
-            if S.tool == 4 then reaper.ImGui_Text(ctx, "Smooth: click = handles; drag a handle or a segment; drag away = new curve.\nDouble-click adds a handle; Alt+click deletes one.") end
+        local _, en = reaper.ImGui_Checkbox(ctx, "On", S.enabled); S.enabled = en
+        if reaper.ImGui_BeginTabBar(ctx, "mpc_tabs") then
+            -- ---------- Tools: what you use while working ----------
+            if reaper.ImGui_BeginTabItem(ctx, "Tools") then
+                if reaper.ImGui_RadioButton(ctx, "Freehand", S.tool == 1) then S.tool = 1 end
+                reaper.ImGui_SameLine(ctx)
+                if reaper.ImGui_RadioButton(ctx, "Reset to Flat", S.tool == 2) then S.tool = 2 end
+                reaper.ImGui_SameLine(ctx)
+                if reaper.ImGui_RadioButton(ctx, "Vibrato", S.tool == 3) then S.tool = 3 end
+                reaper.ImGui_SameLine(ctx)
+                if reaper.ImGui_RadioButton(ctx, "Smooth", S.tool == 4) then S.tool = 4 end
+                reaper.ImGui_Separator(ctx)
+                if S.tool == 1 then
+                    local _, sa = reaper.ImGui_SliderInt(ctx, "Smoothing (%)", S.smooth_amt, 0, 100); S.smooth_amt = sa
+                    reaper.ImGui_Text(ctx, "Draw with Shift+Win. Alt while drawing smooths only that stretch.\nThe Smooth button on the roll applies this value inside the box.")
+                end
+                if S.tool == 2 then
+                    reaper.ImGui_Text(ctx, "Click a note: its bends and its release tail are removed.\nWith a box (Shift+Ctrl+Win drag): flat only inside the box.")
+                end
+                if S.tool == 3 then
+                    local _, d = reaper.ImGui_SliderDouble(ctx, "Depth (cents)", S.vib.depth, 0, 600, "%.0f"); S.vib.depth = d
+                    local _, r = reaper.ImGui_SliderDouble(ctx, "Rate (Hz)", S.vib.rate, 2, 10, "%.1f"); S.vib.rate = r
+                    local _, vs = reaper.ImGui_SliderDouble(ctx, "Weaker step (%)", S.vib_step * 100, 10, 100, "%.0f"); S.vib_step = vs / 100
+                    reaper.ImGui_Text(ctx, "Click: flat vibrato. Drag: draw the depth envelope (height above the pitch line).\nShift+Alt+Win click: weaker.")
+                end
+                if S.tool == 4 then
+                    local _, sg = reaper.ImGui_Checkbox(ctx, "Straight segments (no smoothing)", S.straight); S.straight = sg
+                    reaper.ImGui_Text(ctx, "Click a note to show its handles. Drag a handle; drag the curve up/down to bend\na segment; double-click the curve to add a handle; Alt-click a handle deletes it;\ndrag elsewhere to draw a new curve.")
+                end
+                reaper.ImGui_Separator(ctx)
+                local _, sb = reaper.ImGui_Checkbox(ctx, "Show the box of the selected note (Win+Alt click)", S.show_box); S.show_box = sb
+                if reaper.ImGui_Button(ctx, "Back to the default box") then boxes = {} end
+                reaper.ImGui_EndTabItem(ctx)
+            end
+            -- ---------- Settings: set once ----------
+            if reaper.ImGui_BeginTabItem(ctx, "Settings") then
+                reaper.ImGui_Text(ctx, "Keys for the mouse gestures")
+                if reaper.ImGui_RadioButton(ctx, "Ctrl+Alt", S.mod == 1) then S.mod = 1 end
+                reaper.ImGui_SameLine(ctx)
+                if reaper.ImGui_RadioButton(ctx, "Win key", S.mod == 2) then S.mod = 2 end
+                reaper.ImGui_SameLine(ctx)
+                if reaper.ImGui_RadioButton(ctx, "Shift+Win", S.mod == 3) then S.mod = 3 end
+                reaper.ImGui_Separator(ctx)
+                reaper.ImGui_Text(ctx, "What is shown")
+                local _, sh = reaper.ImGui_Checkbox(ctx, "Show all curves (faint)", S.show); S.show = sh
+                local _, ss = reaper.ImGui_Checkbox(ctx, "Yellow line for the selected notes", S.show_sel); S.show_sel = ss
+                if reaper.ImGui_Button(ctx, "Clear curve") then written = nil end
+                reaper.ImGui_Separator(ctx)
+                reaper.ImGui_Text(ctx, "Behaviour")
+                local _, sn = reaper.ImGui_Checkbox(ctx, "Snap to the corners of the notes", S.snap); S.snap = sn
+                if S.snap then
+                    local _, sr = reaper.ImGui_SliderInt(ctx, "Snap distance (px)", S.snap_r, 1, 30); S.snap_r = sr
+                end
+                local _, lm = reaper.ImGui_Checkbox(ctx, "Only inside the time selection", S.limit); S.limit = lm
+                local _, kc = reaper.ImGui_Checkbox(ctx, "Never move notes to another channel", S.keep_channels); S.keep_channels = kc
+                if cache.mpe_like then reaper.ImGui_TextDisabled(ctx, "This take already looks like MPE: notes keep their channels.") end
+                local _, mo = reaper.ImGui_Checkbox(ctx, "MPE member channels only (2-16)", S.members_only); S.members_only = mo
+                reaper.ImGui_Separator(ctx)
+                reaper.ImGui_Text(ctx, "Pitch bend and writing")
+                local _, rg = reaper.ImGui_SliderInt(ctx, "Pitch bend range (semitones)", S.range, 1, 96); S.range = rg
+                if rg ~= saved_range then saved_range = rg; reaper.SetExtState("MPEcreator", "range", tostring(rg), true) end
+                local _, ho = reaper.ImGui_Checkbox(ctx, "Back to neutral after the release", S.hold_on); S.hold_on = ho
+                if S.hold_on then
+                    local _, hs = reaper.ImGui_SliderDouble(ctx, "Release time (s)", S.hold_s, 0.2, 8, "%.1f"); S.hold_s = hs
+                end
+                local _, mt = reaper.ImGui_SliderInt(ctx, "Min ticks", S.min_ticks, 1, 60); S.min_ticks = mt
+                reaper.ImGui_Separator(ctx)
+                reaper.ImGui_Text(ctx, "Position of the overlay on the piano roll")
+                local _, xo = reaper.ImGui_SliderInt(ctx, "Offset X", S.xoff, -100, 100); S.xoff = xo
+                local _, yo = reaper.ImGui_SliderInt(ctx, "Offset Y", S.yoff, -150, 150); S.yoff = yo
+                reaper.ImGui_EndTabItem(ctx)
+            end
+            -- ---------- Help ----------
+            if reaper.ImGui_BeginTabItem(ctx, "Help") then
+                reaper.ImGui_Text(ctx, "Shift+Win: draw / click (the tool's main action). Drag an edge of the white box: scale.\nShift+Ctrl+Win drag (every tool): make the box over a stretch of the note (a click = the default box).\nFreehand and Reset to Flat then work only inside it.\nShift+Alt+Win: the opposite (Freehand: smooth, Vibrato: weaker, Smooth: delete a handle).\nWin+Alt click: show or hide the box.\nDots: press on the top or bottom line (not on the middle square) to add one and drag it;\nShift+Alt+Win click removes it.\nRound handle in the middle of the box: drag = shift the content up/down and sideways (waits for Apply).\nApply, Cancel, Flat and Smooth: the buttons at the top edge of the roll (Shift+Win click).")
+                reaper.ImGui_Separator(ctx)
+                reaper.ImGui_TextDisabled(ctx, "For finding problems")
+                reaper.ImGui_Text(ctx, string.format("mouse/key state: %d (1 left, 4 ctrl, 8 shift, 16 alt, 32 win)", S.keys or 0))
+                reaper.ImGui_Text(ctx, string.format("editor time base: %s (%s)", tostring(S.tb), S.tb and (C.beats({ timebase = S.tb }) and "beats" or "seconds") or "?"))
+                reaper.ImGui_Text(ctx, string.format("last write %.0f ms; preview refresh %.0f ms; vibrato preview %.0f ms (%d CC events in the take)\nwrite parts: delete %.0f, find reset %.0f, insert %.0f, sort %.0f, shapes %.0f ms", S.t_write or 0, S.t_cache or 0, S.t_prev or 0, S.n_events or 0, S.t_del or 0, S.t_ins0 or 0, S.t_ins or 0, S.t_sort or 0, S.t_shape or 0))
+                reaper.ImGui_EndTabItem(ctx)
+            end
+            reaper.ImGui_EndTabBar(ctx)
         end
-        local _, sn = reaper.ImGui_Checkbox(ctx, "Snap to the corners of the notes", S.snap); S.snap = sn
-        if S.snap then
-            local _, sr = reaper.ImGui_SliderInt(ctx, "Snap distance (px)", S.snap_r, 1, 30); S.snap_r = sr
-        end
-        local _, lm = reaper.ImGui_Checkbox(ctx, "Only inside the time selection", S.limit); S.limit = lm
-        local _, kc = reaper.ImGui_Checkbox(ctx, "Never move notes to another channel", S.keep_channels); S.keep_channels = kc
-        reaper.ImGui_Text(ctx, cache.mpe_like and "This take already looks like MPE: notes keep their channels." or "")
-        local _, mo = reaper.ImGui_Checkbox(ctx, "MPE member channels only (2-16)", S.members_only); S.members_only = mo
         reaper.ImGui_Separator(ctx)
-        if reaper.ImGui_RadioButton(ctx, "Freehand", S.tool == 1) then S.tool = 1 end
-        reaper.ImGui_SameLine(ctx)
-        if reaper.ImGui_RadioButton(ctx, "Reset to Flat", S.tool == 2) then S.tool = 2 end
-        reaper.ImGui_SameLine(ctx)
-        if reaper.ImGui_RadioButton(ctx, "Vibrato", S.tool == 3) then S.tool = 3 end
-        reaper.ImGui_SameLine(ctx)
-        if reaper.ImGui_RadioButton(ctx, "Smooth", S.tool == 4) then S.tool = 4 end
-        if S.tool == 1 then
-            local _, sa = reaper.ImGui_SliderInt(ctx, "Smoothing (%)", S.smooth_amt, 0, 100); S.smooth_amt = sa
-            reaper.ImGui_Text(ctx, "Hold Alt while drawing to smooth only that stretch (Shift+Win / Win; not Ctrl+Alt).")
-        end
-        if S.tool == 4 then
-            reaper.ImGui_Text(ctx, "Smooth: click a note to show its handles. Drag a handle; drag the curve")
-            reaper.ImGui_Text(ctx, "up/down to bend a segment; double-click the curve to add a handle;")
-            reaper.ImGui_Text(ctx, "Alt-click a handle to delete it; drag elsewhere to draw a new curve.")
-            local _, sg = reaper.ImGui_Checkbox(ctx, "Straight segments (no smoothing)", S.straight); S.straight = sg
-        end
-        if S.tool == 2 then reaper.ImGui_Text(ctx, "Reset to Flat: click a note to remove its bends and its release tail."
-            .. "\nWith a box (Shift+Ctrl+Win drag across a stretch): flat only inside the box.") end
-        if S.tool == 3 then
-            reaper.ImGui_Text(ctx, "Vibrato = a sine at the Rate, with a depth envelope.\nShift+Ctrl+Win drag across a note: make the box; a click gives the default box back.\nShift+Win drag: draw the envelope (height above the note's pitch line = depth); click: flat at the Depth.\nShift+Alt+Win click: weaker.")
-            local _, vs = reaper.ImGui_SliderDouble(ctx, "Weaker step (%)", S.vib_step * 100, 10, 100, "%.0f"); S.vib_step = vs / 100
-            local _, d = reaper.ImGui_SliderDouble(ctx, "Depth (cents)", S.vib.depth, 0, 600, "%.0f"); S.vib.depth = d
-            local _, r = reaper.ImGui_SliderDouble(ctx, "Rate (Hz)", S.vib.rate, 2, 10, "%.1f"); S.vib.rate = r
-        end
-        reaper.ImGui_Separator(ctx)
-        local _, xo = reaper.ImGui_SliderInt(ctx, "Offset X", S.xoff, -100, 100); S.xoff = xo
-        local _, yo = reaper.ImGui_SliderInt(ctx, "Offset Y", S.yoff, -150, 150); S.yoff = yo
-        local _, rg = reaper.ImGui_SliderInt(ctx, "Pitch bend range (semitones)", S.range, 1, 96); S.range = rg
-        if rg ~= saved_range then saved_range = rg; reaper.SetExtState("MPEcreator", "range", tostring(rg), true) end
-        local _, ho = reaper.ImGui_Checkbox(ctx, "Back to neutral after the release", S.hold_on); S.hold_on = ho
-        if S.hold_on then
-            local _, hs = reaper.ImGui_SliderDouble(ctx, "Release time (s)", S.hold_s, 0.2, 8, "%.1f"); S.hold_s = hs
-        end
-        local _, mt = reaper.ImGui_SliderInt(ctx, "Min ticks", S.min_ticks, 1, 60); S.min_ticks = mt
-        if reaper.ImGui_Button(ctx, "Clear curve") then written = nil end
-        reaper.ImGui_Text(ctx, string.format("editor time base: %s (%s)", tostring(S.tb), S.tb and (C.beats({ timebase = S.tb }) and "beats" or "seconds") or "?"))
-        reaper.ImGui_Text(ctx, string.format("last write %.0f ms; preview refresh %.0f ms; vibrato preview %.0f ms (%d CC events in the take)\nwrite parts: delete %.0f, find reset %.0f, insert %.0f, sort %.0f, shapes %.0f ms", S.t_write or 0, S.t_cache or 0, S.t_prev or 0, S.n_events or 0, S.t_del or 0, S.t_ins0 or 0, S.t_ins or 0, S.t_sort or 0, S.t_shape or 0))
-                reaper.ImGui_TextDisabled(ctx, S.raw_state or "")
+        reaper.ImGui_TextDisabled(ctx, S.raw_state or "")
         reaper.ImGui_Text(ctx, S.lim_note or "")
         reaper.ImGui_Text(ctx, S.status)
         reaper.ImGui_End(ctx)

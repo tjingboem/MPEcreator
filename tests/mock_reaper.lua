@@ -106,6 +106,10 @@ end
 R.ImGui_Begin = function() return true, true end
 R.ImGui_Button = function() return false end
 R.ImGui_CollapsingHeader = function() return false end
+R.ImGui_BeginTabBar = function() return true end
+R.ImGui_BeginTabItem = function() return true end
+R.ImGui_EndTabItem = function() end
+R.ImGui_EndTabBar = function() end
 chunkf()
 
 local pass, fail = 0, 0

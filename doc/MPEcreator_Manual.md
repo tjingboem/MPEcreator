@@ -54,6 +54,14 @@ A curve is measured in piano roll rows from the middle of the note: **one row up
 
 ## The window
 
+The window has three tabs and a status area. **Tools** holds what you use while you work. **Settings** holds what you set once. **Help** has the key summary and the lines for finding problems. The **On** tick at the top and the status lines at the bottom are always there.
+
+- **Tools tab:** the tool (Freehand, Reset to Flat, Vibrato, Smooth) with the settings of the chosen tool (Smoothing, Depth, Rate, Weaker step, Straight segments), the tick "Show the box of the selected note" and "Back to the default box".
+- **Settings tab:** the keys for the mouse gestures (the modifier), what is shown, behaviour (snap, time selection, channels), pitch bend range, release and Min ticks, and the Offset X and Y of the overlay.
+- **Help tab:** the key summary and the diagnostic lines (mouse state, time base, write times).
+
+In detail:
+
 - **On.** Switches MPEcreator on and off. When it is off the layer is removed and the MIDI editor works as before.
 - **The modifier.** Ctrl+Alt, Win key or Shift+Win. Shift+Win is the default. See The modifier keys.
 - **The tool.** Freehand, Reset to Flat, Vibrato or Smooth. The settings of the chosen tool appear below.
