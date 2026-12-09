@@ -106,6 +106,7 @@ R.ImGui_RadioButton = function(_, label, on)
 end
 R.ImGui_Begin = function() return true, true end
 for _, nme in ipairs({ "Col_TitleBg", "Col_TitleBgActive", "Col_TitleBgCollapsed", "Col_Text" }) do R["ImGui_" .. nme] = function() return 1 end end
+R.ImGui_SetNextItemWidth = function() end; R.ImGui_BeginCombo = function() return false end; R.ImGui_OpenPopup = function() end; R.ImGui_BeginPopup = function() return false end
 R.ImGui_PushStyleColor = function() end; R.ImGui_PopStyleColor = function() end
 R.ImGui_GetForegroundDrawList = function() return 1 end; R.ImGui_GetWindowPos = function() return 0, 0 end; R.ImGui_GetWindowWidth = function() return 500 end
 R.ImGui_CalcTextSize = function() return 100, 12 end; R.ImGui_GetFrameHeight = function() return 20 end; R.ImGui_DrawList_AddText = function() end
@@ -1331,6 +1332,31 @@ local lastp = pe and pe.pts[#pe.pts]
 check(pe and lastp.ppq == eb.hi and lastp.value > 8192, "the stroke is cut exactly at the box edge (last point at " .. tostring(lastp and lastp.ppq) .. ", edge " .. eb.hi .. ")")
 reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
 MPECREATOR_TEST.write_now(true)
+end
+
+
+do
+-- (35) import a ReaCat curve into the box
+MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 500, e = 1400, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; step(8)
+local ib = MPECREATOR_TEST.box()
+local entry = { kind = "curve", name = "test", points = { { t = 0, v = 0.5 }, { t = 0.3, v = 1 }, { t = 0.6, v = 0 }, { t = 1, v = 0.5 } } }
+MPECREATOR_TEST.import({ entry = entry })
+step(8)
+local ip = MPECREATOR_TEST.pstroke()
+check(ip and ip.exact and #ip.pts >= 4, "an imported curve waits like a stroke (points " .. tostring(ip and #ip.pts) .. ")")
+local fi, li = first_nonneutral(), last_nonneutral()
+check(fi and li and fi >= ib.lo and li <= ib.hi + 1, "the bends lie inside the box (" .. tostring(fi) .. ".." .. tostring(li) .. ", box " .. ib.lo .. ".." .. ib.hi .. ")")
+local up, down = 0, 0
+for _, c in ipairs(ccs_on(1)) do local v = (c.m2 | (c.m3 << 7)) - 8192; up = math.max(up, v); down = math.min(down, v) end
+check(math.abs(up - ib.At) < 20 and math.abs(down + ib.Ab) < 20, "the largest swings reach the top and bottom of the box (" .. up .. " / " .. down .. ", box " .. ib.At .. " / " .. ib.Ab .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+check(MPECREATOR_TEST.pstroke() == nil and first_nonneutral() == nil, "Cancel takes the imported curve back")
+MPECREATOR_TEST.import({ entry = entry }); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+check(MPECREATOR_TEST.pstroke() == nil and first_nonneutral() ~= nil, "Apply keeps it")
 end
 
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))

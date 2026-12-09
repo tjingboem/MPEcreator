@@ -581,6 +581,48 @@ function M.ctl_reduce(ctl, pct)
     return out
 end
 
+
+-- ---- a ReaCat curve (points t, v both 0..1, shape of each segment) as a list of samples ----
+-- Every point is kept. A segment with a curved shape (2 slow start/end, 3 fast start, 4 fast end, 5 cubic) gets `per` extra samples; a step
+-- (shape 1) holds its value until just before the next point (the extra sample is at t of the next point minus `eps`).
+local function seg_curve(a, b, u)
+    local sh = a.shape or 0
+    if sh == 1 then return a.v end
+    if sh == 2 then u = u * u * (3 - 2 * u)
+    elseif sh == 3 then u = 1 - (1 - u) * (1 - u)
+    elseif sh == 4 then u = u * u
+    elseif sh == 5 then
+        local c1 = a.c1 or (a.v + (b.v - a.v) / 3)
+        local c2 = a.c2 or (a.v + (b.v - a.v) * 2 / 3)
+        local w = 1 - u
+        return w * w * w * a.v + 3 * w * w * u * c1 + 3 * w * u * u * c2 + u * u * u * b.v
+    end
+    return a.v + (b.v - a.v) * u
+end
+function M.curve_samples(points, per, eps)
+    per, eps = per or 12, eps or 1e-6
+    local pts = {}
+    for i, p in ipairs(points or {}) do pts[i] = p end
+    table.sort(pts, function(a, b) return a.t < b.t end)
+    local out = {}
+    for i, a in ipairs(pts) do
+        out[#out + 1] = { t = a.t, v = a.v }
+        local b = pts[i + 1]
+        if b then
+            local sh = a.shape or 0
+            if sh == 1 then
+                if b.t - eps > a.t then out[#out + 1] = { t = b.t - eps, v = a.v } end
+            elseif sh >= 2 then
+                for k = 1, per do
+                    local u = k / (per + 1)
+                    out[#out + 1] = { t = a.t + (b.t - a.t) * u, v = seg_curve(a, b, u) }
+                end
+            end
+        end
+    end
+    return out
+end
+
 function M.copy_ctl(ctl)
     local c = {}
     for i, h in ipairs(ctl) do c[i] = { f = h.f, value = h.value, shape = h.shape } end

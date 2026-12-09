@@ -13,6 +13,17 @@ local dir = info.source:match("^@(.*[/\\])") or ""
 package.path = dir .. "?.lua;" .. package.path
 local C = require("MPEcreator_core")
 
+-- ReaCat: the catalogue the curves come from (ReaNvelopes sends there too). Optional: without the two files the Import menu does not show.
+local ReaCatRx = (function()
+    local ok, Cat = pcall(dofile, dir .. "ReaCat.lua")
+    if not ok or type(Cat) ~= "table" then return nil end
+    package.loaded["ReaCat"] = Cat
+    local ok2, Picker = pcall(dofile, dir .. "ReaCatPicker.lua")
+    if not ok2 or type(Picker) ~= "table" then return nil end
+    return { Cat = Cat, Picker = Picker, st = Picker.new() }
+end)()
+local import_req = nil          -- a curve taken from ReaCat, waiting for the next frame (which knows the box)
+
 if not reaper.JS_Window_FindChildByID or not reaper.ImGui_CreateContext then
     reaper.MB("This script needs js_ReaScriptAPI and ReaImGui (install both with ReaPack).", "MPEcreator", 0)
     return
@@ -1274,7 +1285,7 @@ end
 local function pstroke_result(take)
     local n = find_note(take, pstroke.note)
     if not n or #pstroke.pts < 2 then return nil end
-    local raw = { range = S.range, base = S.smooth_amt, segs = {}, pts = pstroke.pts }
+    local raw = { range = S.range, base = pstroke.exact and 0 or S.smooth_amt, segs = {}, pts = pstroke.pts }
     local events = raw_events(raw, n)
     local first, last = pstroke.pts[1].ppq, pstroke.pts[#pstroke.pts].ppq
     local cb = boxes[bkey(take, n)]
@@ -1341,7 +1352,32 @@ local function apply_stroke(take)
     pstroke = nil
     S.status = "applied: the line is final, the box fits it"
 end
-local function cancel_stroke(take)
+-- a curve from ReaCat fills the white box (start to start, end to end, every point kept); its middle line (v = 0.5) is the pitch line of the note,
+-- and its largest swing reaches the top or bottom of the box. It waits like a stroke: green, already in the bends, Apply or Cancel.
+local cancel_stroke
+local function do_import(take, b, taken)
+    local e = taken.entry
+    if ReaCatRx and taken.id then e = ReaCatRx.Cat.get(taken.id) or e end
+    if not e or e.kind ~= "curve" or not e.points or #e.points < 2 then S.status = "that entry has no curve"; return end
+    if pend then S.status = "a box edit waits: Apply or Cancel it first"; return end
+    if pstroke then cancel_stroke(take) end
+    local samples = C.curve_samples(e.points, 12)
+    local m = 0
+    for _, p in ipairs(samples) do m = math.max(m, math.abs(p.v - 0.5)) end
+    local pts = {}
+    for _, p in ipairs(samples) do
+        local d = m > 1e-9 and (p.v - 0.5) / m or 0
+        local off = d >= 0 and d * b.At or d * b.Ab
+        pts[#pts + 1] = { ppq = math.floor(b.lo + p.t * (b.hi - b.lo) + 0.5), value = math.max(0, math.min(16383, math.floor(8192 + off + 0.5))), alt = false }
+    end
+    pts = stroke_clean(pts)
+    refresh_cache(take)
+    pstroke = { take = take, key = bkey(take, b.note), hash = cache.hash, note = b.note, pts = pts, snap = take_snapshot(take), exact = true }
+    if pstroke_trial(take) then
+        S.status = string.format("imported \"%s\" (%d points) into the box: Apply to finish, Cancel to take it back", e.name or "curve", #pts)
+    else pstroke = nil end
+end
+cancel_stroke = function(take)
     if pstroke and pstroke.snap and pstroke.written then restore_snapshot(take, pstroke.snap); S.status = "cancelled: the take is as it was" end
     pstroke = nil
 end
@@ -1830,7 +1866,12 @@ local function frame()
         pstroke = nil
         S.status = "the waiting stroke was dropped (the note or its MIDI changed)"
     end
-    if pstroke and not stroke and pstroke.amt ~= S.smooth_amt then pstroke_trial(st.take) end        -- the Smoothing slider moved
+    if import_req then
+        local tk = import_req
+        import_req = nil
+        if cur_box and not stroke then do_import(st.take, cur_box, tk) else S.status = "import: select exactly one note (Shift+Win click) so its white box shows" end
+    end
+    if pstroke and not stroke and not pstroke.exact and pstroke.amt ~= S.smooth_amt then pstroke_trial(st.take) end        -- the Smoothing slider moved
     local btn = cur_box and gesture and not stroke and inside and not S.bypass and button_at(mapper, cur_box, pend, st.w, rx, ry, pstroke ~= nil or (active and active.reduced and S.tool == 4) or false) or nil
     local btn_cmd = nil
     if btn and not btn_was then btn_cmd = btn.cmd end
@@ -2290,6 +2331,22 @@ local function gui()
         if reaper.ImGui_BeginTabBar(ctx, "mpc_tabs") then
             -- ---------- Tools: what you use while working ----------
             if reaper.ImGui_BeginTabItem(ctx, "Tools") then
+                if ReaCatRx then          -- a curve from ReaCat / ReaNvelopes goes into the white box of the selected note
+                    local want_pick = false
+                    reaper.ImGui_SetNextItemWidth(ctx, 150)
+                    if reaper.ImGui_BeginCombo(ctx, "##importcurve", "Import curve") then
+                        if reaper.ImGui_Selectable(ctx, "Latest", false) then
+                            local taken, why = ReaCatRx.Picker.takeLatest({ kind = "curve" })
+                            if taken then import_req = taken else S.status = why or "nothing to take yet" end
+                        end
+                        if reaper.ImGui_Selectable(ctx, "ReaCat...", false) then want_pick = true end
+                        reaper.ImGui_EndCombo(ctx)
+                    end
+                    if want_pick then reaper.ImGui_OpenPopup(ctx, "##reacatmpe") end
+                    local taken = ReaCatRx.Picker.popup(ctx, ReaCatRx.st, "##reacatmpe", { kind = "curve", width = 680, noRange = true })
+                    if taken then import_req = taken end
+                    reaper.ImGui_Separator(ctx)
+                end
                 if reaper.ImGui_RadioButton(ctx, "Freehand", S.tool == 1) then S.tool = 1 end
                 reaper.ImGui_SameLine(ctx)
                 if reaper.ImGui_RadioButton(ctx, "Reset to Flat", S.tool == 2) then S.tool = 2 end
@@ -2297,9 +2354,6 @@ local function gui()
                 if reaper.ImGui_RadioButton(ctx, "Vibrato", S.tool == 3) then S.tool = 3 end
                 reaper.ImGui_SameLine(ctx)
                 if reaper.ImGui_RadioButton(ctx, "Points", S.tool == 4) then S.tool = 4 end
-                reaper.ImGui_Separator(ctx)
-                local _, sbv = reaper.ImGui_SliderInt(ctx, "Smooth button (%)", S.smooth_btn, 0, 100); S.smooth_btn = sbv
-                reaper.ImGui_Text(ctx, "The Smooth button on the roll smooths the line inside the box by this value.")
                 reaper.ImGui_Separator(ctx)
                 if S.tool == 1 then
                     local _, sa = reaper.ImGui_SliderInt(ctx, "Smoothing (%)", S.smooth_amt, 0, 100); S.smooth_amt = sa
@@ -2331,6 +2385,10 @@ local function gui()
                 if reaper.ImGui_RadioButton(ctx, "Win key", S.mod == 2) then S.mod = 2 end
                 reaper.ImGui_SameLine(ctx)
                 if reaper.ImGui_RadioButton(ctx, "Shift+Win", S.mod == 3) then S.mod = 3 end
+                reaper.ImGui_Separator(ctx)
+                reaper.ImGui_Text(ctx, "Smooth button")
+                local _, sbv = reaper.ImGui_SliderInt(ctx, "Smooth button (%)", S.smooth_btn, 0, 100); S.smooth_btn = sbv
+                reaper.ImGui_Text(ctx, "The Smooth button on the roll smooths the line inside the box by this value.")
                 reaper.ImGui_Separator(ctx)
                 reaper.ImGui_Text(ctx, "What is shown")
                 local _, sh = reaper.ImGui_Checkbox(ctx, "Show all curves (faint)", S.show); S.show = sh
@@ -2391,6 +2449,6 @@ local function main()
 end
 reaper.atexit(remove_overlay)
 if MPECREATOR_TEST then MPECREATOR_TEST.written = function() return written end; MPECREATOR_TEST.sel = function() return sel_cache.list end
-    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.status = function() return S.status end
+    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end
     MPECREATOR_TEST.roundtrip = function(ctl) return dec_ctl(enc_ctl(ctl)) end; MPECREATOR_TEST.activate = function(take, note) activate(take, note) return active.ctl end end   -- for tests/mock_reaper.lua only
 main()

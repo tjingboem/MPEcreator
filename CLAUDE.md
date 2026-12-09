@@ -55,3 +55,6 @@ The repo becomes MPEcreator and keeps the history of the Linux ReaMPE (github.co
 `lua5.4 tests/mock_reaper.lua`, manual in `doc/ReaMPE_Manual.md`) and GENERATE (the rules and masks of `MPEcreator_idea.md`, not built). Generated curves become one more
 source next to Freehand, Vibrato and ReaCat shapes; the lanes (Smoothing, Scale, Depth, Rate) mould any of them. Direction: non-destructive "clay"
 (see the memory note project-reampe-clay-vision). File names still say ReaMPE; renaming files and the take keys (ReaMPE_memory, ReaMPE_resets) needs a migration, not done.
+
+## 9 Dec 2026 (late): import from ReaCat
+`ReaCat.lua` and `ReaCatPicker.lua` are identical copies of the ReaCat library (as in ReaIR; never edit them here, copy from ~/Claude/ReaCat/lib). `MPEcreator.lua` loads them with pcall (optional). Tools tab: Import curve (Latest / ReaCat...). `do_import` turns the curve into a waiting stroke (`pstroke.exact`, no smoothing): t 0..1 over the box, v 0.5 = pitch line, largest swing = box top/bottom. `C.curve_samples` in the core. Points-mode handles have no cap now (`CTL_MAX = math.huge`). Not tested with a real REAPER/ReaCat yet.

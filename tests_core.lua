@@ -278,5 +278,14 @@ check(#r100 < #r50 + 1 and #r100 >= 2 and #r50 < #ctl, "more reduction, fewer po
 check(r100[1].f == 0 and r100[#r100].f == 1, "the two ends stay")
 end
 
+
+do
+local pts = { { t = 0, v = 0 }, { t = 0.5, v = 1, shape = 2 }, { t = 1, v = 0.5, shape = 1 }, { t = 1.0, v = 0.5 } }
+local out = C.curve_samples({ { t = 0, v = 0, shape = 2 }, { t = 0.5, v = 1 }, { t = 1, v = 0.5 } }, 4)
+check(#out == 3 + 4 and out[1].t == 0 and out[#out].t == 1, "curve_samples keeps every point and adds samples on a curved segment (" .. #out .. ")")
+local st = C.curve_samples({ { t = 0, v = 0.2, shape = 1 }, { t = 1, v = 0.9 } }, 4)
+check(#st == 3 and st[2].v == 0.2 and st[2].t < 1, "a step holds its value until just before the next point")
+end
+
 print(string.format("RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

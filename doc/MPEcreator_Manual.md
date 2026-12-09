@@ -74,6 +74,7 @@ In detail:
 - **Offset X, Offset Y.** Move the layer so that the cyan box sits on the note. Offset Y is 62 by default, which fits the author's system. Offset X is 0.
 - **Back to neutral after the release.** When ticked (the default), the pitch jumps back to neutral after the sound has been released, so the next note on the channel starts clean. The last value holds for the **Release time (s)** slider (0.2 to 8 seconds, default 2): counted from the note end for a curve that ends inside the note, and from the end of your line for a tail you drew past the note end (so a note that is still sounding its release does not flip to 0 when the next note starts). Then the pitch returns to neutral. If you untick the box, the jump comes one tick after a drawn tail. If a curve ends neutral, or an older tail already follows the note, nothing is added. The jump is never placed past the next note's own reset.
 - **Pitch bend range (semitones).** From 1 to 96, default 48. It is remembered between runs.
+- **Smooth button (%).** How much the **Smooth** button on the roll smooths the line inside the box. It is separate from the Smoothing slider of Freehand (which smooths a stroke while you draw it).
 - **Min ticks.** How many ticks must pass between two written points of a Freehand stroke. A lower number keeps more detail and writes more events.
 - **Clear curve.** Removes the yellow line.
 - **The lines of text.** The time base the MIDI editor reports, the time the last write took, what the time selection did, and the status of the last action.
@@ -121,6 +122,14 @@ Vibrato is a **sine wave at the Rate** you set, multiplied by a **depth envelope
 The last half cycle of every vibrato falls to zero depth, so the pitch ends on the curve under it and nothing odd is held after the note ends. The edges of a selection blend in over a few ticks.
 
 Vibrato is added on top of the curve that the note already has. Making vibrato again over the same stretch replaces the earlier vibrato and keeps the curve under it. The take remembers that curve (inside the take, saved with the project), so you can change the vibrato again after closing REAPER. The memory is used only while the note's bends are still exactly what MPEcreator wrote; after a native edit, an existing vibrato counts as the curve of the note.
+
+### Import a curve from ReaCat or ReaNvelopes
+
+In the Tools tab, the **Import curve** menu has **Latest** (the curve ReaCat or ReaNvelopes sent last) and **ReaCat...** (the thumbnail picker). First select a note with Shift+Win click, so its white box shows; the curve goes into that box. It needs the files `ReaCat.lua` and `ReaCatPicker.lua` next to `MPEcreator.lua` (they are in the folder); without them the menu is not shown.
+
+- **Fitting.** The curve starts at the start of the box and ends at its end. Every point is kept (a curved or stepped segment gets extra samples). The middle line of the curve (value 0.5, "Middle" in ReaCat) is the pitch line of the note, and the largest swing reaches the top or bottom of the box. Scale it afterwards with the top and bottom handles, or make the box taller first (Shift+Win+Ctrl on its handles).
+- **Waiting.** The curve is written to the pitch bends at once and shown green inside the box. **Apply** makes it final, **Cancel** puts the take back. A new import replaces a waiting one.
+- **No smoothing.** The curve is written as it is. In Points mode every point becomes a handle (there is no limit on the number), and the Reduce points slider thins them.
 
 ### Points
 
