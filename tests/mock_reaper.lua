@@ -1698,7 +1698,7 @@ do
 -- (54) the red end point in Freehand: dragged near the pitch of another note it snaps onto it; a line runs from the last bend to the box edge
 MPECREATOR_TEST.write_now(false)
 W.ccs = {}
-W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true }, { s = 1200, e = 1600, ch = 2, pitch = 67, sel = false } }
+MPECREATOR_TEST.reset_boxes(); W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true }, { s = 1200, e = 1600, ch = 2, pitch = 67, sel = false } }
 want_tool = 1; want_limit = false; want_smooth = 0; step(8)
 mouse(px(100), py(60), SHIFTWIN); step()
 for i = 1, 10 do mouse(px(100 + i * 40), py(60) - 15 - (i % 3) * 5, SHIFTWIN); step() end          -- a curve over the first half of the note
@@ -1728,7 +1728,7 @@ do
 -- (55) a dragged box edge senses the start of the next note and snaps onto it
 MPECREATOR_TEST.write_now(true)
 W.ccs = {}
-W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true }, { s = 1200, e = 1600, ch = 2, pitch = 67, sel = false } }
+MPECREATOR_TEST.reset_boxes(); W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true }, { s = 1200, e = 1600, ch = 2, pitch = 67, sel = false } }
 want_tool = 1; want_limit = false; want_smooth = 0; step(8)
 local bx55 = MPECREATOR_TEST.box()
 local hx55 = px(bx55.hi) + 14
@@ -1745,7 +1745,7 @@ do
 -- (56) Delete: waiting things are cancelled, the curve is gone and the box of your own is forgotten
 MPECREATOR_TEST.write_now(true)
 W.ccs = {}
-W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
+MPECREATOR_TEST.reset_boxes(); W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
 want_tool = 1; want_limit = false; want_smooth = 0; step(8)
 mouse(px(100), py(60), SHIFTWIN); step()
 for i = 1, 16 do mouse(px(100 + i * 50), py(60) - 40 - (i % 3) * 8, SHIFTWIN); step() end
@@ -1757,7 +1757,7 @@ for i = 1, 8 do mouse(px(300 + i * 25), py(60), SHIFTWIN | 4); step() end
 mouse(px(500), py(60), 0); step(8)
 local small56 = MPECREATOR_TEST.box()
 check(small56 and small56.hi - small56.lo < 400, "(56) setup: a box of your own (" .. tostring(small56 and (small56.hi - small56.lo)) .. " ticks)")
-mouse(LEFT + 280, TOP + 14, SHIFTWIN); step(); mouse(LEFT + 280, TOP + 14, 0); step(8)          -- a click on the Delete button on the roll
+mouse(LEFT + 332, TOP + 14, SHIFTWIN); step(); mouse(LEFT + 332, TOP + 14, 0); step(8)          -- a click on the Delete button on the roll (Apply is there while the box is dashed)
 check(MPECREATOR_TEST.show_box() == true, "(56) the box stays on after Delete")
 MPECREATOR_TEST.show_box(true); step(4)
 local after56 = MPECREATOR_TEST.box()
@@ -1780,7 +1780,7 @@ for _, case in ipairs({ "applied", "waiting" }) do
     if case == "applied" then reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8) end
     local had = false
     for _, c in ipairs(W.ccs) do if c.msg == 0xE0 and math.abs((c.m2 | (c.m3 << 7)) - 8192) > 100 then had = true end end
-    local dx = (case == "waiting") and 400 or 280          -- (Apply and Cancel push the other buttons to the right while something waits)
+    local dx = (case == "waiting") and 400 or 332          -- (Apply and Cancel push the other buttons to the right while something waits)
     mouse(LEFT + dx, TOP + 14, SHIFTWIN); step(); mouse(LEFT + dx, TOP + 14, 0); step(8)
     MPECREATOR_TEST.show_box(true); step(4)
     local still = false
@@ -1794,7 +1794,7 @@ do
 -- (56c) Delete in Points: the handles go with the curve
 MPECREATOR_TEST.write_now(true)
 W.ccs = {}
-W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
+MPECREATOR_TEST.reset_boxes(); W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
 want_tool = 1; want_limit = false; want_smooth = 0; step(8)
 mouse(px(100), py(60), SHIFTWIN); step()
 for i = 1, 16 do mouse(px(100 + i * 50), py(60) - 40 - (i % 3) * 8, SHIFTWIN); step() end
@@ -1802,7 +1802,7 @@ mouse(px(900), py(60) - 40, 0); step(8)
 want_tool = 4; step(8)
 local a56 = MPECREATOR_TEST.active()
 check(a56 and #a56.ctl > 2, "(56c) setup: handles shown (" .. tostring(a56 and #a56.ctl) .. ")")
-mouse(LEFT + 280, TOP + 14, SHIFTWIN); step(); mouse(LEFT + 280, TOP + 14, 0); step(10)
+mouse(LEFT + 332, TOP + 14, SHIFTWIN); step(); mouse(LEFT + 332, TOP + 14, 0); step(10)
 MPECREATOR_TEST.show_box(true); step(6)
 local b56 = MPECREATOR_TEST.active()
 local mx = 0
@@ -1815,7 +1815,7 @@ do
 -- (57) Undo button: nothing waits = REAPER's Undo (action 40029); something waits = Cancel
 W.log = {}
 W.ccs = {}
-W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
+MPECREATOR_TEST.reset_boxes(); W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
 want_tool = 1; want_limit = false; want_smooth = 0; step(8)
 reaper.SetExtState("MPEcreator", "cmd", "undo_box", false); step(4)
 local hit = false
@@ -1827,7 +1827,7 @@ do
 -- (58) the red end point on a WAITING (green) stroke that fills the note, next note starts at the box edge
 MPECREATOR_TEST.write_now(false)
 W.ccs = {}
-W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true }, { s = 960, e = 1600, ch = 2, pitch = 65, sel = false } }
+MPECREATOR_TEST.reset_boxes(); W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true }, { s = 960, e = 1600, ch = 2, pitch = 65, sel = false } }
 want_tool = 1; want_limit = false; want_smooth = 40; step(8)
 mouse(px(2), py(60), SHIFTWIN); step()
 for i = 1, 40 do mouse(px(2 + i * 23), py(60) - ((i * 37) % 60) + 25, SHIFTWIN); step() end
@@ -1857,7 +1857,7 @@ do
 -- (58b) the same with a box of your own that ends inside a longer note
 MPECREATOR_TEST.write_now(false)
 W.ccs = {}
-W.notes = { { s = 0, e = 1600, ch = 1, pitch = 60, sel = true }, { s = 960, e = 1700, ch = 2, pitch = 65, sel = false } }
+MPECREATOR_TEST.reset_boxes(); W.notes = { { s = 0, e = 1600, ch = 1, pitch = 60, sel = true }, { s = 960, e = 1700, ch = 2, pitch = 65, sel = false } }
 want_tool = 1; want_limit = false; want_smooth = 0; step(8)
 local CTRL58 = SHIFTWIN | 4
 mouse(px(2), py(60) - 30, CTRL58); step(); mouse(px(960), py(60) + 30, CTRL58); step(); mouse(px(960), py(60) + 30, 0); step(8)
@@ -1884,7 +1884,7 @@ do
 -- (59) a correction over the whole NOTE but only half of the CURVE (a release tail with an end point on the next note): the tail must stay
 MPECREATOR_TEST.write_now(true)
 W.ccs = {}
-W.notes = { { s = 0, e = 400, ch = 1, pitch = 60, sel = true }, { s = 1200, e = 1800, ch = 2, pitch = 55, sel = false } }
+MPECREATOR_TEST.reset_boxes(); W.notes = { { s = 0, e = 400, ch = 1, pitch = 60, sel = true }, { s = 1200, e = 1800, ch = 2, pitch = 55, sel = false } }
 want_tool = 1; want_limit = false; want_smooth = 0; step(8)
 -- a curve that runs well past the note end and drops to 8192 - 5 semitones at 1200
 W.ccs = {}
@@ -1902,25 +1902,40 @@ check(math.abs(val_at_tick(1199) - before2) < 80, "(59) the end of the tail is s
 end
 
 do
--- (60) Lock: the default box becomes a box of its own at its present size; it survives Apply, does not grow, and Unlock gives the default back
+-- (60) Steps 1 and 2 of his workflow: a selected note has a dashed box (not fixed); dragging a handle and Apply makes it solid (fixed); Apply with nothing
+-- waiting fixes the box as it is; a fixed box does not grow with a stroke and keeps its size through Apply
+MPECREATOR_TEST.reset_boxes()
 MPECREATOR_TEST.write_now(false)
 W.ccs = {}
 W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true }, { s = 1500, e = 1900, ch = 1, pitch = 62, sel = false } }
 want_tool = 1; want_limit = false; want_smooth = 0; step(8)
 local b0 = MPECREATOR_TEST.box()
+check(b0 and not b0.b.locked, "(60) a selected note has a dashed (not fixed) box")
 local lo0, hi0 = b0.lo, b0.hi
-reaper.SetExtState("MPEcreator", "cmd", "lock_box", false); step(6)
+-- drag the right edge handle (14 px outside the right edge) 100 px to the right: a box edit waits
+mouse(px(hi0) + 14, py(60), SHIFTWIN); step()
+mouse(px(hi0) + 60, py(60), SHIFTWIN); step()
+mouse(px(hi0) + 114, py(60), SHIFTWIN); step()
+mouse(px(hi0) + 114, py(60), 0); step(4)
+local bd = MPECREATOR_TEST.box()
+check(bd and bd.hi > hi0 and not bd.b.locked, "(60) dragging a handle makes the canvas bigger and it stays dashed (" .. tostring(bd and bd.hi) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 local b1 = MPECREATOR_TEST.box()
-check(b1 and b1.lo == lo0 and b1.hi == hi0, "(60) the locked box has the size it had")
-mouse(px(100), py(60), SHIFTWIN); step()
-for i = 1, 16 do mouse(px(100 + i * 60), py(60) - 30, SHIFTWIN); step() end          -- the stroke runs past the right edge of the box
-mouse(px(1100), py(60) - 30, 0); step(8)
+check(b1 and b1.b.locked and b1.hi > hi0, "(60) Apply fixes the box (solid) at its new size (" .. tostring(b1 and b1.hi) .. " vs " .. hi0 .. ")")
+local lo1, hi1 = b1.lo, b1.hi
+mouse(px(100), py(60) - 25, SHIFTWIN); step()
+for i = 1, 16 do mouse(px(100 + i * 70), py(60) - 25, SHIFTWIN); step() end          -- the stroke runs past the right edge of the box
+mouse(px(1300), py(60) - 25, 0); step(8)
 reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 local b2 = MPECREATOR_TEST.box()
-check(b2 and b2.lo == lo0 and b2.hi == hi0, "(60) after Apply the locked box has not moved or grown (" .. tostring(b2 and (b2.lo .. "-" .. b2.hi)) .. ")")
-reaper.SetExtState("MPEcreator", "cmd", "lock_box", false); step(6)
+check(b2 and b2.b.locked and b2.lo == lo1 and b2.hi == hi1, "(60) after a stroke and Apply the fixed box has not moved or grown (" .. tostring(b2 and (b2.lo .. "-" .. b2.hi)) .. " vs " .. lo1 .. "-" .. hi1 .. ")")
+-- Apply with nothing waiting fixes a default box
+MPECREATOR_TEST.reset_boxes(); W.ccs = {}; step(8)
 local b3 = MPECREATOR_TEST.box()
-check(MPECREATOR_TEST.status():find("unlocked"), "(60) Unlock works: " .. tostring(MPECREATOR_TEST.status()))
+check(b3 and not b3.b.locked, "(60) a fresh box is dashed")
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local b4 = MPECREATOR_TEST.box()
+check(b4 and b4.b.locked and b4.lo == b3.lo and b4.hi == b3.hi, "(60) Apply with nothing waiting fixes the box as it is")
 MPECREATOR_TEST.write_now(true)
 end
 
@@ -1991,7 +2006,7 @@ do
 -- (63) yellow curve underneath, then several green corrections one after the other
 MPECREATOR_TEST.write_now(false)
 W.ccs = {}
-W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
+MPECREATOR_TEST.reset_boxes(); W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
 want_tool = 1; want_limit = false; want_smooth = 0; step(8)
 mouse(px(2), py(60), SHIFTWIN); step()
 for i = 1, 20 do mouse(px(2 + i * 45), py(60) - 30 - (i % 4) * 6, SHIFTWIN); step() end
@@ -2019,7 +2034,7 @@ do
 -- (64) the same as 59 but the stroke waits (green) (a release tail with an end point on the next note): the tail must stay
 MPECREATOR_TEST.write_now(false)
 W.ccs = {}
-W.notes = { { s = 0, e = 400, ch = 1, pitch = 60, sel = true }, { s = 1200, e = 1800, ch = 2, pitch = 55, sel = false } }
+MPECREATOR_TEST.reset_boxes(); W.notes = { { s = 0, e = 400, ch = 1, pitch = 60, sel = true }, { s = 1200, e = 1800, ch = 2, pitch = 55, sel = false } }
 want_tool = 1; want_limit = false; want_smooth = 0; step(8)
 -- a curve that runs well past the note end and drops to 8192 - 5 semitones at 1200
 W.ccs = {}
@@ -2040,7 +2055,7 @@ do
 -- (66) while a stroke waits, a press on the round handle in the middle of the box starts the next stroke (the box cannot be edited then)
 MPECREATOR_TEST.write_now(false)
 W.ccs = {}
-W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
+MPECREATOR_TEST.reset_boxes(); W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
 want_tool = 1; want_limit = false; want_smooth = 0; step(8)
 mouse(px(2), py(60) - 25, SHIFTWIN); step()
 for i = 1, 20 do mouse(px(2 + i * 45), py(60) - 25 - (i % 4) * 6, SHIFTWIN); step() end
@@ -2057,7 +2072,7 @@ end
 do
 -- (44) the F-key gesture: hold F5 and press the left button (no Win or Shift); without the key nothing happens
 W.ccs = {}
-W.notes = { { s = 0, e = 1500, ch = 1, pitch = 60, sel = false } }
+MPECREATOR_TEST.reset_boxes(); W.notes = { { s = 0, e = 1500, ch = 1, pitch = 60, sel = false } }
 want_tool = 1; want_mod = 4; step(4)
 local function draw_line(state)
     mouse(px(100), py(60), state); step()

@@ -228,7 +228,7 @@ local function time_range(take, note)
 end
 -- the events a tool made for the whole note -> only the part inside the time selection changes (the rest stays as it is); nil = refused
 local curve_end_of = function() return nil end          -- set after box_for: where the written curve of a note ends (its release tail included)
-local function limited(take, note, events, drawn, forced, edge)
+local function limited(take, note, events, drawn, forced, edge, keep_after)
     refresh_cache(take)
     -- events may go on after note-off (a Freehand stroke drawn past the note end): the edit then covers that tail as well
     local tail = events[#events] and events[#events].ppq >= note.e and events[#events].ppq or nil
@@ -256,7 +256,7 @@ local function limited(take, note, events, drawn, forced, edge)
     end
     refresh_cache(take)
     local existing = cache.ev[note.ch] or {}
-    if S.bypass or forced then          -- only a stretch changes: the old curve after it (its release tail, an end point on the next note) stays in the result
+    if keep_after and (S.bypass or forced) then          -- a stroke over a stretch: the old curve after it (its release tail, an end point on the next note) stays in the result
         local ce = curve_end_of(take, note)
         if ce and (not tail or ce > tail) then tail = ce end
     end
@@ -991,7 +991,7 @@ local function box_geom(mapper, b, P)
     return g
 end
 -- the buttons above the white box: Apply and Cancel while an edit waits, Flat always (pressed with the base gesture, like everything else)
-local BTN = { { "apply_box", "Apply", 52, true }, { "cancel_box", "Cancel", 56, true }, { "flat_box", "Clear curve", 80, false, false, true }, { "redo_raw", "Smooth", 60, false }, { "copy_box", "Copy", 44, false }, { "paste_box", "Paste", 50, false }, { "delete_box", "Delete", 52, false }, { "lock_box", "Lock", 54, false }, { "undo_box", "Undo", 46, false, false, true },
+local BTN = { { "apply_box", "Apply", 52, true }, { "cancel_box", "Cancel", 56, true }, { "flat_box", "Clear curve", 80, false, false, true }, { "redo_raw", "Smooth", 60, false }, { "copy_box", "Copy", 44, false }, { "paste_box", "Paste", 50, false }, { "delete_box", "Delete", 52, false }, { "undo_box", "Undo", 46, false, false, true },
               { "gp_straight", "Straight", 66, false, true }, { "gp_ease_in", "Slow start", 78, false, true }, { "gp_ease_out", "Slow end", 70, false, true },
               { "gp_s_curve", "S-curve", 64, false, true }, { "gp_s_reverse", "Reverse S", 78, false, true } }          -- 5th field: the Glide curve presets (shown only in Glide mode)
 local function box_buttons(mapper, b, P, roll_w, waiting)
@@ -1000,13 +1000,13 @@ local function box_buttons(mapper, b, P, roll_w, waiting)
     for _, kn in ipairs(g.tk) do ytop = math.min(ytop, g.top(kn[1])) end
     local total, list = 0, {}
     for _, d in ipairs(BTN) do
-        if (S.tool ~= 6 and not d[5] and (P or waiting or not d[4])) or (S.tool == 6 and ((waiting and d[4]) or d[5] or d[6])) then list[#list + 1] = d; total = total + d[3] + 4 end          -- Glide mode: no box; Apply and Cancel while a glide waits, and the curve presets
+        if (S.tool ~= 6 and not d[5] and (P or waiting or not d[4] or (d[1] == "apply_box" and not b.locked))) or (S.tool == 6 and ((waiting and d[4]) or d[5] or d[6])) then list[#list + 1] = d; total = total + d[3] + 4 end          -- Glide mode: no box; Apply and Cancel while a glide waits, and the curve presets
     end
     local x = 6                        -- fixed in the top left corner: it does not move with zoom or scrolling
     local y = 4                      -- a row at the top edge of the roll
     local out = {}
     for _, d in ipairs(list) do
-        out[#out + 1] = { cmd = d[1], label = (d[1] == "lock_box" and b.locked) and "Unlock" or d[2], x = math.floor(x), y = math.floor(y), w = d[3], h = 22 }
+        out[#out + 1] = { cmd = d[1], label = d[2], x = math.floor(x), y = math.floor(y), w = d[3], h = 22 }
         x = x + d[3] + 4
     end
     return out
@@ -1082,17 +1082,17 @@ local function drop_pend(take)
     if pend and pend.snap and pend.written then restore_snapshot(take, pend.snap) end
     pend = nil
 end
-local function apply_pend(take)
+local function apply_pend(take, keep_open)          -- keep_open: a canvas without a curve is only resized; it stays dashed until Apply fixes it
     local P = pend
     if not P then return end
     pend = nil
     if P.b.flat then
-        setbox(P.key, { lo = P.lo2, hi = P.hi2, At = P.b.At * P.kt, Ab = P.b.Ab * P.kb })
+        boxes[P.key] = { lo = P.lo2, hi = P.hi2, At = P.b.At * P.kt, Ab = P.b.Ab * P.kb, locked = (not keep_open) or nil }
         S.status = "box resized (it has no curve yet)"
         return
     end
     if P.written then
-        setbox(P.key, { lo = math.max(P.b.floor or P.b.note.s, P.lo2 + (P.dt or 0)), hi = P.hi2 + (P.dt or 0) })
+        setbox(P.key, { lo = math.max(P.b.floor or P.b.note.s, P.lo2 + (P.dt or 0)), hi = P.hi2 + (P.dt or 0), locked = true })
         written = nil
         S.status = "box applied"
         return
@@ -1102,7 +1102,7 @@ local function apply_pend(take)
     local out = n and limited(take, n, evs, { rlo, rhi }, true)
     local ch = out and write_curve(take, n, out, "warp box", false)
     if ch then
-        setbox(P.key, { lo = math.max(P.b.floor or P.b.note.s, P.lo2 + (P.dt or 0)), hi = P.hi2 + (P.dt or 0) })
+        setbox(P.key, { lo = math.max(P.b.floor or P.b.note.s, P.lo2 + (P.dt or 0)), hi = P.hi2 + (P.dt or 0), locked = true })
         written = nil
         S.status = "box applied"
     else
@@ -1116,10 +1116,10 @@ local function box_hit(mapper, b, x, y)
         for i, d in ipairs(pend.dots) do
             local dx = g.px(d.t2)
             local dy = d.side == "t" and g.top(d.t2) - 14 or g.bot(d.t2) + 14
-            if (x - dx) ^ 2 + (y - dy) ^ 2 <= 100 then return { kind = "dot", i = i } end
+            if (x - dx) ^ 2 + (y - dy) ^ 2 <= 169 then return { kind = "dot", i = i } end
         end
     end
-    if not b.flat and (x - g.px(0.5)) ^ 2 + (y - g.cm) ^ 2 <= 144 then return { kind = "move" } end     -- the round handle in the middle shifts the content
+    if not b.flat and (x - g.px(0.5)) ^ 2 + (y - g.cm) ^ 2 <= 225 then return { kind = "move" } end     -- the round handle in the middle shifts the content
     local tol = 8
     local in_x = x >= g.x1 - tol and x <= g.x2 + tol
     local u2 = (x - g.x1) / math.max(1, g.x2 - g.x1)
@@ -1129,12 +1129,12 @@ local function box_hit(mapper, b, x, y)
     local in_y = y >= math.min(hi_y, ytop or hi_y) - tol and y <= math.max(lo_y, ybot or lo_y) + tol
     -- the left and right edges are NOT grabbable along their line (a stroke must be able to start at the note start): only their square handles,
     -- which sit 14 px outside the box
-    local ex = ((x - (g.x1 - 14)) ^ 2 + (y - g.cm) ^ 2 <= 100 and "l") or ((x - (g.x2 + 14)) ^ 2 + (y - g.cm) ^ 2 <= 100 and "r") or nil
+    local ex = ((x - (g.x1 - 14)) ^ 2 + (y - g.cm) ^ 2 <= 169 and "l") or ((x - (g.x2 + 14)) ^ 2 + (y - g.cm) ^ 2 <= 169 and "r") or nil
     -- the top and bottom handles also sit 14 px outside the box (above the top line, below the bottom line), in the middle of the box
     local hx = g.px(0.5)
     local ey, on_handle
-    if (x - hx) ^ 2 + (y - (g.top(0.5) - 14)) ^ 2 <= 100 then ey, on_handle = "t", true
-    elseif (x - hx) ^ 2 + (y - (g.bot(0.5) + 14)) ^ 2 <= 100 then ey, on_handle = "b", true
+    if (x - hx) ^ 2 + (y - (g.top(0.5) - 14)) ^ 2 <= 169 then ey, on_handle = "t", true
+    elseif (x - hx) ^ 2 + (y - (g.bot(0.5) + 14)) ^ 2 <= 169 then ey, on_handle = "b", true
     elseif not b.flat then          -- the line itself adds a dot; a box without a curve has no dots: its lines are free for drawing
         ey = (ytop and math.abs(y - ytop) <= tol and "t") or (ybot and math.abs(y - ybot) <= tol and "b") or nil
     end
@@ -1349,10 +1349,10 @@ local function pstroke_result(take)
     local cb = boxes[bkey(take, n)]
     local out, lead
     if cb and cb.lo then          -- a canvas: only inside it
-        out = limited(take, n, events, { math.max(first, cb.lo), math.min(last, cb.hi) }, true)
+        out = limited(take, n, events, { math.max(first, cb.lo), math.min(last, cb.hi) }, true, nil, true)
         lead = false
     else
-        out = limited(take, n, events, { first, last }, is_correction(take, n, first, last))          -- a correction: only the stretch drawn over is replaced, the rest of the curve stays
+        out = limited(take, n, events, { first, last }, is_correction(take, n, first, last), nil, true)          -- a correction: only the stretch drawn over is replaced, the rest of the curve stays
         lead = out == events
     end
     return n, out, lead, raw, cb and cb.lo and true or false
@@ -2115,7 +2115,7 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
         local col, a_ = 0xFFFFFFFF, (bv.dragging or bv.P) and 1 or 0.85
         local function seg(x1, y1, x2, y2) reaper.JS_LICE_Line(ov.bm, math.floor(x1), math.floor(y1), math.floor(x2), math.floor(y2), col, a_, "COPY", false) end
         -- the border: dashed while the box can still change by itself (it follows and widens with the curve), solid when it is locked
-        local locked = bv.b.locked
+        local locked = bv.b.locked and not bv.P and not bv.dragging
         local function bseg(x1, y1, x2, y2)
             if locked then return seg(x1, y1, x2, y2) end
             local dx, dy = x2 - x1, y2 - y1
@@ -2142,6 +2142,10 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
         end
         bseg(g.x1, g.top(0), g.x1, g.bot(0))
         bseg(g.x2, g.top(1), g.x2, g.bot(1))
+        if bv.b.flat then          -- a canvas without a curve: the flat line on the pitch of the note, green while the box can still change, yellow once it is solid
+            local waits = bv.P or bv.dragging or not bv.b.locked
+            thick(ov.bm, g.x1, g.cm, g.x2, g.cm, waits and 0xFF40FF70 or 0xFFFFD040)
+        end
         local function square(x, y, fill)
             x, y = math.floor(x), math.floor(y)
             reaper.JS_LICE_FillRect(ov.bm, x - 6, y - 6, 13, 13, 0xFF000000, 1, "COPY")
@@ -2692,6 +2696,12 @@ local function frame()
             elseif pstroke and not stroke then apply_stroke(st.take)
             elseif pend and not stroke then apply_pend(st.take)
             elseif active and active.reduced and not stroke then commit_ctl(st.take); S.status = "points reduced and written"
+            elseif cur_box and S.tool ~= 6 and not stroke and not cur_box.locked then
+                local key = bkey(st.take, cur_box.note)          -- nothing waits: Apply fixes the box as it is (solid)
+                local c = boxes[key]
+                boxes[key] = { lo = cur_box.lo, hi = cur_box.hi, At = cur_box.At, Ab = cur_box.Ab, locked = true }
+                box_memo = { key = nil, box = nil }
+                S.status = "box fixed: it keeps this size; drag a handle to change it again"
             else S.status = "Apply arrived, but nothing is waiting" end
         elseif cmd == "delete_box" then
             if S.tool == 6 or stroke or not cur_box then S.status = "Delete: select exactly one note (not in Connect notes)"
@@ -2714,18 +2724,6 @@ local function frame()
                     cur_box = get_box(st.take)
                 end
                 S.status = "Delete: the curve is flat and a box of your own is forgotten"
-            end
-        elseif cmd == "lock_box" then
-            if S.tool == 6 or stroke or not cur_box then S.status = "Lock: select exactly one note (not in Connect notes)"
-            else
-                local key = bkey(st.take, cur_box.note)
-                local c = boxes[key]
-                if c and c.locked then boxes[key] = nil; S.status = "box unlocked: it follows the curve again"
-                else
-                    boxes[key] = { lo = cur_box.lo, hi = cur_box.hi, At = cur_box.At, Ab = cur_box.Ab, locked = true }
-                    S.status = "box locked: it keeps this size, what you draw changes only inside it"
-                end
-                box_memo = { key = nil, box = nil }
             end
         elseif cmd == "copy_box" then
             if S.tool ~= 6 and not stroke then copy_box(st.take, cur_box) end
@@ -2971,7 +2969,7 @@ local function frame()
     elseif stroke and not gesture and stroke.tool == 5 then
         local b, p = stroke.box, stroke.p
         if pend and pend.b.flat and #pend.dots == 0 then
-            apply_pend(st.take)               -- a box without a curve has nothing to write: the canvas is simply set
+            apply_pend(st.take, true)               -- a box without a curve has nothing to write: the canvas is simply set (dashed until Apply)
             p = nil
         elseif pend then
             pend_preview(st.take, pend)
@@ -3129,7 +3127,7 @@ local function frame()
                 if is_correction(st.take, n, drawn[1], drawn[2]) then vforced = true end          -- a correction: only the stretch drawn over is replaced
             end
             local before = events
-            events = limited(st.take, n, events, drawn, vforced)
+            events = limited(st.take, n, events, drawn, vforced, nil, true)
             lead = stroke.tool == 1 and events == before       -- a whole-note stroke: neutral before the line starts
             if not events then
                 S.status = S.lim_note or "nothing to change here"
@@ -3396,6 +3394,6 @@ local function main()
 end
 reaper.atexit(remove_overlay)
 if MPECREATOR_TEST then MPECREATOR_TEST.written = function() return written end; MPECREATOR_TEST.sel = function() return sel_cache.list end
-    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.show_box = function(v) if v ~= nil then S.show_box = v end; return S.show_box end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.endpt = function() if endpt_view then return endpt_view.x, endpt_view.y end end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.preset = function(n) glide_preset_req = n end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
+    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.reset_boxes = function() boxes = {}; box_memo = { key = nil, box = nil } end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.show_box = function(v) if v ~= nil then S.show_box = v end; return S.show_box end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.endpt = function() if endpt_view then return endpt_view.x, endpt_view.y end end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.preset = function(n) glide_preset_req = n end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
     MPECREATOR_TEST.roundtrip = function(ctl) return dec_ctl(enc_ctl(ctl)) end; MPECREATOR_TEST.activate = function(take, note) activate(take, note) return active.ctl end end   -- for tests/mock_reaper.lua only
 main()

@@ -90,3 +90,16 @@ Rule (his, 12 Dec): reducing points is always a creative choice, never imposed. 
 Decided 12 Dec: Apply and Cancel stay in Connect notes. The red status line is centred at the bottom of the window (built).
 
 Decided 12 Dec (his choice, no change): MPEcreator does NOT ask "convert to channels 2-16?" and does NOT limit itself to selected notes. As now: Freehand and Points edit the note under the pointer, Connect notes and Clear curve/Copy/Paste the selected notes; the channel decision looks at ALL notes of the take, and only the edited note is moved, silently, to a free member channel. Not wanted: a conversion question row, an always-available Convert button, a selected-only rule.
+
+## 5. His workflow (12 Dec 2026, evening): the basis to build on
+
+Dashed = can still change, solid = fixed. Green = editable, yellow = written and fixed.
+1. Nothing selected: grey faint curves (built).
+2. Select a note: dashed box, flat green line (nothing written). Drag handles to size the canvas (the box stays dashed); Apply fixes the box (solid; the flat line turns yellow). BUILT 12 Dec: Apply with nothing waiting fixes the box; Apply of a box edit fixes it; Lock button removed; the Apply button shows while the box is dashed.
+3. Draw or import into the empty canvas: green, stays where drawn, the rest of the canvas flat. NOT yet changed.
+4. Apply: yellow; a fixed box and a fixed curve; the red spot sits on the right edge of the box (at the end of the flat part). NOT yet: Apply of a stroke should fix the box too.
+5. Drag a handle or add a cyan dot on a solid box: the box turns dashed, box and curve stretch together (green); Apply makes both fixed again. NOT yet for a box with a curve (a locked box stays solid while dragging).
+6. The round handle: same (box turns dashed, move up/down, Apply fixes). NOT yet checked.
+7. Shift+Ctrl+Win drag inside the solid box: an inner box (cyan, dashed) = a selection; Clear curve, Import, Draw act only inside it; a click outside ends it. Not built.
+Title bar echoes the colours: yellow = on, green = something waits, cyan = selection (cyan not built). Step 8 (the red spot, snapping to a note start) comes later.
+Question left open: how a solid box becomes dashed again (a handle press, per step 5).
