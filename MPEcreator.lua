@@ -859,6 +859,15 @@ local function box_universe(take, n)
     local c = boxes[bkey(take, n)]
     return { lo = b.lo, hi = b.hi, custom = (c and c.lo) and true or false }
 end
+-- The default box adapts in time (his rule 12 Dec): a stroke past its right or left edge widens it to where the stroke ends, up to the reset before the next
+-- note on the channel (right) and back to the end of the previous note on the channel (left). A box made by hand (Shift+Ctrl+Win+drag) never grows.
+local function widened_universe(take, n, ub, first_ppq, last_ppq)
+    if not ub or ub.custom then return ub end
+    refresh_cache(take)
+    local lo = math.min(ub.lo, math.max(first_ppq, lead_floor(n)))
+    local hi = math.max(ub.hi, math.min(last_ppq, chan_limit(n)))
+    return { lo = lo, hi = hi, custom = false, widened = (lo < ub.lo or hi > ub.hi) }
+end
 -- ---------- warping the box with dots ----------
 -- A pending edit of the box: P = { b = the box as it was, lo2, hi2 = its new ends, kt, kb = scale of the part above / below the pitch line,
 -- dots = { { u = original place 0..1 along the box, t2 = new place 0..1, k = scale there, side = "t" or "b" } } }.
@@ -1150,7 +1159,7 @@ end
 -- the raw Freehand stroke (the clay): range, then points ppq,value,alt (value in 14-bit bend units before any smoothing)
 local function enc_raw(raw)
     local t, g = {}, {}
-    for i, p in ipairs(raw.pts) do t[i] = string.format("%.0f,%d,%d", p.ppq, p.value, p.alt and 1 or 0) end
+    for i, p in ipairs(raw.pts) do t[i] = string.format("%.0f,%.0f,%d", p.ppq, p.value, p.alt and 1 or 0) end
     for i, sg in ipairs(raw.segs or {}) do g[i] = string.format("%.0f,%.0f,%d", sg.lo, sg.hi, sg.amt) end
     return raw.range .. ";" .. (raw.base or 0) .. ";" .. table.concat(g, "/") .. ";" .. table.concat(t, "/")
 end
@@ -2792,6 +2801,12 @@ local function frame()
         if stroke.tool == 1 and not S.write_now then
             local ub = box_universe(st.take, n)
             if ub then
+            local function stroke_span()          -- the ppq range of the stroke
+                local x1, x2 = math.huge, -math.huge
+                for _, p in ipairs(stroke.pts) do x1 = math.min(x1, p.x); x2 = math.max(x2, p.x) end
+                return mapper.ppq(x1), mapper.ppq(x2)
+            end
+                do local f1, f2 = stroke_span(); ub = widened_universe(st.take, n, ub, f1, f2) end          -- the default box grows with the stroke
                 -- the stroke waits for Apply: it is kept in ppq / value, only the part inside the box (the universe of the edit)
                 local rh = view.rowHeight
                 local base = mapper.y(n.pitch)
@@ -2834,12 +2849,18 @@ local function frame()
         if stroke.tool == 1 then
             local ub = box_universe(st.take, n)
             if ub and not ub.custom then
-                -- the default box is the universe of the edit: the part of the stroke outside it is ignored (widen the box first to draw outside)
+            local function stroke_span()          -- the ppq range of the stroke
+                local x1, x2 = math.huge, -math.huge
+                for _, p in ipairs(stroke.pts) do x1 = math.min(x1, p.x); x2 = math.max(x2, p.x) end
+                return mapper.ppq(x1), mapper.ppq(x2)
+            end
+                do local f1, f2 = stroke_span(); ub = widened_universe(st.take, n, ub, f1, f2) end          -- the default box grows with the stroke
+                -- the default box is the universe of the edit: it grows with the stroke up to the neighbouring notes; what lies beyond is ignored
                 local x1, x2 = mapper.x(ub.lo), mapper.x(ub.hi)
                 local kept = {}
                 for _, p in ipairs(stroke.pts) do if p.x >= x1 and p.x <= x2 then kept[#kept + 1] = p end end
                 if #kept < 2 then
-                    S.status = "the stroke lies outside the box: widen the box first (Shift+Ctrl+Win drag, or the end handles)"
+                    S.status = "the stroke lies outside the box and beyond the neighbouring notes: nothing to write"
                     stroke = nil
                     goto done
                 end

@@ -1042,7 +1042,7 @@ end
 mouse(px(300), py(60) - 30, SHIFTWIN); step()
 for i = 1, 20 do mouse(px(300 + i * 35), py(60) - 30 - i, SHIFTWIN); step() end
 mouse(px(1000), py(60) - 50, 0); step(8)
-check(first_nonneutral() and first_nonneutral() >= 495, "with the default box, the part of a stroke before the note is ignored (first bend at " .. tostring(first_nonneutral()) .. ")")
+check(first_nonneutral() and first_nonneutral() < 400, "the default box widens: the part of a stroke before the note is kept (first bend at " .. tostring(first_nonneutral()) .. ")")
 -- widen the box before the note (Shift+Ctrl+Win drag), then draw in it
 W.ccs = {}
 step(3)
@@ -1179,7 +1179,8 @@ check(MPECREATOR_TEST.pstroke() == nil and first_nonneutral() == nil, "Cancel dr
 -- outside the box: nothing
 W.ccs = {}
 stroke_at(100, 300, 20)
-check(MPECREATOR_TEST.pstroke() == nil, "a stroke outside the box does not wait")
+check(MPECREATOR_TEST.pstroke() ~= nil, "a stroke past the edge of the default box widens it and waits")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
 MPECREATOR_TEST.write_now(true)
 end
 
@@ -1674,6 +1675,24 @@ check(bends_in(2000, 2400) == 0 and bends_in(3000, 3500) == 0, "(52) Cancel take
 reaper.SetExtState("MPEcreator", "cmd", "paste_box", false); step(8)
 reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 check(bends_in(2000, 2400) > 3 and MPECREATOR_TEST.status():find("applied"), "(52) Apply keeps it: " .. tostring(MPECREATOR_TEST.status()))
+end
+
+do
+-- (53) the default box widens in time with a stroke, up to the neighbouring notes on the channel
+MPECREATOR_TEST.write_now(false)
+W.ccs = {}
+W.notes = { { s = 0, e = 400, ch = 1, pitch = 60, sel = false }, { s = 1000, e = 1400, ch = 1, pitch = 62, sel = true }, { s = 2200, e = 2500, ch = 1, pitch = 64, sel = false } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(150), py(62), SHIFTWIN); step()
+for i = 1, 30 do mouse(px(150 + i * 70), py(62) - 20 - (i % 4) * 6, SHIFTWIN); step() end          -- from tick 150 to 2250
+mouse(px(2250), py(62) - 30, 0); step(8)
+local bs = {}
+for _, c in ipairs(W.ccs) do if c.msg == 0xE0 and (c.m2 | (c.m3 << 7)) ~= 8192 then bs[#bs + 1] = c.ppq end end
+table.sort(bs)
+check(#bs > 5 and bs[1] >= 401 and bs[1] < 1000, "(53) left: the box grew back to the previous note's end, not further (first bend " .. tostring(bs[1]) .. ")")
+check(bs[#bs] > 1500 and bs[#bs] < 2200, "(53) right: the box grew past the note end, up to the next note's reset (last bend " .. tostring(bs[#bs]) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+MPECREATOR_TEST.write_now(true)
 end
 
 do
