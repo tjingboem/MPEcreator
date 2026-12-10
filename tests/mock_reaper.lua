@@ -117,6 +117,10 @@ R.ImGui_CalcTextSize = function() return 100, 12 end; R.ImGui_GetFrameHeight = f
 R.ImGui_Button = function() return false end
 R.ImGui_CollapsingHeader = function() return false end
 R.ImGui_IsItemHovered = function() return false end
+R.ImGui_GetWindowWidth = function() return 540 end; R.ImGui_GetWindowHeight = function() return 640 end
+R.ImGui_CalcTextSize = function(_, s) return #tostring(s) * 8, 18 end
+R.ImGui_SetCursorPosX = function() end; R.ImGui_SetCursorPosY = function() end; R.ImGui_GetCursorPosY = function() return 500 end
+R.ImGui_PushTextWrapPos = function() end; R.ImGui_PopTextWrapPos = function() end
 R.ImGui_BeginTabBar = function() return true end
 R.ImGui_BeginTabItem = function() return true end
 R.ImGui_EndTabItem = function() end
@@ -1645,6 +1649,31 @@ local n51 = MPECREATOR_TEST.pstroke() and #MPECREATOR_TEST.pstroke().pts or 0
 check(n51 > 30, "(51) the import keeps all its points although Resolution is 6 (" .. n51 .. ")")
 reaper.SetExtState("ReaCat", "resolution", "0", true)
 reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+end
+
+do
+-- (52) copy and paste of the box: the curve keeps its own size and lands at the start of the selected notes; Apply or Cancel
+MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true }, { s = 2000, e = 2400, ch = 2, pitch = 64, sel = false }, { s = 3000, e = 3500, ch = 3, pitch = 67, sel = false } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 16 do mouse(px(100 + i * 50), py(60) - 40 - (i % 3) * 8, SHIFTWIN); step() end
+mouse(px(900), py(60) - 40, 0); step(8)
+local nb52 = #W.ccs
+check(nb52 > 4, "(52) setup: a curve on the first note (" .. nb52 .. " bends)")
+reaper.SetExtState("MPEcreator", "cmd", "copy_box", false); step(8)
+check(MPECREATOR_TEST.status():find("clipboard"), "(52) Copy: " .. tostring(MPECREATOR_TEST.status()))
+W.notes[1].sel = false; W.notes[2].sel = true; W.notes[3].sel = true; step(8)
+reaper.SetExtState("MPEcreator", "cmd", "paste_box", false); step(8)
+local function bends_in(a, b) local n = 0 for _, c in ipairs(W.ccs) do if c.msg == 0xE0 and c.ppq >= a and c.ppq <= b and (c.m2 | (c.m3 << 7)) ~= 8192 then n = n + 1 end end return n end
+check(bends_in(2000, 2400) > 3 and bends_in(3000, 3500) > 3, "(52) the curve is pasted into both selected notes (" .. bends_in(2000, 2400) .. " / " .. bends_in(3000, 3500) .. ")")
+check(MPECREATOR_TEST.status():find("waiting"), "(52) the paste waits: " .. tostring(MPECREATOR_TEST.status()))
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+check(bends_in(2000, 2400) == 0 and bends_in(3000, 3500) == 0, "(52) Cancel takes the paste back")
+reaper.SetExtState("MPEcreator", "cmd", "paste_box", false); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+check(bends_in(2000, 2400) > 3 and MPECREATOR_TEST.status():find("applied"), "(52) Apply keeps it: " .. tostring(MPECREATOR_TEST.status()))
 end
 
 do

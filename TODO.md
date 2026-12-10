@@ -28,7 +28,7 @@ Made 11 Dec 2026 from his random thoughts. 12 Dec: sections 1 and 2 are BUILT an
 4. His correction (11 Dec): the release lets a curve run on past the note's end, so the curve of a note has its own end, usually later than the note. Connect notes puts a red point at that end (the last bend of the chain, release tail included) and connects from there to the selected note; with no curve the point sits at the note's own end as now. The line from that point to the next note is the only part written; the curve before it stays.
 5. Why it waits: a glide that is already written is itself a chain of bends from the note start to the next note, so "the end of the curve" would move to the end of the glide and the read-back of a written glide (end spot, Bezier handle) would break. We need a way to tell a drawn curve from a written glide (a mark in the take memory, like the Freehand records) before building. Design question to settle first: where does the "end of the curve" lie when the note has several bends, and does the glide start there or at the last bend that is not the neutral reset? Earlier (9 Dec) he replaced the idea of a glide from the end of a curve through the gap by the line over the first note; this thought brings it back in a refined form. Decide how the two live together.
 
-## 2c. Copy and paste of the box (his idea, 12 Dec)
+## 2c. Copy and paste of the box (his idea, 12 Dec) - BUILT 12 Dec (not yet tried in REAPER; open: the part of a box before the note start; the box is only a custom box of the pasted size)
 
 1. Copy takes the white box of the selected note with its content (the curve). Paste puts that box on the selected note(s) at its own size: NOT scaled to the note, so the box may be narrower or wider than the target note. The scaling is done afterwards with the box handles, as for any box. Same bend amounts and same duration as the original.
 2. Roll buttons Copy and Paste next to Clear curve in Freehand and Points. Paste waits for Apply or Cancel.
@@ -46,15 +46,16 @@ Made 11 Dec 2026 from his random thoughts. 12 Dec: sections 1 and 2 are BUILT an
 
 1. F-key option: REAPER sees a plain click, Shift+F-key opens Save screenset. Ideas: F-key as a Win replacement with a freed mouse modifier, unbind the screenset keys, JS_VKeys_Intercept on Win/Mac, move the box toggle off Shift. Experimental until looked at again.
 2. Glide: remember the preset name (an S-curve read back from the take shows as a parabola).
-3. Glide: do Apply and Cancel stay? (advice was to keep them.)
-4. Glide: a waiting glide that is dropped leaves its trial bends; restore on drop.
-5. Licence file: not decided; MPEcreator may be sold. Check the licences of js_ReaScriptAPI and ReaImGui.
-6. Windows and macOS support (parked); the box copy and paste idea (parked).
-7. "Automate this renaming" (README question of 11 Dec): never clarified what he meant (Lift preset or Mouse Modifiers set-up). Ask again.
-8. Moving the box alone (Shift+Win+Ctrl on an edge) while something waits: allow it for a waiting stroke or paste, keep refusing it for a waiting box edit. Proposed, not decided; needed for Paste.
-9. The F-key choice is remembered between sessions and made the box and the lane buttons look dead (12 Dec): do not remember it, or warn on the roll while it is active.
-10. Built 12 Dec but never seen in REAPER: red status font (needs ImGui_Attach), Freehand correction of a stretch, Connect! channel check, Clear curve button, import only in Freehand. His tests first.
+3. Glide: a waiting glide that is dropped leaves its trial bends; restore on drop.
+4. Licence file: not decided; MPEcreator may be sold. Check the licences of js_ReaScriptAPI and ReaImGui.
+5. Windows and macOS support (parked); the box copy and paste idea (parked).
+6. "Automate this renaming" (README question of 11 Dec): never clarified what he meant (Lift preset or Mouse Modifiers set-up). Ask again.
+7. Moving the box alone (Shift+Win+Ctrl on an edge) while something waits: allow it for a waiting stroke or paste, keep refusing it for a waiting box edit. Proposed, not decided; needed for Paste.
+8. The F-key choice is remembered between sessions and made the box and the lane buttons look dead (12 Dec): do not remember it, or warn on the roll while it is active.
+9. Built 12 Dec but never seen in REAPER: red status font (needs ImGui_Attach), Freehand correction of a stretch, Connect! channel check, Clear curve button, import only in Freehand. His tests first.
 
 Dropped / done 12 Dec: second Bezier handle (dropped, his decision); courtesy message to the author of reaper-mpe (not needed: he will say "inspired by reaper-mpe, but disappointed by the absence of a Linux version I started my own script" in his own forum topic when he presents MPEcreator); Import curve in Points (built: the curve is written at once and turns into handles, Reduce thins them, Undo takes it back).
 
 Rule (his, 12 Dec): reducing points is always a creative choice, never imposed. The import takes every point of the curve (ReaCat's Resolution setting is ignored); thinning is the Reduce points slider in Points, with preview and Apply or Cancel. The earlier idea of thinning an import automatically to about 10 handles is withdrawn. Built 12 Dec: while the slider is above 0 an edit of a handle stays part of the waiting preview and the slider keeps its value; Apply writes, Cancel brings the full set back. Not decided: moving the slider again after an edit re-thins from the full set and loses the edit (no warning yet).
+
+Decided 12 Dec: Apply and Cancel stay in Connect notes. The red status line is centred at the bottom of the window (built).

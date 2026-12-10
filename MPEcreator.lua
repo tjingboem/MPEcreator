@@ -966,7 +966,7 @@ local function box_geom(mapper, b, P)
     return g
 end
 -- the buttons above the white box: Apply and Cancel while an edit waits, Flat always (pressed with the base gesture, like everything else)
-local BTN = { { "apply_box", "Apply", 52, true }, { "cancel_box", "Cancel", 56, true }, { "flat_box", "Clear curve", 80, false, false, true }, { "redo_raw", "Smooth", 60, false },
+local BTN = { { "apply_box", "Apply", 52, true }, { "cancel_box", "Cancel", 56, true }, { "flat_box", "Clear curve", 80, false, false, true }, { "redo_raw", "Smooth", 60, false }, { "copy_box", "Copy", 44, false }, { "paste_box", "Paste", 50, false },
               { "gp_straight", "Straight", 66, false, true }, { "gp_ease_in", "Slow start", 78, false, true }, { "gp_ease_out", "Slow end", 70, false, true },
               { "gp_s_curve", "S-curve", 64, false, true }, { "gp_s_reverse", "Reverse S", 78, false, true } }          -- 5th field: the Glide curve presets (shown only in Glide mode)
 local function box_buttons(mapper, b, P, roll_w, waiting)
@@ -1536,6 +1536,54 @@ local function clear_curve(take, cb)
     end
     flat_box(take, cb)
 end
+-- ---------- Copy and paste of the box (Freehand and Points) ----------
+-- Copy takes the bends inside the white box of the one selected note (positions relative to the box start). Paste puts them, at their own size and
+-- with the same bend values, at the start of every selected note (not scaled to the note: the box may be narrower or wider than the note; what lies
+-- beyond the note end becomes its release tail) and gives each note a box of that size. Written at once, waiting for Apply (Cancel puts the take back).
+local clip = nil          -- { w, ev = { { d, v, sq } } }
+local paste = nil         -- the paste that waits: { take, snap, hash, keys }
+local function copy_box(take, cb)
+    if not cb then S.status = "Copy: select exactly one note"; return end
+    refresh_cache(take)
+    local ev = {}
+    for _, e in ipairs(cache.ev[cb.note.ch] or {}) do
+        if e.ppq >= cb.lo and e.ppq <= cb.hi then ev[#ev + 1] = { d = e.ppq - cb.lo, v = e.value, sq = e.square } end
+    end
+    if #ev < 2 then S.status = "Copy: there is no curve inside the box"; return end
+    clip = { w = cb.hi - cb.lo, ev = ev }
+    S.status = string.format("Copy: %d points (%d ticks) are on the clipboard", #ev, clip.w)
+end
+local function paste_box(take)
+    if not clip then S.status = "Paste: nothing copied yet (Copy with one note selected)"; return end
+    if pend or pstroke or glide or paste or (active and active.reduced) then S.status = "Paste: something waits for Apply or Cancel; finish it first"; return end
+    local notes = glide_notes(take)
+    if #notes == 0 then S.status = "Paste: select the note(s) to paste into"; return end
+    local snap = take_snapshot(take)
+    local keys, done = {}, 0
+    for _, nn in ipairs(notes) do
+        local n = find_note(take, nn)
+        if n then
+            local evs = {}
+            for _, c in ipairs(clip.ev) do evs[#evs + 1] = { ppq = math.floor(n.s + c.d + 0.5), value = c.v } end
+            local out = limited(take, n, evs, { n.s, n.s + clip.w }, true)
+            local ch = out and write_curve(take, n, out, "paste box", false)
+            if ch then
+                done = done + 1
+                local nn2 = find_note(take, nn)
+                local key = bkey(take, nn2 or n)
+                boxes[key] = { lo = n.s, hi = n.s + clip.w }
+                keys[#keys + 1] = key
+            end
+        end
+    end
+    if done == 0 then S.status = "Paste: " .. (S.lim_note or "nothing could be written"); return end
+    refresh_cache(take)
+    local _, h = reaper.MIDI_GetHash(take, false, "")
+    paste = { take = take, snap = snap, hash = h, keys = keys }
+    written = nil
+    S.status = string.format("Paste: the box was put on %d notes, still waiting: Apply to finish, Cancel to take it back", done)
+end
+
 -- ---------- Assign channels: the selected notes get channels so that no release is cut off ----------
 -- A note keeps its channel while it needs it: from its start until its end plus the release time (the last pitch is held that long). A later
 -- note may take that channel only after that. The channels already used by the other notes of the take are respected. A note that changes
@@ -2336,6 +2384,7 @@ local function frame()
             active.auto = true
         end
     end
+    if paste and ((paste.hash ~= cache.hash and not stroke) or S.tool == 6) then paste = nil end          -- the MIDI changed (or Connect notes opened): the paste stays as it is
     if S.tool_prev == 6 and S.tool ~= 6 and glide then glide = nil; S.status = "the glide was applied (you left Connect notes)" end          -- a waiting glide stays in the take
     if S.tool_prev == 1 and S.tool ~= 1 and pstroke and not stroke then apply_stroke(st.take) end          -- a waiting Freehand stroke or import: applied
     S.tool_prev = S.tool
@@ -2442,7 +2491,7 @@ local function frame()
         glide_draw = glide and glide.items or nil
     end
     if pstroke and not stroke and not pstroke.exact and pstroke.amt ~= S.smooth_amt then pstroke_trial(st.take) end        -- the Smoothing slider moved
-    local btn = cur_box and gesture and not stroke and inside and not S.bypass and button_at(mapper, cur_box, pend, st.w, rx, ry, pstroke ~= nil or (active and active.reduced and S.tool == 4) or (glide and glide.written) or false) or nil
+    local btn = cur_box and gesture and not stroke and inside and not S.bypass and button_at(mapper, cur_box, pend, st.w, rx, ry, pstroke ~= nil or paste ~= nil or (active and active.reduced and S.tool == 4) or (glide and glide.written) or false) or nil
     local lbtn = gesture and not stroke and inside and not S.bypass and lane_button_at(st.w, rx, ry) or nil
     local btn_cmd = nil
     if btn and not btn_was then btn_cmd = btn.cmd end
@@ -2459,17 +2508,26 @@ local function frame()
             elseif cur_box then drop_pend(st.take); if pstroke then cancel_stroke(st.take) end; cur_box = get_box(st.take); clear_curve(st.take, cur_box)
             else S.status = "Clear curve: select exactly one note" end
         elseif cmd == "apply_box" then
-            if glide and glide.written and not stroke then glide = nil; S.status = "glide applied"
+            if paste and not stroke then paste = nil; S.status = "paste applied"
+            elseif glide and glide.written and not stroke then glide = nil; S.status = "glide applied"
             elseif pstroke and not stroke then apply_stroke(st.take)
             elseif pend and not stroke then apply_pend(st.take)
             elseif active and active.reduced and not stroke then commit_ctl(st.take); S.status = "points reduced and written"
             else S.status = "Apply arrived, but nothing is waiting" end
+        elseif cmd == "copy_box" then
+            if S.tool ~= 6 and not stroke then copy_box(st.take, cur_box) end
+        elseif cmd == "paste_box" then
+            if S.tool ~= 6 and not stroke then paste_box(st.take) end
         elseif cmd:sub(1, 3) == "gp_" then
             if S.tool == 6 and not stroke then glide_preset_req = cmd:sub(4) end
         elseif cmd == "redo_raw" or cmd == "smooth_box" then
             if not stroke then redo_raw(st.take) end
         elseif cmd == "cancel_box" then
-            if glide then
+            if paste then
+                restore_snapshot(st.take, paste.snap)
+                for _, k in ipairs(paste.keys) do boxes[k] = nil end
+                paste = nil; S.status = "paste cancelled: the take is as it was"
+            elseif glide then
                 if glide.written and glide.snap then restore_snapshot(st.take, glide.snap) end
                 glide = nil; S.status = "glide cancelled"
             elseif active and active.reduced then reduce_cancel(); S.status = "cancelled: the points are back"
@@ -2853,7 +2911,7 @@ local function frame()
         if stroke then written = nil end
         box_view = nil
         if cur_box then
-            box_view = { note = cur_box.note, lo = cur_box.lo, hi = cur_box.hi, A = cur_box.A, At = cur_box.At, Ab = cur_box.Ab, b = cur_box, P = pend, hidden = S.tool == 6, waiting = pstroke ~= nil or (active and active.reduced and S.tool == 4) or (glide and glide.written) or false }
+            box_view = { note = cur_box.note, lo = cur_box.lo, hi = cur_box.hi, A = cur_box.A, At = cur_box.At, Ab = cur_box.Ab, b = cur_box, P = pend, hidden = S.tool == 6, waiting = pstroke ~= nil or paste ~= nil or (active and active.reduced and S.tool == 4) or (glide and glide.written) or false }
             if stroke and stroke.tool == 5 and stroke.p and not pend then
                 local pp = stroke.p
                 box_view.P = { b = cur_box, lo2 = pp.lo2, hi2 = pp.hi2, kt = pp.ky, kb = pp.ky, dots = {} }
@@ -2875,6 +2933,11 @@ local function frame()
     end
 end
 
+local function copy_paste_buttons()          -- the same as the Copy and Paste buttons on the roll, for pasting into several selected notes
+    if reaper.ImGui_Button(ctx, "Copy box") then reaper.SetExtState("MPEcreator", "cmd", "copy_box", false) end
+    reaper.ImGui_SameLine(ctx)
+    if reaper.ImGui_Button(ctx, "Paste into the selected notes") then reaper.SetExtState("MPEcreator", "cmd", "paste_box", false) end
+end
 local function import_menu()
     if ReaCatRx then          -- a curve from ReaCat / ReaNvelopes goes into the white box of the selected note
         local want_pick = false
@@ -2928,6 +2991,7 @@ local function gui()
                 if S.tool == 1 then
                     local _, sa = reaper.ImGui_SliderInt(ctx, "Smoothing (%)", S.smooth_amt, 0, 100); S.smooth_amt = sa
                     reaper.ImGui_Text(ctx, "Draw with Shift+Win. Alt while drawing smooths only that stretch.\nThe Smooth button on the roll has its own slider.")
+                    copy_paste_buttons()
                     import_menu()
                 end
                 if S.tool == 6 then
@@ -2947,6 +3011,7 @@ local function gui()
                 end
                 if S.tool == 4 then
                     import_menu()
+                    copy_paste_buttons()
                     local _, rd = reaper.ImGui_SliderInt(ctx, "Reduce points (%)", S.reduce, 0, 100); S.reduce = rd
                     reaper.ImGui_Text(ctx, "The slider thins the points inside the box (the two ends stay); the result waits\nfor Apply (or Cancel). Drag a handle; drag the curve up/down to bend a segment;\ndouble-click the curve to add a handle; Alt-click a handle deletes it;\ndrag elsewhere to draw a new curve.")
                 end
@@ -3026,7 +3091,26 @@ local function gui()
         if S.status and S.status ~= "" then
             local pushed_f = status_font and (pcall(reaper.ImGui_PushFont, ctx, status_font, 18))
             reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), 0xD03030FF)
-            reaper.ImGui_TextWrapped(ctx, S.status)
+            -- in the middle, at the bottom of the window (a long message wraps over the width)
+            local pad = 12
+            local ww, wh = reaper.ImGui_GetWindowWidth(ctx), reaper.ImGui_GetWindowHeight(ctx)
+            local okc, tw, th = pcall(reaper.ImGui_CalcTextSize, ctx, S.status)
+            if not okc then tw, th = ww, 20 end
+            local one_line = tw <= ww - 2 * pad
+            if not one_line then
+                local okw, _, h2 = pcall(reaper.ImGui_CalcTextSize, ctx, S.status, nil, ww - 2 * pad)
+                th = okw and h2 or th * 2
+            end
+            reaper.ImGui_SetCursorPosY(ctx, math.max(reaper.ImGui_GetCursorPosY(ctx), wh - th - pad - 6))
+            if one_line then
+                reaper.ImGui_SetCursorPosX(ctx, (ww - tw) / 2)
+                reaper.ImGui_Text(ctx, S.status)
+            else
+                reaper.ImGui_SetCursorPosX(ctx, pad)
+                reaper.ImGui_PushTextWrapPos(ctx, ww - pad)
+                reaper.ImGui_Text(ctx, S.status)
+                reaper.ImGui_PopTextWrapPos(ctx)
+            end
             reaper.ImGui_PopStyleColor(ctx)
             if pushed_f then reaper.ImGui_PopFont(ctx) end
         end
