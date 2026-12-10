@@ -48,7 +48,7 @@ A curve is measured in piano roll rows from the middle of the note: **one row up
 
 ## A first run
 
-- **1. Check the keys.** The default gesture is Shift+Win with the left mouse button. Your window manager must leave it alone (see The modifier keys).
+- **1. Check the keys.** The default gesture is Shift+Win with the left mouse button. Your window manager must leave it alone, and REAPER's own mouse actions on that combination must be set to No action (see Setting REAPER's Mouse Modifiers, under The modifier keys).
 - **2. Open a MIDI item** with a few notes in the MIDI editor.
 - **3. Run MPEcreator.lua** from the Action List. A small window opens and keeps running. Closing the window stops MPEcreator.
 - **4. Hover over a note.** The cyan box must sit on the note. If not, move Offset X and Offset Y in the window until it does (Offset Y is 62 by default).
@@ -142,11 +142,10 @@ The glide replaces the bends of the first note. A second handle is planned. The 
 
 ### Import a curve from ReaCat or ReaNvelopes
 
-In the Tools tab, the **Import curve** menu has **Latest** (the curve ReaCat or ReaNvelopes sent last) and **ReaCat...** (the thumbnail picker). First select a note with Shift+Win click, so its white box shows; the curve goes into that box. It needs the files `ReaCat.lua` and `ReaCatPicker.lua` next to `MPEcreator.lua` (they are in the folder); without them the menu is not shown.
-
-- **Fitting.** The curve starts at the start of the box and ends at its end. Every point is kept (a curved or stepped segment gets extra samples). The middle line of the curve (value 0.5, "Middle" in ReaCat) is the pitch line of the note, and the largest swing reaches the top or bottom of the box. Scale it afterwards with the top and bottom handles, or make the box taller first (Shift+Win+Ctrl on its handles).
-- **Waiting.** The curve is written to the pitch bends at once and shown green inside the box. **Apply** makes it final, **Cancel** puts the take back. A new import replaces a waiting one.
-- **No smoothing.** The curve is written as it is. In Points mode every point becomes a handle (there is no limit on the number), and the Reduce points slider thins them.
+> In the Tools tab, the **Import curve** menu has **Latest** (the curve ReaCat or ReaNvelopes sent last) and **ReaCat...** (the thumbnail picker). First select a note with Shift+Win click, so its white box shows; the curve goes into that box. It needs the files `ReaCat.lua` and `ReaCatPicker.lua` next to `MPEcreator.lua` (they are in the folder); without them the menu is not shown.
+> **Fitting.** The curve starts at the start of the box and ends at its end. Every point is kept (a curved or stepped segment gets extra samples). The middle line of the curve (value 0.5, "Middle" in ReaCat) is the pitch line of the note, and the largest swing reaches the top or bottom of the box. Scale it afterwards with the top and bottom handles, or make the box taller first (Shift+Win+Ctrl on its handles).
+> **Waiting.** The curve is written to the pitch bends at once and shown green inside the box. **Apply** makes it final, **Cancel** puts the take back. A new import replaces a waiting one.
+> **No smoothing.** The curve is written as it is. In Points mode every point becomes a handle (there is no limit on the number), and the Reduce points slider thins them.
 
 ### Points
 
@@ -262,17 +261,41 @@ MPEcreator listens for a mouse button together with modifier keys. Choose one in
 
 The Shift+Win gesture needs a free Win key, which Linux has and Windows and macOS do not (Windows keeps it for the system, the Mac has no Win key, and REAPER reads Cmd as Ctrl). So there is a fourth choice in the Settings tab, **F-key**: hold one function key and press the left mouse button. Because only one key is the base, **Ctrl** (make the box), **Alt** (the opposite) and **Shift** stay free: Shift + the F-key + click shows or hides the box, in place of Win+Alt click. The slider chooses the key, F1 to F19; the default is F5. The choice is remembered.
 
-Pick an F-key that REAPER and the system do not use: look in the MIDI editor section of the Actions list for the key, and keep F1 (help) and the keys your desktop uses. **On a Mac** the top row of the keyboard is usually brightness and volume until you hold **fn**, or until you switch on "Use F1, F2, etc. keys as standard function keys" in the keyboard settings; some F-keys also have system shortcuts (Mission Control and so on). External keyboards and the keys F13 to F19 (on extended keyboards) are free. **Known problem:** REAPER itself uses the F-keys (an F-key loads a screenset, Shift + an F-key saves one), so Shift + the F-key + click opens REAPER's "Save screenset" dialog; unbind the screenset shortcuts in the Actions list (Main section) for your F-key, or choose another key. This is being looked into. The F-key choice is made for Windows and Mac users and has not been tried outside Linux; on Linux it also works, and it saves changing the window manager's modifier.
+Pick an F-key that REAPER and the system do not use: look in the MIDI editor section of the Actions list for the key, and keep F1 (help) and the keys your desktop uses. **On a Mac** the top row of the keyboard is usually brightness and volume until you hold **fn**, or until you switch on "Use F1, F2, etc. keys as standard function keys" in the keyboard settings; some F-keys also have system shortcuts (Mission Control and so on). External keyboards and the keys F13 to F19 (on extended keyboards) are free. **Known problem:** REAPER itself uses the F-keys (an F-key loads a screenset, Shift + an F-key saves one), so Shift + the F-key + click opens REAPER's "Save screenset" dialog; unbind the screenset shortcuts in the Actions list (Main section) for your F-key, or choose another key. This is being looked into. **Mouse table:** REAPER does not know an F-key as a mouse modifier, so it still handles the click as a plain click (see Setting REAPER's Mouse Modifiers); the F-key choice is therefore experimental. The F-key choice is made for Windows and Mac users and has not been tried outside Linux; on Linux it also works, and it saves changing the window manager's modifier.
 
 On KDE the window manager moves a window when you hold a modifier and drag. If the REAPER window moves, change the "Modifier key" in System Settings, Window Management, Window Behavior, Window Actions to a key you do not use here.
 
-REAPER also has its own actions on some key combinations in the MIDI editor. If a note is moved, made longer or shorter, or changed when you press, REAPER is acting on the same keys. Open Preferences, Editing Behavior, Mouse Modifiers and set the combinations you use (Win, Shift+Win, Ctrl+Win and Shift+Ctrl+Win) to "No action" in these contexts, for both the left **drag** and the left **click**:
+### Setting REAPER's Mouse Modifiers (do this once)
 
-- MIDI note
-- MIDI note edge
-- MIDI piano roll
+**Why.** MPEcreator only *watches* the mouse and the keys; it cannot stop REAPER from reacting to them. REAPER has its own action for most combinations of a mouse button and modifier keys in the MIDI editor: a plain left drag over a note moves it, a drag on its edge resizes it, a drag over empty space draws a selection box, a double-click inserts a note, and so on. If the combination you use for MPEcreator also has an action in REAPER, **both** happen: your curve is drawn and the note is moved, resized or changed. To prevent it you tell REAPER that your combinations do **nothing**. This is a setting of REAPER, not of MPEcreator, and it is kept in your REAPER settings for every project.
 
-The click rows matter: without them a click can change the note. What you will still see is that **the note you press on becomes selected**. This is useful: it shows which note you are working on. The note itself does not change, only its selection. If the note is also moved, resized or changed, a combination is still bound in REAPER: check the rows above.
+**Where.** In REAPER choose *Options > Preferences* (Ctrl+P), then **Editing Behavior > Mouse Modifiers**. The page has a drop-down called **Context** at the top. Each context is a part of REAPER's windows: the list below it shows every mouse gesture of that context (left click, left double-click, left drag, and the same with each combination of Ctrl, Shift, Alt and Win), and for each one the action it performs. The names of the contexts and rows differ a little between REAPER versions; look for the ones named here.
+
+**The contexts to change.** Three contexts of the MIDI editor matter, and you must set the rows in **each** of them:
+
+- **MIDI piano roll** (the empty space and the background of the roll),
+- **MIDI note** (the middle of a note),
+- **MIDI note edge** (the left and right ends of a note).
+
+**What to set, for the key choice you use.** In every one of the three contexts, find the rows for the combinations below, for the **Left drag** and for the **Left click** (and if the list has one, also the **Left double click**), select the row and choose **No action** in the drop-down that shows its action.
+
+| Your choice in the Settings tab | Set these combinations to No action |
+|---|---|
+| **Shift+Win** (the default) | Shift+Win, Shift+Ctrl+Win, Shift+Alt+Win, Shift+Ctrl+Alt+Win, and Win+Alt (this one shows or hides the box) |
+| **Win key** | Win, Ctrl+Win, Alt+Win, Ctrl+Alt+Win |
+| **Ctrl+Alt** | Ctrl+Alt (nothing else; no Alt-smoothing, no Ctrl for the box) |
+
+That is up to five combinations, times left drag and left click, times three contexts. It takes a few minutes. If your REAPER does not list a combination, it has no action there and nothing needs to be done for it.
+
+**What you will still see.** REAPER always **selects** the note you press on, even when its action is No action. This is wanted: it shows which note you work on, and the white box and the Glide tool use the selected notes. The note itself must not change: not move, not get longer or shorter.
+
+**How to check.** Switch MPEcreator on, hold your gesture and press on a note, then let go without moving the mouse. Then do the same with a small drag. The note must stay exactly where it was. If it moves, gets longer or shorter, is split, or a new note appears, one of the rows is still bound: go back to the table and check the combination that you were holding, in the context where it happened (a press in the middle of a note is the MIDI note context; on an end of a note, MIDI note edge; on empty space, MIDI piano roll). Ctrl+Z puts the note back.
+
+**What you lose.** The combinations you set to No action no longer do their normal job in the MIDI editor (for example Shift+click to extend a selection, if you use a key combination with Shift). Everything else is as before. You can restore a row any time by choosing its old action again. If you want to see what a row did, look it up before you change it, and write it down.
+
+**On Linux only: the window manager.** KDE and some other desktops move a window when you hold a modifier key and drag. If the whole REAPER window moves when you use your gesture, change the modifier of the window manager (in KDE: System Settings, Window Management, Window Behavior, Window Actions, "Modifier key") to a key you do not use here.
+
+**The F-key choice and the mouse table.** REAPER's mouse table has no row for an F-key, so REAPER does not know that it is held: it treats the click as a plain left click and **moves or selects the note as usual**. For that reason the F-key choice does not work well yet (see The F-key choice above) and is experimental. Also keep in mind that REAPER uses the F-keys itself, as keyboard shortcuts: look in the Actions list, in the Main and MIDI editor sections, for the F-key that you choose.
 
 ## The lane buttons: CC74, Pressure, Velocity, Lift
 

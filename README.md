@@ -7,7 +7,7 @@ Everything is plain MIDI: pitch bends on the notes' channels, one note per chann
 ## Start
 
 1. Install **js_ReaScriptAPI** and **ReaImGui** (ReaPack).
-2. In REAPER, Preferences > Editing Behavior > Mouse Modifiers, set Shift+Win, Win and Shift+Ctrl+Win (drag and click) in the MIDI note, note edge and piano roll contexts to **No action**. On KDE, give the window manager's drag modifier another key.
+2. In REAPER, Preferences > Editing Behavior > Mouse Modifiers: set Shift+Win, Shift+Ctrl+Win, Shift+Alt+Win, Shift+Ctrl+Alt+Win and Win+Alt (left drag and left click) to **No action** in the contexts MIDI piano roll, MIDI note and MIDI note edge, otherwise REAPER also moves or resizes the note you draw on. The manual has the full step-by-step, a table for each key choice, and how to check it. On KDE, give the window manager's drag modifier another key.
 3. MIDI editor timebase = Beats, standard piano roll.
 4. Run `MPEcreator.lua` from the Action List. The gesture is **Shift+Win + left mouse** (the default; Win, Ctrl+Alt or **an F-key** can be chosen in the Settings tab). The F-key choice is meant for **Windows and Mac users**, where the Win key is not free: hold F5 (or another F-key) and press the left button; Ctrl, Alt and Shift keep their meaning. Untried outside Linux; on a Mac hold fn too, or set the F-keys as standard function keys.
 5. The cyan box must sit on the note under the mouse. If not, move Offset X and Y in the Settings tab.
