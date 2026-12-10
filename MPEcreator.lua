@@ -2866,7 +2866,8 @@ local function frame()
         if show and S.limit then local lo, hi = time_range(st.take, show); if lo then S.rng = { lo, hi } end end
         green_range, green_note = nil, nil
         if pend and pend.pre and pend.pre.glo and (preview == nil or preview == pend.pre) then green_range, green_note = { pend.pre.glo, pend.pre.ghi }, pend.pre.note
-        elseif pstroke and cur_box then green_range, green_note = { cur_box.lo, cur_box.hi }, cur_box.note end
+        elseif pstroke and cur_box then green_range, green_note = { cur_box.lo, cur_box.hi }, cur_box.note
+        elseif S.tool == 4 and active and active.take == st.take and active.reduced and active.pre then green_range, green_note = { active.lo, active.hi }, active.note end          -- thinned (and edited) handles wait for Apply: green
         draw(st, mapper, show, stroke and (stroke.tool == 1 or stroke.kind == "draw" or (stroke.tool == 3 and not S.bypass and not stroke.weaker)) and stroke.pts or nil, S.tool ~= 6 and (preview or (pend and pend.pre) or (S.tool == 4 and active and active.reduced and active.take == st.take and active.pre) or written) or nil, S.show and faint_curves(st.take, mapper, st.w, S.tool == 6) or nil,
              S.tool == 4 and active and active.take == st.take and active or nil,
              S.show_sel and S.tool ~= 6 and selected_curves(st.take, (stroke and stroke.note) or (pend and find_note(st.take, pend.b.note))) or nil,
