@@ -46,4 +46,4 @@ A vibrato is not a tool: use the LFO of the instrument, an envelope or REAPER's 
 
 ## Credit
 
-The idea (a per-note pitch curve drawn over the piano roll, written as MPE pitch bend) and the numbers behind the mapping (editor view in the item chunk, +-48 semitone range, the 62 px offset) come from **reaper-mpe** (`reaper-mpe-main`, a REAPER extension for Windows and macOS). This is a new Lua implementation; none of its code is copied. That project has no licence file, so ask its author before you pass MPEcreator on.
+MPEcreator was inspired by **reaper-mpe** (a REAPER extension for Windows and macOS), which showed that a per-note pitch curve can be drawn over the piano roll and written as MPE pitch bend. MPEcreator is a separate work: a new script in Lua, written from scratch, with its own design, and none of that project's code is used. A few facts about how REAPER lays out its editor (the view in the item chunk, the +-48 semitone default range, the 62 px offset on the author's system) were found by looking at how reaper-mpe handles them. Everything else, the white box, Points, Glide, the channel assignment, the import from ReaCat and the lane buttons, is new.

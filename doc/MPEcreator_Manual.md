@@ -30,9 +30,9 @@ MPEcreator does not set up the instrument. It only writes the MIDI.
 
 ## Where it comes from
 
-The idea comes from **reaper-mpe**, a REAPER extension for Windows and macOS that draws per-note pitch curves in the MIDI editor. It cannot be built for Linux. MPEcreator is a new script in Lua, written for Linux, using the same idea and the same numbers for how the editor is laid out. None of the code of reaper-mpe is used. That project has no licence file, so ask its author before you pass MPEcreator on.
+MPEcreator was inspired by **reaper-mpe**, a REAPER extension for Windows and macOS that draws per-note pitch curves in the MIDI editor. It showed that such a curve can be drawn over the piano roll and written as MPE pitch bend. MPEcreator is a separate work: a new script in Lua, written from scratch for Linux, with its own design. None of the code of reaper-mpe is used. A few facts about how REAPER lays out its editor (the editor view in the item chunk, the default range of 48 semitones, the offset of 62 pixels on the author's system) were found by looking at how reaper-mpe deals with them.
 
-MPEcreator has things that reaper-mpe does not have: the smoothing slider and Alt-smoothing, drawing inside a time selection or only where you draw, drawing past the end of the note for the release, an automatic return to neutral, a pitch bend range setting, a faint preview of all curves, the white box with Apply and Cancel, the Points tool, curves imported from ReaCat, and the Glide tool with its automatic channel assignment.
+MPEcreator has a great deal that reaper-mpe does not have: the smoothing slider and Alt-smoothing, drawing inside a time selection or only where you draw, drawing past the end of the note for the release, an automatic return to neutral, a pitch bend range setting, a faint preview of all curves, the white box with Apply and Cancel, the Points tool, curves imported from ReaCat, the lane buttons, and the Glide tool with its automatic channel assignment.
 
 ## The idea in one minute
 
