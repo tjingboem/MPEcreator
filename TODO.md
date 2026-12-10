@@ -28,6 +28,13 @@ Made 11 Dec 2026 from his random thoughts. 12 Dec: sections 1 and 2 are BUILT (w
 4. His correction (11 Dec): the release lets a curve run on past the note's end, so the curve of a note has its own end, usually later than the note. Connect notes puts a red point at that end (the last bend of the chain, release tail included) and connects from there to the selected note; with no curve the point sits at the note's own end as now. The line from that point to the next note is the only part written; the curve before it stays.
 5. Why it waits: a glide that is already written is itself a chain of bends from the note start to the next note, so "the end of the curve" would move to the end of the glide and the read-back of a written glide (end spot, Bezier handle) would break. We need a way to tell a drawn curve from a written glide (a mark in the take memory, like the Freehand records) before building. Design question to settle first: where does the "end of the curve" lie when the note has several bends, and does the glide start there or at the last bend that is not the neutral reset? Earlier (9 Dec) he replaced the idea of a glide from the end of a curve through the gap by the line over the first note; this thought brings it back in a refined form. Decide how the two live together.
 
+## 2c. Copy and paste of the box (his idea, 12 Dec)
+
+1. Copy takes the white box of the selected note with its content (the curve). Paste puts that box on the selected note(s) at its own size: NOT scaled to the note, so the box may be narrower or wider than the target note. The scaling is done afterwards with the box handles, as for any box. Same bend amounts and same duration as the original.
+2. Roll buttons Copy and Paste next to Clear curve in Freehand and Points. Paste waits for Apply or Cancel.
+3. Decided (12 Dec): the pasted box starts at the start of the target note; the part beyond the note end becomes the release tail (as a stroke drawn past the end); several target notes are allowed, one Apply for all. Still open: the part before the note start; clipboard only in memory at first.
+4. Channels (12 Dec): Paste uses the same automatic channel check as a Freehand stroke (`choose_channel` in `write_curve`): a note on the same channel in the stretch of the pasted box plus its tail moves the target note to a free member channel; none free = nothing written; the setting "Never move notes to another channel" still applies. Several targets: one by one.
+
 ## 3. Manual
 
 1. The paragraph "Two notes far apart" waits for him to paste it into the .odt, then it is copied into the md. Text is in the 11 Dec conversation.
