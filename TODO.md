@@ -7,7 +7,10 @@ Made 11 Dec 2026 from his random thoughts. Nothing here is built yet. The .odt i
 1. Import curve shows only in Freehand mode, below the Smoothing slider. Switching tool drops a pending import. It needs a white box, so it makes no sense in Glide or Reset.
 2. Reset to Flat stops being a tool and becomes the action Clear Curve: a roll button next to the lane buttons, present in Freehand, Points and Glide. It clears the selected notes, or only the part inside the white box when one is drawn. In Glide it clears the whole note including its glide. The tool row becomes Freehand, Points, Glide. Open: the old click-on-a-note reset goes away (he has not said yes to that yet). Tool number 2 stays unused.
 3. Smarter connections in Glide (see section 2).
-4. More questions from him to come; add them here.
+4. Move the button "Back to the default box" from the Tools tab to the Settings tab (it forgets all remembered boxes; it changes no MIDI). Manual to follow.
+5. The status line (the helpful messages such as "Glide!: 1 glides written, still waiting: Apply to finish, Cancel to take them back") is shown in red at the bottom of the window. His exception to the rule of keeping comments out of the UI: only messages that help, not explanations. Today it is plain text at the bottom ([MPEcreator.lua:2929](MPEcreator.lua#L2929)); make it red, and check that long messages wrap and that old messages are cleared when they no longer apply.
+6. Remove the Help tab (the third tab, [MPEcreator.lua:2914](MPEcreator.lua#L2914)); the manual is the help. Move anything in it that is still needed (for example the Mouse Modifiers hint) to the Settings tab or the manual first.
+7. More questions from him to come; add them here.
 
 ## 2. Glide: connect any two notes safely
 
