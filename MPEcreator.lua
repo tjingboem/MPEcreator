@@ -1551,6 +1551,7 @@ local function copy_box(take, cb)
     end
     if #ev < 2 then S.status = "Copy: there is no curve inside the box"; return end
     clip = { w = cb.hi - cb.lo, ev = ev }
+    S.flash_until = reaper.time_precise() + 0.3          -- the box flashes for 0.3 s: copied
     S.status = string.format("Copy: %d points (%d ticks) are on the clipboard", #ev, clip.w)
 end
 local function paste_box(take)
@@ -1877,14 +1878,16 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             for _, p in ipairs(f.pts) do
                 local x, y = mapper.x(p.ppq), C.y_from_value(p.value, base, rh)
                 if px then
-                    local a = f.note.muted and 0.35 or 0.8
+                    local a = f.note.muted and 0.45 or 1
                     if pp and pp.square and y ~= py then          -- a held value: flat, then the step (as REAPER draws it)
-                        reaper.JS_LICE_Line(ov.bm, px, py, x, py, 0xFFAAAAAA, a, "COPY", true)
-                        reaper.JS_LICE_Line(ov.bm, px, py + 1, x, py + 1, 0xFFAAAAAA, a, "COPY", true)
+                        reaper.JS_LICE_Line(ov.bm, px, py, x, py, 0xFFD0D0D0, a, "COPY", true)
+                        reaper.JS_LICE_Line(ov.bm, px, py - 1, x, py - 1, 0xFFD0D0D0, a, "COPY", true)
+                        reaper.JS_LICE_Line(ov.bm, px, py + 1, x, py + 1, 0xFFD0D0D0, a, "COPY", true)
                         px = x
                     end
-                    reaper.JS_LICE_Line(ov.bm, px, py, x, y, 0xFFAAAAAA, a, "COPY", true)
-                    reaper.JS_LICE_Line(ov.bm, px, py + 1, x, y + 1, 0xFFAAAAAA, a, "COPY", true)
+                    reaper.JS_LICE_Line(ov.bm, px, py, x, y, 0xFFD0D0D0, a, "COPY", true)
+                    reaper.JS_LICE_Line(ov.bm, px, py - 1, x, y - 1, 0xFFD0D0D0, a, "COPY", true)
+                    reaper.JS_LICE_Line(ov.bm, px, py + 1, x, y + 1, 0xFFD0D0D0, a, "COPY", true)
                 end
                 px, py, pp = x, y, p
             end
@@ -1979,6 +1982,10 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
     if box_view and not box_view.hidden then                 -- the white box of the selected note (with its dots when an edit is waiting)
         local bv = box_view
         local g = box_geom(mapper, bv.b, bv.P)
+        if S.flash_until and reaper.time_precise() < S.flash_until then          -- a short flash after Copy
+            local fy1, fy2 = math.floor(math.min(g.top(0.5), g.cm)), math.floor(math.max(g.bot(0.5), g.cm))
+            reaper.JS_LICE_FillRect(ov.bm, math.floor(g.x1), fy1, math.max(1, math.floor(g.x2 - g.x1)), math.max(1, fy2 - fy1), 0xFFFFFFFF, 0.5, "COPY")
+        end
         local col, a_ = 0xFFFFFFFF, (bv.dragging or bv.P) and 1 or 0.85
         local function seg(x1, y1, x2, y2) reaper.JS_LICE_Line(ov.bm, math.floor(x1), math.floor(y1), math.floor(x2), math.floor(y2), col, a_, "COPY", false) end
         local px_, py_
