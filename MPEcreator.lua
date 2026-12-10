@@ -976,7 +976,7 @@ local function box_geom(mapper, b, P)
     return g
 end
 -- the buttons above the white box: Apply and Cancel while an edit waits, Flat always (pressed with the base gesture, like everything else)
-local BTN = { { "apply_box", "Apply", 52, true }, { "cancel_box", "Cancel", 56, true }, { "flat_box", "Clear curve", 80, false, false, true }, { "redo_raw", "Smooth", 60, false }, { "copy_box", "Copy", 44, false }, { "paste_box", "Paste", 50, false },
+local BTN = { { "apply_box", "Apply", 52, true }, { "cancel_box", "Cancel", 56, true }, { "flat_box", "Clear curve", 80, false, false, true }, { "redo_raw", "Smooth", 60, false }, { "copy_box", "Copy", 44, false }, { "paste_box", "Paste", 50, false }, { "delete_box", "Delete", 52, false },
               { "gp_straight", "Straight", 66, false, true }, { "gp_ease_in", "Slow start", 78, false, true }, { "gp_ease_out", "Slow end", 70, false, true },
               { "gp_s_curve", "S-curve", 64, false, true }, { "gp_s_reverse", "Reverse S", 78, false, true } }          -- 5th field: the Glide curve presets (shown only in Glide mode)
 local function box_buttons(mapper, b, P, roll_w, waiting)
@@ -2503,9 +2503,9 @@ local function frame()
         end
         if cross_cursor then pcall(reaper.JS_Mouse_SetCursor, cross_cursor) end
     end
-    -- Win+Alt click (with the Shift+Win choice) shows or hides the box
+    -- the box of the selected note is always there (his decision 12 Dec 2026; the Win+Alt toggle and its Settings checkbox are gone)
     local tg = (S.mod == 3 and (state & (1 | 4 | 8 | 16 | 32)) == (1 | 16 | 32)) or (S.mod == 4 and fdown and (state & (1 | 4 | 8 | 16 | 32)) == (1 | 8))
-    if tg and not toggle_was then S.show_box = not S.show_box end
+    S.show_box = true
     toggle_was = tg
     local cur_box = S.show_box and get_box(st.take) or nil
     if S.tool == 6 and S.enabled then          -- Glide: no white box, but the Apply / Cancel buttons need a place: the first selected note
@@ -2643,7 +2643,7 @@ local function frame()
         if cmd == "flat_box" then
             if stroke then
             elseif S.tool == 6 then clear_curve(st.take, nil)
-            elseif cur_box then drop_pend(st.take); if pstroke then cancel_stroke(st.take) end; cur_box = get_box(st.take); clear_curve(st.take, cur_box)
+            elseif cur_box then drop_pend(st.take); if pstroke then cancel_stroke(st.take) end; cur_box = get_box(st.take); clear_curve(st.take, cur_box); active = nil
             else S.status = "Clear curve: select exactly one note" end
         elseif cmd == "apply_box" then
             if paste and not stroke then paste = nil; S.status = "paste applied"
@@ -2652,6 +2652,28 @@ local function frame()
             elseif pend and not stroke then apply_pend(st.take)
             elseif active and active.reduced and not stroke then commit_ctl(st.take); S.status = "points reduced and written"
             else S.status = "Apply arrived, but nothing is waiting" end
+        elseif cmd == "delete_box" then
+            if S.tool == 6 or stroke or not cur_box then S.status = "Delete: select exactly one note (not in Connect notes)"
+            else
+                -- anything that waits is cancelled, the curve (inside a box of your own, else the whole note) is made flat and the box you made is forgotten
+                if paste then
+                    restore_snapshot(st.take, paste.snap)
+                    for _, k in ipairs(paste.keys) do boxes[k] = nil end
+                    paste = nil
+                end
+                if pstroke then cancel_stroke(st.take) end
+                drop_pend(st.take)
+                if active and active.reduced then reduce_cancel() end
+                cur_box = get_box(st.take)
+                if cur_box then
+                    local key = bkey(st.take, cur_box.note)
+                    clear_curve(st.take, cur_box)
+                    active = nil
+                    boxes[key] = nil
+                    cur_box = get_box(st.take)
+                end
+                S.status = "Delete: the curve is flat and a box of your own is forgotten"
+            end
         elseif cmd == "copy_box" then
             if S.tool ~= 6 and not stroke then copy_box(st.take, cur_box) end
         elseif cmd == "paste_box" then
@@ -3196,7 +3218,6 @@ local function gui()
                     reaper.ImGui_Text(ctx, "The slider thins the points inside the box (the two ends stay); the result waits\nfor Apply (or Cancel). Drag a handle; drag the curve up/down to bend a segment;\ndouble-click the curve to add a handle; Alt-click a handle deletes it;\ndrag elsewhere to draw a new curve.")
                 end
                 reaper.ImGui_Separator(ctx)
-                local _, sb = reaper.ImGui_Checkbox(ctx, "Show the box of the selected note (Win+Alt click)", S.show_box); S.show_box = sb
                 reaper.ImGui_EndTabItem(ctx)
             end
             -- ---------- Settings: set once ----------
@@ -3306,6 +3327,6 @@ local function main()
 end
 reaper.atexit(remove_overlay)
 if MPECREATOR_TEST then MPECREATOR_TEST.written = function() return written end; MPECREATOR_TEST.sel = function() return sel_cache.list end
-    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.preset = function(n) glide_preset_req = n end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
+    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.show_box = function(v) if v ~= nil then S.show_box = v end; return S.show_box end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.preset = function(n) glide_preset_req = n end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
     MPECREATOR_TEST.roundtrip = function(ctl) return dec_ctl(enc_ctl(ctl)) end; MPECREATOR_TEST.activate = function(take, note) activate(take, note) return active.ctl end end   -- for tests/mock_reaper.lua only
 main()

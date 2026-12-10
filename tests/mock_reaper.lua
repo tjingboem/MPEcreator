@@ -713,11 +713,9 @@ mouse(px(hi0 * 2) + 14, cy, SHIFTWIN); step()
 mouse(px(hi0 * 2) + 14, cy, 0); step(3)
 reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 check(lastbend() >= hi0 * 1.9, "dragging the right edge makes the curve twice as long (" .. hi0 .. " -> " .. lastbend() .. ")")
--- Win+Alt click hides the box and shows it again
+-- Win+Alt click no longer hides the box (12 Dec 2026)
 mouse(px(300), py(70), 1 | 16 | 32); step(); mouse(px(300), py(70), 0); step(3)
-check(MPECREATOR_TEST.box() == nil, "Win+Alt click hides the box")
-mouse(px(300), py(70), 1 | 16 | 32); step(); mouse(px(300), py(70), 0); step(3)
-check(MPECREATOR_TEST.box() ~= nil, "and shows it again")
+check(MPECREATOR_TEST.box() ~= nil, "Win+Alt click leaves the box on")
 
 -- (18) the Flat command (the action script behind Ctrl+Delete) makes the content of the box flat
 W.ccs = {}
@@ -1740,6 +1738,76 @@ mouse(px(1200) + 3, py(60), CTRL55); step()          -- three pixels beside the 
 mouse(px(1200) + 3, py(60), 0); step(8)
 local b55 = MPECREATOR_TEST.box()
 check(b55 and b55.hi == 1200, "(55) the box edge snapped onto the start of the next note (hi " .. tostring(b55 and b55.hi) .. ")")
+end
+
+do
+-- (56) Delete: waiting things are cancelled, the curve is gone and the box of your own is forgotten
+MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 16 do mouse(px(100 + i * 50), py(60) - 40 - (i % 3) * 8, SHIFTWIN); step() end
+mouse(px(900), py(60) - 40, 0); step(8)
+local function bent56() for _, c in ipairs(W.ccs) do if c.msg == 0xE0 and math.abs((c.m2 | (c.m3 << 7)) - 8192) > 100 then return true end end return false end
+check(bent56(), "(56) setup: a curve")
+mouse(px(300), py(60), SHIFTWIN | 4); step()
+for i = 1, 8 do mouse(px(300 + i * 25), py(60), SHIFTWIN | 4); step() end
+mouse(px(500), py(60), 0); step(8)
+local small56 = MPECREATOR_TEST.box()
+check(small56 and small56.hi - small56.lo < 400, "(56) setup: a box of your own (" .. tostring(small56 and (small56.hi - small56.lo)) .. " ticks)")
+mouse(LEFT + 280, TOP + 14, SHIFTWIN); step(); mouse(LEFT + 280, TOP + 14, 0); step(8)          -- a click on the Delete button on the roll
+check(MPECREATOR_TEST.show_box() == true, "(56) the box stays on after Delete")
+MPECREATOR_TEST.show_box(true); step(4)
+local after56 = MPECREATOR_TEST.box()
+local still = false
+for _, c in ipairs(W.ccs) do if c.msg == 0xE0 and c.ppq >= small56.lo + 70 and c.ppq <= small56.hi - 70 and math.abs((c.m2 | (c.m3 << 7)) - 8192) > 100 then still = true end end
+check(not still, "(56) the curve inside the box is gone")
+check(after56 and after56.hi - after56.lo > 600, "(56) the box of your own is forgotten (" .. tostring(after56 and (after56.hi - after56.lo)) .. " ticks)")
+end
+
+do
+-- (56b) Delete in other situations: default box with an applied curve; a waiting import
+MPECREATOR_TEST.write_now(false)
+for _, case in ipairs({ "applied", "waiting" }) do
+    W.ccs = {}
+    W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
+    want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+    mouse(px(100), py(60), SHIFTWIN); step()
+    for i = 1, 16 do mouse(px(100 + i * 50), py(60) - 40 - (i % 3) * 8, SHIFTWIN); step() end
+    mouse(px(900), py(60) - 40, 0); step(8)
+    if case == "applied" then reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8) end
+    local had = false
+    for _, c in ipairs(W.ccs) do if c.msg == 0xE0 and math.abs((c.m2 | (c.m3 << 7)) - 8192) > 100 then had = true end end
+    local dx = (case == "waiting") and 400 or 280          -- (Apply and Cancel push the other buttons to the right while something waits)
+    mouse(LEFT + dx, TOP + 14, SHIFTWIN); step(); mouse(LEFT + dx, TOP + 14, 0); step(8)
+    MPECREATOR_TEST.show_box(true); step(4)
+    local still = false
+    for _, c in ipairs(W.ccs) do if c.msg == 0xE0 and math.abs((c.m2 | (c.m3 << 7)) - 8192) > 100 then still = true end end
+    check(had and not still, "(56b) Delete with " .. case .. " curve and default box: " .. tostring(MPECREATOR_TEST.status()))
+end
+MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (56c) Delete in Points: the handles go with the curve
+MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 16 do mouse(px(100 + i * 50), py(60) - 40 - (i % 3) * 8, SHIFTWIN); step() end
+mouse(px(900), py(60) - 40, 0); step(8)
+want_tool = 4; step(8)
+local a56 = MPECREATOR_TEST.active()
+check(a56 and #a56.ctl > 2, "(56c) setup: handles shown (" .. tostring(a56 and #a56.ctl) .. ")")
+mouse(LEFT + 280, TOP + 14, SHIFTWIN); step(); mouse(LEFT + 280, TOP + 14, 0); step(10)
+MPECREATOR_TEST.show_box(true); step(6)
+local b56 = MPECREATOR_TEST.active()
+local mx = 0
+if b56 then for _, h in ipairs(b56.ctl) do mx = math.max(mx, math.abs(h.value - 8192)) end end
+check((not b56) or mx < 100, "(56c) after Delete the handles are flat (largest " .. mx .. ", " .. tostring(b56 and #b56.ctl) .. " handles)")
+want_tool = 1; step(4)
 end
 
 do
