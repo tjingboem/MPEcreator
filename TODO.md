@@ -1,6 +1,6 @@
 # MPEcreator: to do
 
-Made 11 Dec 2026 from his random thoughts. 12 Dec: sections 1 and 2 are BUILT (waiting for his test in REAPER, not committed); section 2b is not built (see there); section 3 waits for him. The .odt is the master of the manual; the md follows it.
+Made 11 Dec 2026 from his random thoughts. 12 Dec: sections 1 and 2 are BUILT and pushed (his tests in REAPER still to come for most of it); section 2b is not built (see there); section 3 waits for him. The .odt is the master of the manual; the md follows it.
 
 ## 1. Make the UI more logical (his series of questions, in progress) - BUILT 12 Dec
 
@@ -45,11 +45,16 @@ Made 11 Dec 2026 from his random thoughts. 12 Dec: sections 1 and 2 are BUILT (w
 ## 4. Older open items
 
 1. F-key option: REAPER sees a plain click, Shift+F-key opens Save screenset. Ideas: F-key as a Win replacement with a freed mouse modifier, unbind the screenset keys, JS_VKeys_Intercept on Win/Mac, move the box toggle off Shift. Experimental until looked at again.
-2. Glide: second Bezier handle.
-3. Glide: remember the preset name (an S-curve read back from the take shows as a parabola).
-4. Glide: do Apply and Cancel stay? (advice was to keep them.)
-5. Glide: a waiting glide that is dropped leaves its trial bends; restore on drop.
-6. Licence file: not decided; MPEcreator may be sold. Check the licences of js_ReaScriptAPI and ReaImGui.
-7. Courtesy message to the author of reaper-mpe.
-8. Windows and macOS support (parked); the box copy and paste idea (parked).
-9. "Automate this renaming" (README question of 11 Dec): never clarified what he meant (Lift preset or Mouse Modifiers set-up). Ask again.
+2. Glide: remember the preset name (an S-curve read back from the take shows as a parabola).
+3. Glide: do Apply and Cancel stay? (advice was to keep them.)
+4. Glide: a waiting glide that is dropped leaves its trial bends; restore on drop.
+5. Licence file: not decided; MPEcreator may be sold. Check the licences of js_ReaScriptAPI and ReaImGui.
+6. Windows and macOS support (parked); the box copy and paste idea (parked).
+7. "Automate this renaming" (README question of 11 Dec): never clarified what he meant (Lift preset or Mouse Modifiers set-up). Ask again.
+8. Moving the box alone (Shift+Win+Ctrl on an edge) while something waits: allow it for a waiting stroke or paste, keep refusing it for a waiting box edit. Proposed, not decided; needed for Paste.
+9. The F-key choice is remembered between sessions and made the box and the lane buttons look dead (12 Dec): do not remember it, or warn on the roll while it is active.
+10. Built 12 Dec but never seen in REAPER: red status font (needs ImGui_Attach), Freehand correction of a stretch, Connect! channel check, Clear curve button, import only in Freehand. His tests first.
+
+Dropped / done 12 Dec: second Bezier handle (dropped, his decision); courtesy message to the author of reaper-mpe (not needed: he will say "inspired by reaper-mpe, but disappointed by the absence of a Linux version I started my own script" in his own forum topic when he presents MPEcreator); Import curve in Points (built: the curve is written at once and turns into handles, Reduce thins them, Undo takes it back).
+
+Rule (his, 12 Dec): reducing points is always a creative choice, never imposed. The import takes every point of the curve (ReaCat's Resolution setting is ignored); thinning is the Reduce points slider in Points, with preview and Apply or Cancel. The earlier idea of thinning an import automatically to about 10 handles is withdrawn. Built 12 Dec: while the slider is above 0 an edit of a handle stays part of the waiting preview and the slider keeps its value; Apply writes, Cancel brings the full set back. Not decided: moving the slider again after an edit re-thins from the full set and loses the edit (no warning yet).

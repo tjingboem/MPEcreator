@@ -2149,6 +2149,12 @@ local function commit_ctl(take)
     S.status = string.format("smooth: %d handles, %d bends; channel %d -> %d%s", #active.ctl, #events, old + 1, ch + 1, ch ~= old and " (moved)" or "")
 end
 
+-- the preview of the thinned handles (also after an edit of one of them): not written until Apply
+local function reduce_preview(take)
+    local n = refind(take, active.note)
+    active.pre = n and { note = n, events = limited(take, n, ctl_events(n, active.ctl), { active.lo, active.hi }, true) or {} } or nil
+    S.status = string.format("%d points left: Apply to write, Cancel to go back", #active.ctl)
+end
 -- the Reduce slider: thin the handles of the box; the result waits for Apply (it is previewed, not written)
 local function reduce_step(take)
     if not (active and active.take == take) then return end
@@ -2158,9 +2164,7 @@ local function reduce_step(take)
     active.red = S.reduce
     active.reduced = S.reduce > 0
     if not active.reduced then active.base, active.pre = nil, nil; return end
-    local n = refind(take, active.note)
-    active.pre = n and { note = n, events = limited(take, n, ctl_events(n, active.ctl), { active.lo, active.hi }, true) or {} } or nil
-    S.status = string.format("%d points left: Apply to write, Cancel to go back", #active.ctl)
+    reduce_preview(take)
 end
 local function reduce_cancel()
     if active and active.reduced and active.base then active.ctl = active.base end
@@ -2259,7 +2263,8 @@ local function smooth_release(st, mapper)
             active.drawn = nil
         end
     elseif sk.kind == "commit" or sk.dirty then
-        commit_ctl(st.take)
+        if active.reduced then reduce_preview(st.take)          -- thinned handles wait for Apply: an edit changes the preview, the slider keeps its value
+        else commit_ctl(st.take) end
     end
 end
 
@@ -2412,7 +2417,14 @@ local function frame()
     if import_req then
         local tk = import_req
         import_req = nil
-        if cur_box and not stroke then do_import(st.take, cur_box, tk) else S.status = "import: select exactly one note (Shift+Win click) so its white box shows" end
+        if cur_box and not stroke then
+            do_import(st.take, cur_box, tk)
+            if S.tool == 4 and pstroke then          -- Points: the curve is written and turns into handles at once (the Reduce slider thins them)
+                apply_stroke(st.take)
+                active = nil
+                S.status = "imported into the box as handles: thin them with the Reduce slider, Undo takes it back"
+            end
+        else S.status = "import: select exactly one note (Shift+Win click) so its white box shows" end
     end
     if S.tool == 6 and S.enabled then
         local gnotes = glide_notes(st.take)
@@ -2862,6 +2874,23 @@ local function frame()
     end
 end
 
+local function import_menu()
+    if ReaCatRx then          -- a curve from ReaCat / ReaNvelopes goes into the white box of the selected note
+        local want_pick = false
+        reaper.ImGui_SetNextItemWidth(ctx, 150)
+        if reaper.ImGui_BeginCombo(ctx, "##importcurve", "Import curve") then
+            if reaper.ImGui_Selectable(ctx, "Latest", false) then
+                local taken, why = ReaCatRx.Picker.takeLatest({ kind = "curve" })
+                if taken then import_req = taken else S.status = why or "nothing to take yet" end
+            end
+            if reaper.ImGui_Selectable(ctx, "ReaCat...", false) then want_pick = true end
+            reaper.ImGui_EndCombo(ctx)
+        end
+        if want_pick then reaper.ImGui_OpenPopup(ctx, "##reacatmpe") end
+        local taken = ReaCatRx.Picker.popup(ctx, ReaCatRx.st, "##reacatmpe", { kind = "curve", width = 680, noRange = true })
+        if taken then import_req = taken end
+    end
+end
 local function gui()
     reaper.ImGui_SetNextWindowSize(ctx, 540, 640, reaper.ImGui_Cond_FirstUseEver())
     -- the title bar is the yellow of the written line while MPEcreator is ON (dark text on it)
@@ -2898,21 +2927,7 @@ local function gui()
                 if S.tool == 1 then
                     local _, sa = reaper.ImGui_SliderInt(ctx, "Smoothing (%)", S.smooth_amt, 0, 100); S.smooth_amt = sa
                     reaper.ImGui_Text(ctx, "Draw with Shift+Win. Alt while drawing smooths only that stretch.\nThe Smooth button on the roll has its own slider.")
-                if ReaCatRx then          -- a curve from ReaCat / ReaNvelopes goes into the white box of the selected note
-                    local want_pick = false
-                    reaper.ImGui_SetNextItemWidth(ctx, 150)
-                    if reaper.ImGui_BeginCombo(ctx, "##importcurve", "Import curve") then
-                        if reaper.ImGui_Selectable(ctx, "Latest", false) then
-                            local taken, why = ReaCatRx.Picker.takeLatest({ kind = "curve" })
-                            if taken then import_req = taken else S.status = why or "nothing to take yet" end
-                        end
-                        if reaper.ImGui_Selectable(ctx, "ReaCat...", false) then want_pick = true end
-                        reaper.ImGui_EndCombo(ctx)
-                    end
-                    if want_pick then reaper.ImGui_OpenPopup(ctx, "##reacatmpe") end
-                    local taken = ReaCatRx.Picker.popup(ctx, ReaCatRx.st, "##reacatmpe", { kind = "curve", width = 680, noRange = true })
-                    if taken then import_req = taken end
-                end
+                    import_menu()
                 end
                 if S.tool == 6 then
                     if reaper.ImGui_Button(ctx, "Assign channels") then assign_req = true end
@@ -2930,6 +2945,7 @@ local function gui()
                     reaper.ImGui_Text(ctx, "Select a note (Shift+Win click). Red line: from the end of its curve to the start of the\nnext note. Drag the red end spot; click it, or drag it near the ring, to snap it to the pitch\nwhere the next curve starts. Apply or Cancel.")
                 end
                 if S.tool == 4 then
+                    import_menu()
                     local _, rd = reaper.ImGui_SliderInt(ctx, "Reduce points (%)", S.reduce, 0, 100); S.reduce = rd
                     reaper.ImGui_Text(ctx, "The slider thins the points inside the box (the two ends stay); the result waits\nfor Apply (or Cancel). Drag a handle; drag the curve up/down to bend a segment;\ndouble-click the curve to add a handle; Alt-click a handle deletes it;\ndrag elsewhere to draw a new curve.")
                 end

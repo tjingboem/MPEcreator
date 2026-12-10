@@ -81,7 +81,7 @@ R.JS_LICE_CreateBitmap = function() return {} end
 R.ImGui_CreateContext = function() return {} end
 R.ImGui_Begin = function() return false, true end
 R.ImGui_Cond_FirstUseEver = function() return 0 end
-for _, n in ipairs({ "ImGui_SetNextWindowSize", "ImGui_End", "ImGui_Text", "ImGui_TextWrapped", "ImGui_SameLine", "ImGui_Separator" }) do R[n] = function() end end
+for _, n in ipairs({ "ImGui_SetNextWindowSize", "ImGui_End", "ImGui_Text", "ImGui_SetTooltip", "ImGui_TextWrapped", "ImGui_SameLine", "ImGui_Separator" }) do R[n] = function() end end
 local want_limit = false
 local want_snap = true
 R.ImGui_Checkbox = function(_, label, v) if label:find("time selection") then return true, want_limit end if label:find("Snap to") then return true, want_snap end return false, v end
@@ -116,6 +116,7 @@ R.ImGui_GetForegroundDrawList = function() return 1 end; R.ImGui_GetWindowPos = 
 R.ImGui_CalcTextSize = function() return 100, 12 end; R.ImGui_GetFrameHeight = function() return 20 end; R.ImGui_DrawList_AddText = function() end
 R.ImGui_Button = function() return false end
 R.ImGui_CollapsingHeader = function() return false end
+R.ImGui_IsItemHovered = function() return false end
 R.ImGui_BeginTabBar = function() return true end
 R.ImGui_BeginTabItem = function() return true end
 R.ImGui_EndTabItem = function() end
@@ -1585,6 +1586,65 @@ for _, now in ipairs({ false, true }) do
     if not now then reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8) end
 end
 MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (49) Import curve in Points: written at once, the handles appear, nothing waits
+MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 500, e = 1400, ch = 1, pitch = 60, sel = true } }
+want_tool = 4; step(8)
+MPECREATOR_TEST.import({ entry = { kind = "curve", name = "test", points = { { t = 0, v = 0.5 }, { t = 0.3, v = 1 }, { t = 0.6, v = 0 }, { t = 1, v = 0.5 } } } })
+step(10)
+check(MPECREATOR_TEST.pstroke() == nil, "(49) nothing waits in the Stroke sense after a Points import")
+check(first_nonneutral() ~= nil, "(49) the curve is written into the bends")
+local ac = MPECREATOR_TEST.active()
+check(ac ~= nil and ac.ctl and #ac.ctl > 3, "(49) the imported curve shows as handles (" .. tostring(ac and ac.ctl and #ac.ctl) .. ")")
+want_tool = 1; step(4)
+end
+
+do
+-- (50) Points: after thinning, moving one handle keeps the thinned handles (and the slider)
+W.ccs = {}
+W.notes = { { s = 500, e = 1400, ch = 1, pitch = 60, sel = true } }
+want_tool = 4; step(8)
+local pts50 = {}
+for i = 0, 40 do pts50[#pts50 + 1] = { t = i / 40, v = 0.5 + 0.4 * math.sin(i / 3) * (1 - i / 60) } end
+MPECREATOR_TEST.import({ entry = { kind = "curve", name = "wave", points = pts50 } }); step(10)
+local a0 = MPECREATOR_TEST.active()
+local n_full = a0 and #a0.ctl or 0
+want_reduce = 3; step(8)
+local a1 = MPECREATOR_TEST.active()
+local n_thin = a1 and #a1.ctl or 0
+check(n_thin >= 2 and n_thin < n_full, "(50) setup: thinned " .. n_full .. " -> " .. n_thin)
+local mid = a1.ctl[#a1.ctl]
+local box = MPECREATOR_TEST.box()
+local hx = px(box.hi - 1)
+local hy = py(60) - (mid.value - 8192) / 8192 * 48 * ROWH
+mouse(hx, hy, SHIFTWIN); step(); mouse(hx, hy - 20, SHIFTWIN); step(); mouse(hx, hy - 40, SHIFTWIN); step(); mouse(hx, hy - 40, 0); step(10)
+local a2 = MPECREATOR_TEST.active()
+check(a2 and a2.reduced and a2.red == 3 and #a2.ctl == n_thin, "(50) after moving one handle the thinning still waits and the slider keeps its value (" .. tostring(a2 and a2.red) .. "%, " .. tostring(a2 and #a2.ctl) .. " handles)")
+local ccs50 = #ccs_on(1)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local a3 = MPECREATOR_TEST.active()
+check(a3 and not a3.reduced and #ccs_on(1) ~= ccs50, "(50) Apply then writes the thinned and edited handles")
+want_tool = 1; step(4)
+end
+
+do
+-- (51) an imported curve keeps every point, whatever ReaCat's Resolution says (reducing is the user's creative choice)
+MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 500, e = 1400, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; step(8)
+local pts51 = {}
+for i = 0, 40 do pts51[#pts51 + 1] = { t = i / 40, v = 0.5 + 0.4 * math.sin(i / 3) } end
+reaper.SetExtState("ReaCat", "resolution", "6", true)
+MPECREATOR_TEST.import({ entry = { kind = "curve", name = "wave", points = pts51 } }); step(8)
+local n51 = MPECREATOR_TEST.pstroke() and #MPECREATOR_TEST.pstroke().pts or 0
+check(n51 > 30, "(51) the import keeps all its points although Resolution is 6 (" .. n51 .. ")")
+reaper.SetExtState("ReaCat", "resolution", "0", true)
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
 end
 
 do
