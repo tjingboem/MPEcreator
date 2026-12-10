@@ -17,6 +17,14 @@ Made 11 Dec 2026 from his random thoughts. Nothing here is built yet. The .odt i
 4. Mock test: two notes ten notes apart, with a note in between on the same channel.
 5. Rename: the Glide option (tool radio and the mode in the UI) is called Connect notes. Decide what the Glide! button is called then (Connect!), and change the manual and README wording to match.
 
+## 2b. The tools aware of each other (his thought, 11 Dec)
+
+1. Freehand, Points and Connect notes all show the existing connections (glides) and the existing curves, and know about each other.
+2. Example: a note has a weird Freehand curve. Connect notes should then continue from where that curve ends and run to the selected next note, instead of drawing its own line over the whole first note (today it writes over the first note's span and so replaces that curve). The start spot would sit at the end of the existing curve, anchored there.
+3. The other way round: Freehand and Points show a glide that already lies on the note, so a curve is drawn with the glide in view and can join it.
+4. His correction (11 Dec): the release lets a curve run on past the note's end, so the curve of a note has its own end, usually later than the note. Connect notes puts a red point at that end (the last bend of the chain, release tail included) and connects from there to the selected note; with no curve the point sits at the note's own end as now. The line from that point to the next note is the only part written; the curve before it stays.
+5. Design question to settle first: where does the "end of the curve" lie when the note has several bends, and does the glide start there or at the last bend that is not the neutral reset? Earlier (9 Dec) he replaced the idea of a glide from the end of a curve through the gap by the line over the first note; this thought brings it back in a refined form. Decide how the two live together.
+
 ## 3. Manual
 
 1. The paragraph "Two notes far apart" waits for him to paste it into the .odt, then it is copied into the md. Text is in the 11 Dec conversation.
