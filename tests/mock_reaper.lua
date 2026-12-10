@@ -1712,7 +1712,7 @@ local ex, ey = px(bx54.hi), py(60) - (v_edge - 8192) / 8192 * 48 * ROWH
 mouse(ex, ey, SHIFTWIN); step()
 mouse(ex, ey - 60, SHIFTWIN); step()
 mouse(ex + 1, py(67) + 3, SHIFTWIN); step()          -- a few pixels off the pitch of the second note
-check(MPECREATOR_TEST.status():find("on the pitch of a note"), "(54) the end point snaps onto the pitch of the other note: " .. tostring(MPECREATOR_TEST.status()))
+check(MPECREATOR_TEST.status():find("on a pitch"), "(54) the end point snaps onto the pitch of the other note: " .. tostring(MPECREATOR_TEST.status()))
 mouse(ex + 1, py(67) + 3, 0); step(8)
 check(MPECREATOR_TEST.pstroke() ~= nil, "(54) the result waits (green) for Apply")
 local want_v = 8192 + 7 / 48 * 8192
@@ -1849,7 +1849,6 @@ check(MPECREATOR_TEST.pstroke() ~= nil, "(58) after release the stroke still wai
 local want_v = 8192 + 5 / 48 * 8192
 local last58, lastp = nil, -1
 for _, c in ipairs(ccs_on(1)) do if c.ppq <= bx58.hi and c.ppq >= lastp then lastp = c.ppq; last58 = c.m2 | (c.m3 << 7) end end
-for _, c in ipairs(ccs_on(1)) do if c.ppq > bx58.hi - 80 then print("58ev", c.ppq, c.m2 | (c.m3 << 7)) end end print("58 hi", bx58.hi, st1, MPECREATOR_TEST.status())
 check(last58 and math.abs(last58 - want_v) < 120, "(58) the curve ends on the pitch of the next note (" .. tostring(last58) .. " vs " .. string.format("%.0f", want_v) .. ")")
 MPECREATOR_TEST.write_now(true)
 end
@@ -1877,8 +1876,181 @@ mouse(ex, ey - 30, SHIFTWIN); step()
 mouse(ex, py(65) + 2, SHIFTWIN); step()
 local st1 = MPECREATOR_TEST.status()
 mouse(ex, py(65) + 2, 0); step(8)
-print("58b", st1, "|", MPECREATOR_TEST.status())
 check(MPECREATOR_TEST.pstroke() ~= nil and MPECREATOR_TEST.status():find("end point"), "(58b) result waits: " .. tostring(MPECREATOR_TEST.status()))
+MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (59) a correction over the whole NOTE but only half of the CURVE (a release tail with an end point on the next note): the tail must stay
+MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 0, e = 400, ch = 1, pitch = 60, sel = true }, { s = 1200, e = 1800, ch = 2, pitch = 55, sel = false } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+-- a curve that runs well past the note end and drops to 8192 - 5 semitones at 1200
+W.ccs = {}
+local function cc(ppq, v) W.ccs[#W.ccs + 1] = { ppq = ppq, msg = 0xE0, ch = 1, m2 = v & 127, m3 = v >> 7 } end
+cc(0, 8192); cc(100, 9500); cc(400, 9800); cc(800, 9800); cc(1190, 9800); cc(1200, 8192 - 683 * 5 // 1)
+step(8)
+local before = val_at_tick(1000)
+local before2 = val_at_tick(1199)
+mouse(px(2), py(60) - 20, SHIFTWIN); step()
+for i = 1, 12 do mouse(px(2 + i * 40), py(60) - 20 + ((i == 6 or i == 7) and 30 or 0), SHIFTWIN); step() end
+mouse(px(480), py(60) - 20, 0); step(8)
+local after = val_at_tick(1000)
+check(math.abs(after - before) < 60, "(59) the tail after the stroke is kept (" .. before .. " -> " .. after .. ")")
+check(math.abs(val_at_tick(1199) - before2) < 80, "(59) the end of the tail is still there (" .. before2 .. " -> " .. val_at_tick(1199) .. ")")
+end
+
+do
+-- (60) Lock: the default box becomes a box of its own at its present size; it survives Apply, does not grow, and Unlock gives the default back
+MPECREATOR_TEST.write_now(false)
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true }, { s = 1500, e = 1900, ch = 1, pitch = 62, sel = false } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+local b0 = MPECREATOR_TEST.box()
+local lo0, hi0 = b0.lo, b0.hi
+reaper.SetExtState("MPEcreator", "cmd", "lock_box", false); step(6)
+local b1 = MPECREATOR_TEST.box()
+check(b1 and b1.lo == lo0 and b1.hi == hi0, "(60) the locked box has the size it had")
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 16 do mouse(px(100 + i * 60), py(60) - 30, SHIFTWIN); step() end          -- the stroke runs past the right edge of the box
+mouse(px(1100), py(60) - 30, 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local b2 = MPECREATOR_TEST.box()
+check(b2 and b2.lo == lo0 and b2.hi == hi0, "(60) after Apply the locked box has not moved or grown (" .. tostring(b2 and (b2.lo .. "-" .. b2.hi)) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "lock_box", false); step(6)
+local b3 = MPECREATOR_TEST.box()
+check(MPECREATOR_TEST.status():find("unlocked"), "(60) Unlock works: " .. tostring(MPECREATOR_TEST.status()))
+MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (61) a correction in the middle of a curve: the same on a green (waiting) and a yellow (applied) curve
+for _, case in ipairs({ "green", "yellow" }) do
+    MPECREATOR_TEST.write_now(false)
+    W.ccs = {}
+    W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
+    want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+    mouse(px(2), py(60), SHIFTWIN); step()
+    for i = 1, 20 do mouse(px(2 + i * 45), py(60) - 30 - (i % 4) * 6, SHIFTWIN); step() end
+    mouse(px(902), py(60) - 30, 0); step(8)
+    if case == "yellow" then reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8) end
+    local v100, v800 = val_at_tick(100), val_at_tick(800)
+    mouse(px(300), py(60) - 30, SHIFTWIN); step()
+    for i = 1, 8 do mouse(px(300 + i * 30), py(60) + 20, SHIFTWIN); step() end
+    mouse(px(540), py(60) + 20, 0); step(8)
+    local vmid = val_at_tick(420)
+    check(vmid < 8192 - 150, "(61) " .. case .. ": the dip is there (" .. tostring(vmid) .. ")")
+    check(math.abs(val_at_tick(100) - v100) < 60 and math.abs(val_at_tick(800) - v800) < 60, "(61) " .. case .. ": the rest of the curve stays (" .. v100 .. "/" .. v800 .. " -> " .. val_at_tick(100) .. "/" .. val_at_tick(800) .. ") " .. tostring(MPECREATOR_TEST.status()))
+end
+MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (65) with Smoothing at 40: a correction in the middle of a curve: the same on a green (waiting) and a yellow (applied) curve
+for _, case in ipairs({ "green", "yellow" }) do
+    MPECREATOR_TEST.write_now(false)
+    W.ccs = {}
+    W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
+    want_tool = 1; want_limit = false; want_smooth = 40; step(8)
+    mouse(px(2), py(60), SHIFTWIN); step()
+    for i = 1, 20 do mouse(px(2 + i * 45), py(60) - 30 - (i % 4) * 6, SHIFTWIN); step() end
+    mouse(px(902), py(60) - 30, 0); step(8)
+    if case == "yellow" then reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8) end
+    local v100, v800 = val_at_tick(100), val_at_tick(800)
+    mouse(px(300), py(60) - 30, SHIFTWIN); step()
+    for i = 1, 8 do mouse(px(300 + i * 30), py(60) + 20, SHIFTWIN); step() end
+    mouse(px(540), py(60) + 20, 0); step(8)
+    local vmid = val_at_tick(420)
+    check(vmid < 8192 - 150, "(65) " .. case .. ": the dip is there (" .. tostring(vmid) .. ")")
+    check(math.abs(val_at_tick(100) - v100) < 60 and math.abs(val_at_tick(800) - v800) < 60, "(65) " .. case .. ": the rest of the curve stays (" .. v100 .. "/" .. v800 .. " -> " .. val_at_tick(100) .. "/" .. val_at_tick(800) .. ") " .. tostring(MPECREATOR_TEST.status()))
+end
+want_smooth = 0; MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (62) a stroke over (nearly) the whole curve: green and yellow behave the same
+for _, case in ipairs({ "green", "yellow" }) do
+    MPECREATOR_TEST.write_now(false)
+    W.ccs = {}
+    W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
+    want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+    mouse(px(2), py(60), SHIFTWIN); step()
+    for i = 1, 20 do mouse(px(2 + i * 45), py(60) - 30 - (i % 4) * 6, SHIFTWIN); step() end
+    mouse(px(902), py(60) - 30, 0); step(8)
+    if case == "yellow" then reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8) end
+    mouse(px(60), py(60) - 25, SHIFTWIN); step()
+    for i = 1, 20 do mouse(px(60 + i * 40), py(60) - 25 + (i % 3) * 5, SHIFTWIN); step() end
+    mouse(px(890), py(60) - 25, 0); step(8)
+    check(val_at_tick(500) < 8192 + 1500 and val_at_tick(100) < 8192 + 1500, "(62) " .. case .. ": the new stroke is the curve (" .. val_at_tick(100) .. "/" .. val_at_tick(500) .. ") " .. tostring(MPECREATOR_TEST.status()))
+end
+MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (63) yellow curve underneath, then several green corrections one after the other
+MPECREATOR_TEST.write_now(false)
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(2), py(60), SHIFTWIN); step()
+for i = 1, 20 do mouse(px(2 + i * 45), py(60) - 30 - (i % 4) * 6, SHIFTWIN); step() end
+mouse(px(902), py(60) - 30, 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local a100, a800 = val_at_tick(100), val_at_tick(800)
+local function stroke_dip(x0, x1, dy)
+    mouse(px(x0), py(60) - 30, SHIFTWIN); step()
+    for i = 1, 8 do mouse(px(x0 + (x1 - x0) * i / 8), py(60) + dy, SHIFTWIN); step() end
+    mouse(px(x1), py(60) + dy, 0); step(8)
+end
+stroke_dip(200, 400, 20)
+print("63 B", val_at_tick(300), MPECREATOR_TEST.status())
+check(val_at_tick(300) < 8192 - 150 and math.abs(val_at_tick(800) - a800) < 60, "(63) first green correction")
+stroke_dip(350, 600, 40)
+print("63 C", val_at_tick(500), val_at_tick(100), val_at_tick(800), MPECREATOR_TEST.status())
+check(val_at_tick(500) < 8192 - 150 and math.abs(val_at_tick(800) - a800) < 60 and math.abs(val_at_tick(100) - a100) < 60, "(63) second green correction, rest still as it was")
+stroke_dip(550, 780, 10)
+print("63 D", val_at_tick(700), val_at_tick(100), val_at_tick(900), MPECREATOR_TEST.status())
+check(math.abs(val_at_tick(100) - a100) < 60, "(63) third green correction, the start still as it was")
+MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (64) the same as 59 but the stroke waits (green) (a release tail with an end point on the next note): the tail must stay
+MPECREATOR_TEST.write_now(false)
+W.ccs = {}
+W.notes = { { s = 0, e = 400, ch = 1, pitch = 60, sel = true }, { s = 1200, e = 1800, ch = 2, pitch = 55, sel = false } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+-- a curve that runs well past the note end and drops to 8192 - 5 semitones at 1200
+W.ccs = {}
+local function cc(ppq, v) W.ccs[#W.ccs + 1] = { ppq = ppq, msg = 0xE0, ch = 1, m2 = v & 127, m3 = v >> 7 } end
+cc(0, 8192); cc(100, 9500); cc(400, 9800); cc(800, 9800); cc(1190, 9800); cc(1200, 8192 - 683 * 5 // 1)
+step(8)
+local before = val_at_tick(1000)
+local before2 = val_at_tick(1199)
+mouse(px(2), py(60) - 20, SHIFTWIN); step()
+for i = 1, 12 do mouse(px(2 + i * 40), py(60) - 20 + ((i == 6 or i == 7) and 30 or 0), SHIFTWIN); step() end
+mouse(px(480), py(60) - 20, 0); step(8)
+local after = val_at_tick(1000)
+check(math.abs(after - before) < 60, "(64) the tail after the stroke is kept (" .. before .. " -> " .. after .. ")")
+check(math.abs(val_at_tick(1199) - before2) < 80, "(64) the end of the tail is still there (" .. before2 .. " -> " .. val_at_tick(1199) .. ")")
+end
+
+do
+-- (66) while a stroke waits, a press on the round handle in the middle of the box starts the next stroke (the box cannot be edited then)
+MPECREATOR_TEST.write_now(false)
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(2), py(60) - 25, SHIFTWIN); step()
+for i = 1, 20 do mouse(px(2 + i * 45), py(60) - 25 - (i % 4) * 6, SHIFTWIN); step() end
+mouse(px(902), py(60) - 25, 0); step(8)
+local bx = MPECREATOR_TEST.box()
+local mx = px((bx.lo + bx.hi) / 2)
+mouse(mx, py(60), SHIFTWIN); step()
+for i = 1, 6 do mouse(mx + i * 20, py(60) + 5, SHIFTWIN); step() end
+mouse(mx + 120, py(60) + 5, 0); step(8)
+check(MPECREATOR_TEST.status():find("stroke written"), "(66) a stroke can start on the round handle while one waits: " .. tostring(MPECREATOR_TEST.status()))
 MPECREATOR_TEST.write_now(true)
 end
 

@@ -226,19 +226,8 @@ local function time_range(take, note)
     if hi - lo < 2 then return false end
     return lo, hi
 end
--- Freehand corrects: when the note already has a curve and the stroke covers less than 90% of the note (from its start to its end), only the stretch
--- drawn over is replaced. A stroke across the whole note (or on past its end, the release), or on a note without a curve, is the curve of the note.
-local function is_correction(take, note, first, last)
-    local len = math.max(1, note.e - note.s)
-    local a, b = math.max(first, note.s), math.min(last, note.e)
-    if (b - a) >= 0.9 * len then return false end
-    refresh_cache(take)
-    for _, e in ipairs(cache.ev[note.ch] or {}) do
-        if e.ppq >= note.s and e.ppq <= note.e then return true end
-    end
-    return false
-end
 -- the events a tool made for the whole note -> only the part inside the time selection changes (the rest stays as it is); nil = refused
+local curve_end_of = function() return nil end          -- set after box_for: where the written curve of a note ends (its release tail included)
 local function limited(take, note, events, drawn, forced, edge)
     refresh_cache(take)
     -- events may go on after note-off (a Freehand stroke drawn past the note end): the edit then covers that tail as well
@@ -251,6 +240,11 @@ local function limited(take, note, events, drawn, forced, edge)
         if not drawn then S.lim_note = "Ctrl held: whole note"; return events end
         lo, hi = math.max(lead_floor(note), drawn[1]), math.min(nn.e, drawn[2])          -- may reach before the note start (a lead-in)
         if hi - lo < 2 then S.lim_note = "the drawn stretch is too short"; return nil end
+        if tail and tail > hi + 1 then          -- a correction or a box: the stroke's own hold and reset after the drawn stretch are not written, the rest of the curve stays
+            local cut = {}
+            for _, e in ipairs(events) do if e.ppq <= hi then cut[#cut + 1] = e end end
+            events, tail = cut, nil
+        end
     else
         lo, hi = time_range(take, nn)
         if lo == nil then
@@ -262,6 +256,10 @@ local function limited(take, note, events, drawn, forced, edge)
     end
     refresh_cache(take)
     local existing = cache.ev[note.ch] or {}
+    if S.bypass or forced then          -- only a stretch changes: the old curve after it (its release tail, an end point on the next note) stays in the result
+        local ce = curve_end_of(take, note)
+        if ce and (not tail or ce > tail) then tail = ce end
+    end
     S.lim_note = string.format("%s ticks %.0f-%.0f of note %.0f-%.0f; %d existing bends kept as base", (S.bypass or forced) and "only the stretch:" or "limited to", lo, hi, note.s, note.e, #existing)
     return C.limit_events(existing, events, note.s, note.e, lo, hi, edge or 60, tail, math.min(note.s, lo))
 end
@@ -780,7 +778,8 @@ end
 -- A white box shows the stretch of the selected note's curve that the tools work on: by default from the note start to the end of its release
 -- tail, as high as the curve's highest amplitude around the note's pitch line (at least two rows). Drag an edge to scale what is inside (left/right:
 -- time, top/bottom: amplitude). Shift+Ctrl+Win drag makes the box smaller (only that stretch); a click gives the default back.
-local boxes = {}          -- per note: the box the user made: { lo, hi, A }
+local boxes = {}          -- per note: the box the user made: { lo, hi, A, locked }
+local function setbox(key, t) local old = boxes[key]; if old and old.locked then t.locked = true end; boxes[key] = t end
 local function bkey(take, note) return tostring(take) .. ":" .. note.s .. ":" .. note.pitch end
 -- how far a curve of this note may reach: two ticks before the next note on its channel
 local function chan_limit(note)
@@ -802,7 +801,7 @@ local function find_note(take, note)
         if n and n.s == note.s and n.pitch == note.pitch then return n end
     end
 end
-local function box_for(take, note)
+local function box_for(take, note, nocustom)
     refresh_cache(take)
     C.RANGE = S.range
     local ch = note.ch
@@ -817,7 +816,7 @@ local function box_for(take, note)
         end
         tail = keep
     end
-    local b = boxes[bkey(take, note)]
+    local b = (not nocustom) and boxes[bkey(take, note)] or nil
     local floor = lead_floor(note)
     local lo, hi = find_leadin(take, note, ch) or note.s, math.max(last, tail or last)        -- by default from the lead-in (if the note has one)
     if b and b.lo then lo, hi = math.max(floor, b.lo), math.min(lim, b.hi) end
@@ -837,8 +836,24 @@ local function box_for(take, note)
     if flat then At, Ab = (b and (b.At or b.A)) or Amin, (b and (b.Ab or b.A)) or Amin
     elseif b then At, Ab = math.max(At, b.At or 0), math.max(Ab, b.Ab or 0) end          -- room above / below the curve, set by hand (Ctrl on a handle)
     At, Ab = math.max(At, Amin), math.max(Ab, Amin)
-    return { note = note, ch = ch, lo = lo, hi = hi, A = math.max(At, Ab), At = At, Ab = Ab, pts = pts, flat = flat, lim = lim, floor = floor }
+    return { note = note, ch = ch, lo = lo, hi = hi, locked = (b and b.locked) or nil, A = math.max(At, Ab), At = At, Ab = Ab, pts = pts, flat = flat, lim = lim, floor = floor }
 end
+-- Freehand corrects: when the note already has a curve and the stroke covers less than 90% of that curve (its whole span: lead-in, note, release tail,
+-- up to the end point), only the stretch drawn over is replaced and the rest stays. A stroke across all of the curve, or on a note without a curve,
+-- is the curve of the note.
+local function is_correction(take, note, first, last)
+    local bx = box_for(take, note, true)          -- the curve as written, not a box of your own
+    local lo, hi = bx.lo, bx.hi
+    local len = math.max(1, hi - lo)
+    local a, b = math.max(first, lo), math.min(last, hi)
+    if (b - a) >= 0.9 * len then return false end
+    refresh_cache(take)
+    for _, e in ipairs(cache.ev[note.ch] or {}) do
+        if e.ppq >= lo and e.ppq <= hi then return true end
+    end
+    return false
+end
+curve_end_of = function(take, note) local b = box_for(take, note, true); return b and b.hi end
 local box_memo = { key = nil, box = nil }
 local function get_box(take)
     local note = sel_note(take)
@@ -976,7 +991,7 @@ local function box_geom(mapper, b, P)
     return g
 end
 -- the buttons above the white box: Apply and Cancel while an edit waits, Flat always (pressed with the base gesture, like everything else)
-local BTN = { { "apply_box", "Apply", 52, true }, { "cancel_box", "Cancel", 56, true }, { "flat_box", "Clear curve", 80, false, false, true }, { "redo_raw", "Smooth", 60, false }, { "copy_box", "Copy", 44, false }, { "paste_box", "Paste", 50, false }, { "delete_box", "Delete", 52, false }, { "undo_box", "Undo", 46, false, false, true },
+local BTN = { { "apply_box", "Apply", 52, true }, { "cancel_box", "Cancel", 56, true }, { "flat_box", "Clear curve", 80, false, false, true }, { "redo_raw", "Smooth", 60, false }, { "copy_box", "Copy", 44, false }, { "paste_box", "Paste", 50, false }, { "delete_box", "Delete", 52, false }, { "lock_box", "Lock", 54, false }, { "undo_box", "Undo", 46, false, false, true },
               { "gp_straight", "Straight", 66, false, true }, { "gp_ease_in", "Slow start", 78, false, true }, { "gp_ease_out", "Slow end", 70, false, true },
               { "gp_s_curve", "S-curve", 64, false, true }, { "gp_s_reverse", "Reverse S", 78, false, true } }          -- 5th field: the Glide curve presets (shown only in Glide mode)
 local function box_buttons(mapper, b, P, roll_w, waiting)
@@ -991,7 +1006,7 @@ local function box_buttons(mapper, b, P, roll_w, waiting)
     local y = 4                      -- a row at the top edge of the roll
     local out = {}
     for _, d in ipairs(list) do
-        out[#out + 1] = { cmd = d[1], label = d[2], x = math.floor(x), y = math.floor(y), w = d[3], h = 22 }
+        out[#out + 1] = { cmd = d[1], label = (d[1] == "lock_box" and b.locked) and "Unlock" or d[2], x = math.floor(x), y = math.floor(y), w = d[3], h = 22 }
         x = x + d[3] + 4
     end
     return out
@@ -1072,12 +1087,12 @@ local function apply_pend(take)
     if not P then return end
     pend = nil
     if P.b.flat then
-        boxes[P.key] = { lo = P.lo2, hi = P.hi2, At = P.b.At * P.kt, Ab = P.b.Ab * P.kb }
+        setbox(P.key, { lo = P.lo2, hi = P.hi2, At = P.b.At * P.kt, Ab = P.b.Ab * P.kb })
         S.status = "box resized (it has no curve yet)"
         return
     end
     if P.written then
-        boxes[P.key] = { lo = math.max(P.b.floor or P.b.note.s, P.lo2 + (P.dt or 0)), hi = P.hi2 + (P.dt or 0) }
+        setbox(P.key, { lo = math.max(P.b.floor or P.b.note.s, P.lo2 + (P.dt or 0)), hi = P.hi2 + (P.dt or 0) })
         written = nil
         S.status = "box applied"
         return
@@ -1087,7 +1102,7 @@ local function apply_pend(take)
     local out = n and limited(take, n, evs, { rlo, rhi }, true)
     local ch = out and write_curve(take, n, out, "warp box", false)
     if ch then
-        boxes[P.key] = { lo = math.max(P.b.floor or P.b.note.s, P.lo2 + (P.dt or 0)), hi = P.hi2 + (P.dt or 0) }
+        setbox(P.key, { lo = math.max(P.b.floor or P.b.note.s, P.lo2 + (P.dt or 0)), hi = P.hi2 + (P.dt or 0) })
         written = nil
         S.status = "box applied"
     else
@@ -1390,7 +1405,7 @@ local function apply_stroke(take)
     if not (n and pstroke.written) and not pstroke_trial(take) then pstroke = nil; return end
     n = find_note(take, pstroke.note)
     local canvas = boxes[bkey(take, n)] and boxes[bkey(take, n)].lo
-    if canvas then boxes[bkey(take, n)] = nil end          -- the box now fits the written curve
+    if canvas and not boxes[bkey(take, n)].locked then boxes[bkey(take, n)] = nil end          -- the box now fits the written curve (a locked box stays)
     written = nil
     pstroke = nil
     S.status = "applied: the line is final, the box fits it"
@@ -1429,6 +1444,14 @@ local function snap_pitch(take, mapper, n, ry)
         if d <= bd then best, bd = l, d end
     end
     if best then return best.v, best end
+    -- no note pitch near: a whole semitone (a row of the roll) within 2 px pulls the dot onto it, and only then is the guide line shown
+    local semis = (want - 8192) / 8192 * S.range
+    local r = math.floor(semis + 0.5)
+    local vr = 8192 + r / S.range * 8192
+    if vr >= 0 and vr <= 16383 then
+        local yr = C.y_from_value(vr, base, rh)
+        if math.abs(ry - yr) <= 2 then return vr, { v = vr, y = yr } end
+    end
     return want, nil
 end
 -- the end point of a box: the value of the curve at the right edge
@@ -2091,20 +2114,34 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
         end
         local col, a_ = 0xFFFFFFFF, (bv.dragging or bv.P) and 1 or 0.85
         local function seg(x1, y1, x2, y2) reaper.JS_LICE_Line(ov.bm, math.floor(x1), math.floor(y1), math.floor(x2), math.floor(y2), col, a_, "COPY", false) end
+        -- the border: dashed while the box can still change by itself (it follows and widens with the curve), solid when it is locked
+        local locked = bv.b.locked
+        local function bseg(x1, y1, x2, y2)
+            if locked then return seg(x1, y1, x2, y2) end
+            local dx, dy = x2 - x1, y2 - y1
+            local len = math.sqrt(dx * dx + dy * dy)
+            if len < 1 then return end
+            local on, off, pos = 6, 4, 0
+            while pos < len do
+                local e = math.min(len, pos + on)
+                seg(x1 + dx * pos / len, y1 + dy * pos / len, x1 + dx * e / len, y1 + dy * e / len)
+                pos = e + off
+            end
+        end
         local px_, py_
         for _, kn in ipairs(g.tk) do
             local x, y = g.px(kn[1]), g.top(kn[1])
-            if px_ then seg(px_, py_, x, y) end
+            if px_ then bseg(px_, py_, x, y) end
             px_, py_ = x, y
         end
         px_, py_ = nil, nil
         for _, kn in ipairs(g.bk) do
             local x, y = g.px(kn[1]), g.bot(kn[1])
-            if px_ then seg(px_, py_, x, y) end
+            if px_ then bseg(px_, py_, x, y) end
             px_, py_ = x, y
         end
-        seg(g.x1, g.top(0), g.x1, g.bot(0))
-        seg(g.x2, g.top(1), g.x2, g.bot(1))
+        bseg(g.x1, g.top(0), g.x1, g.bot(0))
+        bseg(g.x2, g.top(1), g.x2, g.bot(1))
         local function square(x, y, fill)
             x, y = math.floor(x), math.floor(y)
             reaper.JS_LICE_FillRect(ov.bm, x - 6, y - 6, 13, 13, 0xFF000000, 1, "COPY")
@@ -2205,14 +2242,13 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
     if edge_snap_x then reaper.JS_LICE_Line(ov.bm, math.floor(edge_snap_x), 0, math.floor(edge_snap_x), st.h, 0xFFE03030, 0.7, "COPY", true) end
     if endpt_view then          -- the red end point on the right edge of the box; the pitch lines of the other notes only while it is dragged
         local ex, ey = math.floor(endpt_view.x), math.floor(endpt_view.y)
-        for _, l in ipairs(endpt_view.lines or {}) do
+        for _, l in ipairs(endpt_view.lines or {}) do          -- only while the dot is exactly on a pitch (a note's pitch or a whole semitone): a guide
             local ly = math.floor(l.y)
-            reaper.JS_LICE_Line(ov.bm, ex - 160, ly, ex + 60, ly, 0xFFE03030, l.on and 1 or 0.45, "COPY", true)
-            if l.on then reaper.JS_LICE_Line(ov.bm, ex - 160, ly + 1, ex + 60, ly + 1, 0xFFE03030, 1, "COPY", true) end
+            for dy = 0, 1 do reaper.JS_LICE_Line(ov.bm, 0, ly + dy, st.w, ly + dy, 0xFFFF2020, 1, "COPY", true) end
         end
         if reaper.JS_LICE_FillCircle then
-            reaper.JS_LICE_FillCircle(ov.bm, ex, ey, 3.5, 0xFFFFFFFF, 1, "COPY", true)
-            reaper.JS_LICE_FillCircle(ov.bm, ex, ey, 2.5, 0xFFE03030, 1, "COPY", true)
+            reaper.JS_LICE_FillCircle(ov.bm, ex, ey, endpt_view.big and 6.5 or 3.5, 0xFFFFFFFF, 1, "COPY", true)
+            reaper.JS_LICE_FillCircle(ov.bm, ex, ey, endpt_view.big and 5 or 2.5, 0xFFE03030, 1, "COPY", true)
         else
             reaper.JS_LICE_FillRect(ov.bm, ex - 2, ey - 2, 5, 5, 0xFFE03030, 1, "COPY")
         end
@@ -2404,8 +2440,8 @@ local function smooth_drag(st, mapper, rx, ry)
             local sx, sy = snap_point(mapper, rx, ry)
             if sk.i == #ctl then          -- the end handle is the red end point: it snaps to the pitch of another note
                 local v, line = snap_pitch(st.take, mapper, n, ry)
-                if line then sy = line.y end
-                if line then S.status = "end point: on the pitch of a note" end
+                sk.snap_y = line and line.y or nil
+                if line then sy = line.y; S.status = "end point: on a pitch" end
             end
             C.move_handle(ctl, sk.i, f_at(mapper, n, sx), C.value_from_y(sy, mapper.y(n.pitch), rh))
         end
@@ -2679,6 +2715,18 @@ local function frame()
                 end
                 S.status = "Delete: the curve is flat and a box of your own is forgotten"
             end
+        elseif cmd == "lock_box" then
+            if S.tool == 6 or stroke or not cur_box then S.status = "Lock: select exactly one note (not in Connect notes)"
+            else
+                local key = bkey(st.take, cur_box.note)
+                local c = boxes[key]
+                if c and c.locked then boxes[key] = nil; S.status = "box unlocked: it follows the curve again"
+                else
+                    boxes[key] = { lo = cur_box.lo, hi = cur_box.hi, At = cur_box.At, Ab = cur_box.Ab, locked = true }
+                    S.status = "box locked: it keeps this size, what you draw changes only inside it"
+                end
+                box_memo = { key = nil, box = nil }
+            end
         elseif cmd == "copy_box" then
             if S.tool ~= 6 and not stroke then copy_box(st.take, cur_box) end
         elseif cmd == "paste_box" then
@@ -2702,7 +2750,8 @@ local function frame()
         end
     end
     local bh = cur_box and S.tool ~= 6 and gesture and not stroke and inside and not btn and not lbtn and box_hit(mapper, cur_box, rx, ry) or nil          -- (no box in Glide mode)
-    if S.bypass and bh and not (bh.kind == "edge" and not bh.line) then bh = nil end          -- Ctrl: only the edge handles (they move the box alone)
+    if S.bypass and bh and not (bh.kind == "edge" and not bh.line) then bh = nil end
+    if pstroke and bh and (bh.kind == "move" or bh.line) then bh = nil end          -- while a stroke waits the box cannot be edited: the round handle and the lines are free for the next stroke (only the square handles refuse)          -- Ctrl: only the edge handles (they move the box alone)
 
     local eh = nil          -- the red end point on the right edge of the box (Freehand)
     if cur_box and S.tool == 1 and S.enabled and gesture and not stroke and inside and not btn and not lbtn and not S.bypass and not pend then
@@ -2797,7 +2846,18 @@ local function frame()
         elseif stroke.tool == 8 then
             local v, line = snap_pitch(st.take, mapper, stroke.box.note, ryy)
             stroke.v, stroke.snap_hit, stroke.snap_y = v, line ~= nil, line and line.y
-            S.status = line and "end point: on the pitch of a note" or string.format("end point: %+.2f semitones from the note's pitch", (v - 8192) / 8192 * S.range)
+            snap_hit = nil          -- the white ring: the dot sits on the corner (start or end) of a note at the box edge
+            if line and S.snap then
+                local ex_ = mapper.x(stroke.box.hi)
+                for _, nn in ipairs(cache.notes) do
+                    local cy = mapper.y(nn.pitch)
+                    for k = 1, 2 do
+                        local cx = mapper.x(k == 1 and nn.s or nn.e)
+                        if math.abs(cx - ex_) <= 3 and math.abs(cy - line.y) <= 1.5 then snap_hit = { x = ex_, y = cy } end
+                    end
+                end
+            end
+            S.status = line and "end point: on a pitch" or string.format("end point: %+.2f semitones from the note's pitch", (v - 8192) / 8192 * S.range)
         elseif stroke.tool == 1 and not S.bypass then
             local last = stroke.pts[#stroke.pts]
             local sx, sy = snap_point(mapper, rxx, ryy)
@@ -2898,7 +2958,7 @@ local function frame()
                 local n = stroke.note
                 refresh_cache(st.take)
                 local bx = { lo = math.max(lead_floor(n), math.ceil(mapper.ppq(stroke.x1))), hi = math.min(chan_limit(n), math.floor(mapper.ppq(stroke.x2))) }
-                boxes[bkey(st.take, n)] = bx
+                setbox(bkey(st.take, n), bx)
                 S.status = string.format("box: ticks %.0f-%.0f (note %.0f-%.0f)", bx.lo, bx.hi, n.s, n.e)
             end
         end
@@ -2922,7 +2982,7 @@ local function frame()
         if p and (p.lo2 ~= b.lo or p.hi2 ~= b.hi or math.abs(p.ky - 1) > 0.01) then
             local key = bkey(st.take, b.note)
             if b.flat then
-                boxes[key] = { lo = p.lo2, hi = p.hi2, A = b.A * p.ky }          -- nothing to scale yet: the box is just made that size
+                setbox(key, { lo = p.lo2, hi = p.hi2, A = b.A * p.ky })          -- nothing to scale yet: the box is just made that size
                 S.status = "box resized (it has no curve yet)"
             else
                 local n = find_note(st.take, b.note)
@@ -2930,7 +2990,7 @@ local function frame()
                 local out = n and limited(st.take, n, evs, { rlo, rhi }, true)
                 local ch = out and write_curve(st.take, n, out, "scale box", false)
                 if ch then
-                    boxes[key] = { lo = p.lo2, hi = p.hi2 }
+                    setbox(key, { lo = p.lo2, hi = p.hi2 })
                     written = nil
                     S.status = string.format("scaled: time x%.2f, height x%.2f", (p.hi2 - p.lo2) / (b.hi - b.lo), p.ky)
                 else
@@ -3118,11 +3178,13 @@ local function frame()
         if cur_box and not pend and (S.tool == 1 or S.tool == 4) and S.enabled then
             local ex, ey = endpt_xy(st.take, mapper, cur_box)
             if stroke and stroke.tool == 8 then ey = C.y_from_value(stroke.v, mapper.y(cur_box.note.pitch), mapper.view.rowHeight) end
-            endpt_view = { x = ex, y = ey }
+            local over = (stroke and stroke.tool == 8) or (S.tool == 4 and stroke and stroke.kind == "handle" and active and stroke.i == #active.ctl)
+            if not stroke and inside and (rx - ex) ^ 2 + (ry - ey) ^ 2 <= 100 then over = true end          -- the pointer is on it, or it is being dragged
+            endpt_view = { x = ex, y = ey, big = over and true or false }
             local dragging = (stroke and stroke.tool == 8) and stroke.snap_y or nil
             if (stroke and stroke.tool == 8) or (S.tool == 4 and stroke and stroke.kind == "handle" and active and stroke.i == #active.ctl) then
-                endpt_view.lines = {}
-                for _, l in ipairs(pitch_lines(st.take, mapper, cur_box.note)) do endpt_view.lines[#endpt_view.lines + 1] = { y = l.y, on = dragging ~= nil and math.abs(l.y - dragging) < 0.5 } end
+                local sy_ = dragging or (stroke.kind == "handle" and stroke.snap_y) or nil
+                endpt_view.lines = sy_ and { { y = sy_ } } or {}
             end
         end
         refresh_cache(st.take)
@@ -3164,11 +3226,13 @@ local function import_menu()
 end
 local function gui()
     reaper.ImGui_SetNextWindowSize(ctx, 540, 640, reaper.ImGui_Cond_FirstUseEver())
-    -- the title bar is the yellow of the written line while MPEcreator is ON (dark text on it)
+    -- the title bar is the yellow of the written line while MPEcreator is ON (dark text on it), and the green of the waiting line while something
+    -- waits for Apply or Cancel (a stroke, a paste, a box edit, a glide, thinned points): visible in a minimized window too
     local pushed = 0
     if S.enabled then
+        local waiting = (pstroke or paste or pend or (glide and glide.written) or (active and active.reduced)) and true or false
         for _, c in ipairs({ reaper.ImGui_Col_TitleBg(), reaper.ImGui_Col_TitleBgActive(), reaper.ImGui_Col_TitleBgCollapsed() }) do
-            reaper.ImGui_PushStyleColor(ctx, c, 0xD9BE6AFF); pushed = pushed + 1
+            reaper.ImGui_PushStyleColor(ctx, c, waiting and 0x3FD05AFF or 0xD9BE6AFF); pushed = pushed + 1
         end
         reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), 0x202020FF); pushed = pushed + 1
     end
