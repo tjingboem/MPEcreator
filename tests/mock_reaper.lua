@@ -104,6 +104,8 @@ R.ImGui_RadioButton = function(_, label, on)
     if label == "Reset to Flat" and want_tool == 2 and not on then return true end
     if label == "Points" and want_tool == 4 and not on then return true end
     if label == "Glide" and want_tool == 6 and not on then return true end
+    if label == "Shift+Win" and want_mod == 3 and not on then return true end
+    if label == "F-key" and want_mod == 4 and not on then return true end
     return false
 end
 R.ImGui_Begin = function() return true, true end
@@ -1499,6 +1501,31 @@ for _, cfg in ipairs({ { 1, false }, { 1, true }, { 2, true }, { 4, true }, { 6,
     check(joined:find("cmd 40312") and joined:find("cmd 40368") and joined:find("cmd 40237") and joined:find("cmd 42000"), "the lane buttons run the lane actions, tool " .. cfg[1] .. (cfg[2] and " with a selected note" or "") .. " (" .. joined .. ")")
 end
 want_tool = 1; step(4)
+end
+
+do
+-- (44) the F-key gesture: hold F5 and press the left button (no Win or Shift); without the key nothing happens
+W.ccs = {}
+W.notes = { { s = 0, e = 1500, ch = 1, pitch = 60, sel = false } }
+want_tool = 1; want_mod = 4; step(4)
+local function draw_line(state)
+    mouse(px(100), py(60), state); step()
+    for i = 1, 8 do mouse(px(100 + i * 100), py(60) - i * 3, state); step() end
+    mouse(px(900), py(60) - 24, 0); step(4)
+end
+draw_line(1)
+check(#ccs_on(1) == 0, "F-key mode: a plain click without the F-key draws nothing")
+KEYS[0x74] = true
+draw_line(1)
+check(#ccs_on(1) > 3, "F-key mode: F5 + left button draws (" .. #ccs_on(1) .. " bends)")
+draw_line(SHIFTWIN)
+KEYS[0x74] = nil
+W.ccs = {}
+draw_line(SHIFTWIN)
+check(#ccs_on(1) == 0, "F-key mode: Shift+Win does not draw")
+want_mod = 3; step(4)
+draw_line(SHIFTWIN)
+check(#ccs_on(1) > 3, "back to Shift+Win: it draws again")
 end
 
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))

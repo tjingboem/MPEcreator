@@ -84,7 +84,7 @@ In detail:
 - **Clear curve.** Removes the yellow line.
 - **The lines of text.** The time base the MIDI editor reports, the time the last write took, what the time selection did, and the status of the last action.
 
-The pitch bend range, the order of the glides, and the Lift preset number are remembered when you close the window. The other settings are not.
+The pitch bend range, the order of the glides, the Lift preset number, the modifier choice and the F-key are remembered when you close the window. The other settings are not.
 
 ## The tools
 
@@ -255,7 +255,14 @@ MPEcreator listens for a mouse button together with modifier keys. Choose one in
 |---|---|---|
 | Shift+Win | Shift, Win and the left button | The default. The Win key is free in REAPER by default. Needs your window manager to leave Win+drag alone. Alt-smoothing, Alt-click on a handle and Ctrl for drawing only where you draw all work. |
 | Win key | Win and the left button | The same, with Shift left out. |
+| F-key | One F-key (F5 by default) and the left button | For **Windows and Mac users**, where the Win key is not free. See below. |
 | Ctrl+Alt | Ctrl, Alt and the left button | Needs Preferences, Editing Behavior, Mouse Modifiers, the contexts of the MIDI editor (piano roll and note), set to "No action" for this combination. No Alt-smoothing, no Alt-click and no Ctrl for drawing only where you draw. |
+
+### The F-key choice (for Windows and Mac users)
+
+The Shift+Win gesture needs a free Win key, which Linux has and Windows and macOS do not (Windows keeps it for the system, the Mac has no Win key, and REAPER reads Cmd as Ctrl). So there is a fourth choice in the Settings tab, **F-key**: hold one function key and press the left mouse button. Because only one key is the base, **Ctrl** (make the box), **Alt** (the opposite) and **Shift** stay free: Shift + the F-key + click shows or hides the box, in place of Win+Alt click. The slider chooses the key, F1 to F19; the default is F5. The choice is remembered.
+
+Pick an F-key that REAPER and the system do not use: look in the MIDI editor section of the Actions list for the key, and keep F1 (help) and the keys your desktop uses. **On a Mac** the top row of the keyboard is usually brightness and volume until you hold **fn**, or until you switch on "Use F1, F2, etc. keys as standard function keys" in the keyboard settings; some F-keys also have system shortcuts (Mission Control and so on). External keyboards and the keys F13 to F19 (on extended keyboards) are free. **Known problem:** REAPER itself uses the F-keys (an F-key loads a screenset, Shift + an F-key saves one), so Shift + the F-key + click opens REAPER's "Save screenset" dialog; unbind the screenset shortcuts in the Actions list (Main section) for your F-key, or choose another key. This is being looked into. The F-key choice is made for Windows and Mac users and has not been tried outside Linux; on Linux it also works, and it saves changing the window manager's modifier.
 
 On KDE the window manager moves a window when you hold a modifier and drag. If the REAPER window moves, change the "Modifier key" in System Settings, Window Management, Window Behavior, Window Actions to a key you do not use here.
 
@@ -282,7 +289,7 @@ Every edit is one REAPER undo step: Ctrl+Z takes it back and Ctrl+Shift+Z brings
 - MPEcreator edits the **active take** of the MIDI editor.
 - The cyan box must sit on the note. If it does not, move Offset X and Offset Y. In the time view of the editor (View, Time base, Project time) MPEcreator follows the same mapping as in the beats view. The line "editor time base" in the window shows which one it reads.
 - The pitch bend range is the setting of your instrument. MPEcreator cannot read it, so set the same number in the window.
-- The window forgets its settings when you close it, except the pitch bend range, the order of the glides, and the Lift preset number.
+- The window forgets its settings when you close it, except the pitch bend range, the order of the glides, the Lift preset number, the modifier choice and the F-key.
 - A glide replaces the bends of the note that glides. If that note has a curve of its own from another tool, make the curves first and the glides after; Cancel gives the old curve back.
 - A glide ignores the Release time and writes no jump back to neutral: it stays on the pitch it arrived at, and the next note on that channel resets the pitch itself.
 - A dense curve, such as a played-in bend, is simplified when you edit it with Points and commit.
@@ -312,4 +319,4 @@ Every edit is one REAPER undo step: Ctrl+Z takes it back and Ctrl+Shift+Z brings
 
 ## Other systems
 
-MPEcreator is written for Linux and has only been tried there. It uses js_ReaScriptAPI and ReaImGui, which exist for Windows and macOS too, and its core is plain Lua. Not tried elsewhere, and probably different: the Win key as a modifier (Windows keeps it for itself, and on macOS the keys are numbered differently), the screen position of the piano roll (the Offset X/Y sliders were found on Linux), whether the overlay drawing (JS_Composite) behaves the same, and where REAPER keeps `reaper-mouse.ini` for the mouse modifier setting. Until it is tried there, treat it as Linux only.
+MPEcreator is written for Linux and has only been tried there. It uses js_ReaScriptAPI and ReaImGui, which exist for Windows and macOS too, and its core is plain Lua. For the keys, use the **F-key** choice in the Settings tab (see The modifier keys). Not tried elsewhere, and probably different: the Win key as a modifier (Windows keeps it for itself, and on macOS the keys are numbered differently), the screen position of the piano roll (the Offset X/Y sliders were found on Linux), whether the overlay drawing (JS_Composite) behaves the same, and where REAPER keeps `reaper-mouse.ini` for the mouse modifier setting. Until it is tried there, treat it as Linux only.

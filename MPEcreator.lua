@@ -44,9 +44,14 @@ do
 end
 local ctx = reaper.ImGui_CreateContext("MPEcreator")
 local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false, smooth_amt = 0, keep_channels = false, hold_on = true, hold_s = 2.0, show_box = true, write_now = false, reduce = 0, glide_order = "pitch", lift_preset = 1, smooth_btn = 30, show_sel = true, snap = true, snap_r = 10,
-           }   -- tool 1 Freehand, 2 Flat, 4 Points, 6 Glide   -- mod 1 = Ctrl+Alt, 2 = Win, 3 = Shift+Win
+           }   -- tool 1 Freehand, 2 Flat, 4 Points, 6 Glide   -- mod 1 = Ctrl+Alt, 2 = Win, 3 = Shift+Win, 4 = an F-key (S.fkey)
 local saved_range = tonumber(reaper.GetExtState("MPEcreator", "range")) or tonumber(reaper.GetExtState("ReaMPE", "range"))   -- (the old name as fallback)
 S.lift_preset = tonumber(reaper.GetExtState("MPEcreator", "lift_preset")) or 1
+do          -- the gesture keys are remembered: 1..4 (see S above) and the number of the F-key (1 = F1 ... 19 = F19)
+    local m, fk = tonumber(reaper.GetExtState("MPEcreator", "mod")), tonumber(reaper.GetExtState("MPEcreator", "fkey"))
+    if m and m >= 1 and m <= 4 then S.mod = math.floor(m) end
+    S.fkey = (fk and fk >= 1 and fk <= 19) and math.floor(fk) or 5
+end
 do local go = reaper.GetExtState("MPEcreator", "glide_order"); if go == "pitch" or go == "sequence" then S.glide_order = go end end
 if saved_range and saved_range >= 1 and saved_range <= 96 then S.range = math.floor(saved_range) end
 local ov = { bm = nil, roll = nil, w = 0, h = 0 }
@@ -2208,15 +2213,24 @@ local function frame()
     local inside = rx >= 0 and ry >= 0 and rx < st.w and ry < st.h
     local state = reaper.JS_Mouse_GetState(1 | 4 | 16 | 8 | 32)
     S.keys = state
-    local want = (S.mod == 3) and (1 | 8 | 32) or (S.mod == 2) and (1 | 32) or (1 | 4 | 16)
+    -- The F-key gesture (S.mod == 4): hold the chosen F-key and press the left button. One key is the base, so Ctrl (the box), Alt (the opposite)
+    -- and Shift (+ F-key + click shows or hides the box) all stay free. Meant for Windows and macOS, where the Win key is not free.
+    local fdown = false
+    if S.mod == 4 and reaper.JS_VKeys_GetState then
+        local ks = reaper.JS_VKeys_GetState(reaper.time_precise())
+        fdown = ks and ks:byte(0x6F + S.fkey) ~= nil and ks:byte(0x6F + S.fkey) ~= 0 or false
+    end
+    S.fkey_down = fdown
+    local want = (S.mod == 4) and 1 or (S.mod == 3) and (1 | 8 | 32) or (S.mod == 2) and (1 | 32) or (1 | 4 | 16)
     local mask = 1 | 4 | 16 | 8 | 32
     if S.mod ~= 1 then mask = mask & ~4 end                 -- with Win / Shift+Win, Ctrl may be added: it ignores the time selection
+    if S.mod == 4 then mask = 1 | 8 | 32 end                -- F-key: Shift and Win must not be held (Shift + F-key + click is the box toggle)
     if S.mod ~= 1 then mask = mask & ~16 end  -- Points: Alt-click deletes a handle; Freehand: Alt held while drawing = smooth that stretch
     local live_bypass = S.mod ~= 1 and (state & 4) ~= 0
     if stroke and stroke.bypass ~= nil then S.bypass = stroke.bypass else S.bypass = live_bypass end
-    local gesture = (state & mask) == want
+    local gesture = (state & mask) == want and (S.mod ~= 4 or fdown)
     -- Win+Alt click (with the Shift+Win choice) shows or hides the box
-    local tg = S.mod == 3 and (state & (1 | 4 | 8 | 16 | 32)) == (1 | 16 | 32)
+    local tg = (S.mod == 3 and (state & (1 | 4 | 8 | 16 | 32)) == (1 | 16 | 32)) or (S.mod == 4 and fdown and (state & (1 | 4 | 8 | 16 | 32)) == (1 | 8))
     if tg and not toggle_was then S.show_box = not S.show_box end
     toggle_was = tg
     local cur_box = S.show_box and get_box(st.take) or nil
@@ -2849,6 +2863,15 @@ local function gui()
                 if reaper.ImGui_RadioButton(ctx, "Win key", S.mod == 2) then S.mod = 2 end
                 reaper.ImGui_SameLine(ctx)
                 if reaper.ImGui_RadioButton(ctx, "Shift+Win", S.mod == 3) then S.mod = 3 end
+                reaper.ImGui_SameLine(ctx)
+                if reaper.ImGui_RadioButton(ctx, "F-key", S.mod == 4) then S.mod = 4 end
+                if S.mod ~= (tonumber(reaper.GetExtState("MPEcreator", "mod")) or 3) then reaper.SetExtState("MPEcreator", "mod", tostring(S.mod), true) end
+                if S.mod == 4 then
+                    local _, fk = reaper.ImGui_SliderInt(ctx, "F-key (1 = F1 ... 12 = F12, 13+ = F13 ...)", S.fkey, 1, 19)
+                    if fk ~= S.fkey then S.fkey = fk; reaper.SetExtState("MPEcreator", "fkey", tostring(fk), true) end
+                    reaper.ImGui_Text(ctx, string.format("Hold F%d and press the left mouse button. Ctrl, Alt and Shift keep their meaning.", S.fkey))
+                end
+                reaper.ImGui_TextDisabled(ctx, "F-key: meant for Windows and Mac users (there the Win key is not free). Pick an F-key that REAPER and the system do not use;\non a Mac, hold fn too unless the F-keys are set as standard function keys. Untested outside Linux.")
                 reaper.ImGui_Separator(ctx)
                 reaper.ImGui_Text(ctx, "Smooth button")
                 local _, sbv = reaper.ImGui_SliderInt(ctx, "Smooth button (%)", S.smooth_btn, 0, 100); S.smooth_btn = sbv
