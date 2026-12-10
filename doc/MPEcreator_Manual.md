@@ -19,6 +19,12 @@ Next to these there is the **white box** around a note, in which you stretch, sh
 
 You can change a whole note, a part of a note given by REAPER's time selection, or only the stretch you draw over. All of it is one undo step per edit.
 
+## The lane buttons: CC74, Pressure, Velocity, Lift
+
+MPE has more than the pitch. In the top right corner of the roll there are five small buttons that show another lane under the piano roll: **Pitch**, **CC74** (Slide), **Pressure** (Press), **Velocity** (Strike) and **Lift** (the note-off velocity). Press them with Shift+Win and a click, like the other buttons on the roll. You then draw in that lane with REAPER's own tools; MPEcreator does not draw these curves.
+
+Pitch, CC74, Pressure and Velocity use REAPER's own actions "CC: Set CC lane to ...", so they need nothing from you. REAPER has no such action for the note-off velocity, so **Lift** loads a **lane preset**. Make it once: show the Off velocity lane in the MIDI editor (right-click the lane label), then use REAPER's action "Save CC/velocity lane preset..." and give it a name. Then set the **Lift button: lane preset number** slider in the Settings tab to the position of that preset in the list (1 to 10). Loading a preset also changes the other lanes to what was saved in it.
+
 ## What you need
 
 - REAPER, with the **js_ReaScriptAPI** extension and **ReaImGui** (both from ReaPack).
@@ -296,12 +302,6 @@ That is up to five combinations, times left drag and left click, times three con
 **On Linux only: the window manager.** KDE and some other desktops move a window when you hold a modifier key and drag. If the whole REAPER window moves when you use your gesture, change the modifier of the window manager (in KDE: System Settings, Window Management, Window Behavior, Window Actions, "Modifier key") to a key you do not use here.
 
 **The F-key choice and the mouse table.** REAPER's mouse table has no row for an F-key, so REAPER does not know that it is held: it treats the click as a plain left click and **moves or selects the note as usual**. For that reason the F-key choice does not work well yet (see The F-key choice above) and is experimental. Also keep in mind that REAPER uses the F-keys itself, as keyboard shortcuts: look in the Actions list, in the Main and MIDI editor sections, for the F-key that you choose.
-
-## The lane buttons: CC74, Pressure, Velocity, Lift
-
-MPE has more than the pitch. In the top right corner of the roll there are five small buttons that show another lane under the piano roll: **Pitch**, **CC74** (Slide), **Pressure** (Press), **Velocity** (Strike) and **Lift** (the note-off velocity). Press them with Shift+Win and a click, like the other buttons on the roll. You then draw in that lane with REAPER's own tools; MPEcreator does not draw these curves.
-
-Pitch, CC74, Pressure and Velocity use REAPER's own actions "CC: Set CC lane to ...", so they need nothing from you. REAPER has no such action for the note-off velocity, so **Lift** loads a **lane preset**. Make it once: show the Off velocity lane in the MIDI editor (right-click the lane label), then use REAPER's action "Save CC/velocity lane preset..." and give it a name. Then set the **Lift button: lane preset number** slider in the Settings tab to the position of that preset in the list (1 to 10). Loading a preset also changes the other lanes to what was saved in it.
 
 ## Undo
 
