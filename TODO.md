@@ -81,7 +81,7 @@ UNFINISHED BUSINESS before the AutoConnect idea:
 6. "Automate this renaming" (README question of 11 Dec): never clarified what he meant (Lift preset or Mouse Modifiers set-up). Ask again.
 7. Moving the box alone (Shift+Win+Ctrl on an edge) while something waits: allow it for a waiting stroke or paste, keep refusing it for a waiting box edit. Proposed, not decided; needed for Paste.
 8. The F-key choice is remembered between sessions and made the box and the lane buttons look dead (12 Dec): do not remember it, or warn on the roll while it is active.
-9. Built 12 Dec but never seen in REAPER: red status font (needs ImGui_Attach), Freehand correction of a stretch, Connect! channel check, Clear curve button, import only in Freehand. His tests first.
+9. Tried in REAPER 12 Dec and works: red end point on green and yellow curves, Delete, Undo, box always shown. Built 12 Dec but never seen in REAPER: red status font (needs ImGui_Attach), Freehand correction of a stretch, Connect! channel check, Clear curve button, import only in Freehand. His tests first.
 
 Dropped / done 12 Dec: second Bezier handle (dropped, his decision); courtesy message to the author of reaper-mpe (not needed: he will say "inspired by reaper-mpe, but disappointed by the absence of a Linux version I started my own script" in his own forum topic when he presents MPEcreator); Import curve in Points (built: the curve is written at once and turns into handles, Reduce thins them, Undo takes it back).
 
