@@ -1696,6 +1696,53 @@ MPECREATOR_TEST.write_now(true)
 end
 
 do
+-- (54) the red end point in Freehand: dragged near the pitch of another note it snaps onto it; a line runs from the last bend to the box edge
+MPECREATOR_TEST.write_now(false)
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true }, { s = 1200, e = 1600, ch = 2, pitch = 67, sel = false } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 10 do mouse(px(100 + i * 40), py(60) - 15 - (i % 3) * 5, SHIFTWIN); step() end          -- a curve over the first half of the note
+mouse(px(500), py(60) - 20, 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local bx54 = MPECREATOR_TEST.box()
+local ev54 = {}
+for _, c in ipairs(ccs_on(1)) do ev54[#ev54 + 1] = { ppq = c.ppq, value = c.m2 | (c.m3 << 7) } end
+local v_edge = require("MPEcreator_core").value_at(ev54, bx54.hi)
+local ex, ey = px(bx54.hi), py(60) - (v_edge - 8192) / 8192 * 48 * ROWH
+mouse(ex, ey, SHIFTWIN); step()
+mouse(ex, ey - 60, SHIFTWIN); step()
+mouse(ex + 1, py(67) + 3, SHIFTWIN); step()          -- a few pixels off the pitch of the second note
+check(MPECREATOR_TEST.status():find("on the pitch of a note"), "(54) the end point snaps onto the pitch of the other note: " .. tostring(MPECREATOR_TEST.status()))
+mouse(ex + 1, py(67) + 3, 0); step(8)
+check(MPECREATOR_TEST.pstroke() ~= nil, "(54) the result waits (green) for Apply")
+local want_v = 8192 + 7 / 48 * 8192
+local last54, lastp = nil, -1
+for _, c in ipairs(ccs_on(1)) do if c.ppq <= bx54.hi and c.ppq >= lastp then lastp = c.ppq; last54 = c.m2 | (c.m3 << 7) end end
+check(last54 and math.abs(last54 - want_v) < 120, "(54) the curve now ends on the pitch of the second note (" .. tostring(last54) .. " vs " .. string.format("%.0f", want_v) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+check(MPECREATOR_TEST.pstroke() == nil, "(54) Cancel drops it")
+MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (55) a dragged box edge senses the start of the next note and snaps onto it
+MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true }, { s = 1200, e = 1600, ch = 2, pitch = 67, sel = false } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+local bx55 = MPECREATOR_TEST.box()
+local hx55 = px(bx55.hi) + 14
+local CTRL55 = SHIFTWIN | 4
+mouse(hx55, py(60), CTRL55); step()
+mouse(hx55 + 40, py(60), CTRL55); step()
+mouse(px(1200) + 3, py(60), CTRL55); step()          -- three pixels beside the start of the next note
+mouse(px(1200) + 3, py(60), 0); step(8)
+local b55 = MPECREATOR_TEST.box()
+check(b55 and b55.hi == 1200, "(55) the box edge snapped onto the start of the next note (hi " .. tostring(b55 and b55.hi) .. ")")
+end
+
+do
 -- (44) the F-key gesture: hold F5 and press the left button (no Win or Shift); without the key nothing happens
 W.ccs = {}
 W.notes = { { s = 0, e = 1500, ch = 1, pitch = 60, sel = false } }

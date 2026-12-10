@@ -953,6 +953,7 @@ local function box_events(b, lo2, hi2, ky)
     return pend_events({ b = b, lo2 = lo2, hi2 = hi2, kt = ky, kb = ky, dots = {} })
 end
 local pend = nil          -- the waiting edit of the box (see above), nil when none
+local active                -- (the handles of Points: set further down)
 local glide = nil          -- Glide mode, a glide that is being set: { note, B, sx, sv, gx, gv, tx, tv, maxx, snap, written, hash, key }
 local glide_draw = nil     -- what draw() shows for the Glide tool: the same table (waiting) or a fresh one
 local pstroke = nil       -- the waiting Freehand stroke(s) of the selected note: { take, key, hash, note, pts = { {ppq, value, alt} } }, nil when none
@@ -1393,6 +1394,97 @@ local function apply_stroke(take)
     written = nil
     pstroke = nil
     S.status = "applied: the line is final, the box fits it"
+end
+-- ---------- the red end point (Freehand and Points) ----------
+-- It lives on the right edge of the box, at the value the curve has there. Dragged up or down near the pitch of another note it snaps to it (a pitch line;
+-- the lines show only while it is dragged). The time is where the box edge is: with the edge at the start of the next note the glide arrives as that note
+-- starts (two attacks); with the edge inside the note the curve touches the pitch and the last value holds (one attack, a flat line that imitates a note).
+local function pitch_lines(take, mapper, n)
+    refresh_cache(take)
+    local rh = mapper.view.rowHeight
+    local base = mapper.y(n.pitch)
+    local out, seen = {}, {}
+    for _, B in ipairs(cache.notes) do
+        if not (B.s == n.s and B.pitch == n.pitch) then
+            local vB = C.value_at(cache.ev[B.ch] or {}, B.s)
+            local absB = B.pitch + (vB - 8192) / 8192 * S.range
+            local key = string.format("%.2f", absB)
+            if not seen[key] then
+                seen[key] = true
+                local val = 8192 + (absB - n.pitch) / S.range * 8192
+                if val >= 0 and val <= 16383 then out[#out + 1] = { v = val, y = C.y_from_value(val, base, rh) } end
+            end
+        end
+    end
+    return out
+end
+-- the value for a mouse height, snapped onto a pitch line within the snap distance; returns value, the line it snapped to (or nil)
+local function snap_pitch(take, mapper, n, ry)
+    C.RANGE = S.range
+    local base, rh = mapper.y(n.pitch), mapper.view.rowHeight
+    local want = math.max(0, math.min(16383, C.value_from_y(ry, base, rh)))
+    local best, bd = nil, math.max(8, S.snap_r or 8)
+    for _, l in ipairs(pitch_lines(take, mapper, n)) do
+        local d = math.abs(ry - l.y)
+        if d <= bd then best, bd = l, d end
+    end
+    if best then return best.v, best end
+    return want, nil
+end
+-- the end point of a box: the value of the curve at the right edge
+local function endpt_xy(take, mapper, b)
+    refresh_cache(take)
+    C.RANGE = S.range
+    local v = C.value_at(cache.ev[b.note.ch] or {}, b.hi)
+    return mapper.x(b.hi), C.y_from_value(v, mapper.y(b.note.pitch), mapper.view.rowHeight), v
+end
+-- released: the curve inside the box is kept up to its last bend; from there a line runs to the end point on the right edge (a waiting, green curve)
+local function endpt_release(take, st, sk)
+    local b = sk.box
+    local n = find_note(take, b.note)
+    if not n then return end
+    if pend then S.status = "a box edit waits: Apply or Cancel it first"; return end
+    refresh_cache(take)
+    local key = bkey(take, n)
+    local base
+    if pstroke and pstroke.key == key then base = pstroke.pts
+    else
+        base = {}
+        base[1] = { ppq = b.lo, value = C.value_at(cache.ev[n.ch] or {}, b.lo), alt = false }
+        for _, e in ipairs(cache.ev[n.ch] or {}) do
+            if e.ppq > b.lo and e.ppq < b.hi then base[#base + 1] = { ppq = e.ppq, value = e.value, alt = false } end
+        end
+    end
+    local pts = {}
+    for _, p in ipairs(base) do if p.ppq < b.hi then pts[#pts + 1] = { ppq = p.ppq, value = p.value, alt = p.alt } end end
+    local lastp = pts[#pts]
+    local hi = math.floor(b.hi)
+    if lastp and hi - lastp.ppq < 4 and #pts > 1 then pts[#pts] = nil end          -- the curve touches the edge: its last point is the end point
+    pts[#pts + 1] = { ppq = hi, value = math.max(0, math.min(16383, math.floor(sk.v + 0.5))), alt = false }
+    pts = stroke_clean(pts)
+    if #pts < 2 then return end
+    if pstroke and pstroke.key == key then pstroke.pts = pts
+    else pstroke = { take = take, key = key, hash = cache.hash, note = n, pts = pts, snap = take_snapshot(take), exact = true } end
+    if pstroke_trial(take) then
+        S.status = sk.snap_hit and "end point on the pitch of a note: Apply to finish, Cancel to take it back" or "end point moved: Apply to finish, Cancel to take it back"
+    else pstroke = nil end
+end
+
+-- A dragged box edge senses the starts and ends of the notes: within the snap distance it jumps onto one, so a line can be drawn right up to the start of the
+-- note you want to connect to. Returns the ppq (snapped or as it was) and sets edge_snap_x.
+local function snap_edge_ppq(take, mapper, rxx, ppq)
+    edge_snap_x = nil
+    if not S.snap or S.snap_r <= 0 then return ppq end
+    refresh_cache(take)
+    local best, bd = nil, S.snap_r
+    for _, n in ipairs(cache.notes) do
+        for _, c in ipairs({ n.s, n.e }) do
+            local d = math.abs(mapper.x(c) - rxx)
+            if d <= bd then best, bd = c, d end
+        end
+    end
+    if best then edge_snap_x = mapper.x(best); return math.floor(best) end
+    return ppq
 end
 -- a curve from ReaCat fills the white box (start to start, end to end, every point kept); its middle line (v = 0.5) is the pitch line of the note,
 -- and its largest swing reaches the top or bottom of the box. It waits like a stroke: green, already in the bends, Apply or Cancel.
@@ -1871,6 +1963,8 @@ local function dashed_rect(bm, x1, y1, x2, y2, col)
     seg(x1, y1, x2, y1); seg(x1, y2, x2, y2); seg(x1, y1, x1, y2); seg(x2, y1, x2, y2)
 end
 local box_view = nil
+local edge_snap_x = nil          -- x of the note start or end a dragged box edge has snapped to (drawn as a thin red line)
+local endpt_view = nil          -- the red end point on the right edge of the box (Freehand and Points): { x, y, lines = { {y, snapped} } while it is dragged }
 local btn_font = nil
 local btn_was = false
 local lbtn_was = false
@@ -2108,6 +2202,21 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
         reaper.JS_LICE_FillRect(ov.bm, bt.x + 1, bt.y + 1, bt.w - 2, bt.h - 2, 0xFF2B2B2B, 1, "COPY")
         if btn_font then pcall(reaper.JS_LICE_DrawText, ov.bm, btn_font, bt.label, #bt.label, bt.x + 5, bt.y + 3, bt.x + bt.w, bt.y + bt.h) end
     end
+    if edge_snap_x then reaper.JS_LICE_Line(ov.bm, math.floor(edge_snap_x), 0, math.floor(edge_snap_x), st.h, 0xFFE03030, 0.7, "COPY", true) end
+    if endpt_view then          -- the red end point on the right edge of the box; the pitch lines of the other notes only while it is dragged
+        local ex, ey = math.floor(endpt_view.x), math.floor(endpt_view.y)
+        for _, l in ipairs(endpt_view.lines or {}) do
+            local ly = math.floor(l.y)
+            reaper.JS_LICE_Line(ov.bm, ex - 160, ly, ex + 60, ly, 0xFFE03030, l.on and 1 or 0.45, "COPY", true)
+            if l.on then reaper.JS_LICE_Line(ov.bm, ex - 160, ly + 1, ex + 60, ly + 1, 0xFFE03030, 1, "COPY", true) end
+        end
+        if reaper.JS_LICE_FillCircle then
+            reaper.JS_LICE_FillCircle(ov.bm, ex, ey, 7, 0xFFFFFFFF, 1, "COPY", true)
+            reaper.JS_LICE_FillCircle(ov.bm, ex, ey, 6, 0xFFE03030, 1, "COPY", true)
+        else
+            reaper.JS_LICE_FillRect(ov.bm, ex - 5, ey - 5, 11, 11, 0xFFE03030, 1, "COPY")
+        end
+    end
     if box_view then
         for _, bt in ipairs(box_buttons(mapper, box_view.b, box_view.P, st.w, box_view.waiting)) do
             reaper.JS_LICE_FillRect(ov.bm, bt.x, bt.y, bt.w, bt.h, 0xFFFFFFFF, 1, "COPY")
@@ -2156,7 +2265,7 @@ local function snap_dots(mapper, x, y, radius)
 end
 
 -- ---------- Points tool (formerly Smooth): handles ----------
-local active = nil          -- { take, note, ctl }: the note whose handles are shown
+active = nil          -- { take, note, ctl }: the note whose handles are shown (declared near pend and pstroke)
 local last_press = nil
 local function ctl_key(take, note, lo, hi)          -- the stored handles: of the whole note, or of a stretch of it (the white box)
     local k = note.s .. ":" .. note.pitch
@@ -2293,6 +2402,11 @@ local function smooth_drag(st, mapper, rx, ry)
         if sk.dirty or math.abs(rx - sk.x0) > 2 or math.abs(ry - sk.y0) > 2 then
             sk.dirty = true
             local sx, sy = snap_point(mapper, rx, ry)
+            if sk.i == #ctl then          -- the end handle is the red end point: it snaps to the pitch of another note
+                local v, line = snap_pitch(st.take, mapper, n, ry)
+                if line then sy = line.y end
+                if line then S.status = "end point: on the pitch of a note" end
+            end
             C.move_handle(ctl, sk.i, f_at(mapper, n, sx), C.value_from_y(sy, mapper.y(n.pitch), rh))
         end
     elseif sk.kind == "shape" then
@@ -2345,6 +2459,7 @@ end
 
 -- ---------- the loop ----------
 local toggle_was = false
+local cross_cursor = nil          -- the crosshair cursor (loaded once; false when it cannot be loaded)
 local function frame()
     local st = editor_state()
     if st and not stroke and (reaper.JS_Mouse_GetState(1) & 1) == 0 then reconcile_resets(st.take) end
@@ -2381,6 +2496,13 @@ local function frame()
     local live_bypass = S.mod ~= 1 and (state & 4) ~= 0
     if stroke and stroke.bypass ~= nil then S.bypass = stroke.bypass else S.bypass = live_bypass end
     local gesture = (state & mask) == want and (S.mod ~= 4 or fdown)
+    if gesture and inside and S.enabled and reaper.JS_Mouse_SetCursor and reaper.JS_Mouse_LoadCursor then          -- a crosshair while the gesture is held over the roll
+        if cross_cursor == nil then
+            local okc, cur = pcall(reaper.JS_Mouse_LoadCursor, 32515)          -- IDC_CROSS
+            cross_cursor = (okc and cur) or false
+        end
+        if cross_cursor then pcall(reaper.JS_Mouse_SetCursor, cross_cursor) end
+    end
     -- Win+Alt click (with the Shift+Win choice) shows or hides the box
     local tg = (S.mod == 3 and (state & (1 | 4 | 8 | 16 | 32)) == (1 | 16 | 32)) or (S.mod == 4 and fdown and (state & (1 | 4 | 8 | 16 | 32)) == (1 | 8))
     if tg and not toggle_was then S.show_box = not S.show_box end
@@ -2555,9 +2677,17 @@ local function frame()
     local bh = cur_box and S.tool ~= 6 and gesture and not stroke and inside and not btn and not lbtn and box_hit(mapper, cur_box, rx, ry) or nil          -- (no box in Glide mode)
     if S.bypass and bh and not (bh.kind == "edge" and not bh.line) then bh = nil end          -- Ctrl: only the edge handles (they move the box alone)
 
+    local eh = nil          -- the red end point on the right edge of the box (Freehand)
+    if cur_box and S.tool == 1 and S.enabled and gesture and not stroke and inside and not btn and not lbtn and not S.bypass and not pend then
+        local ex, ey, ev_ = endpt_xy(st.take, mapper, cur_box)
+        if (rx - ex) ^ 2 + (ry - ey) ^ 2 <= 100 then eh = { x = ex, y = ey, v = ev_ } end
+    end
     local preview = nil
     if gesture and S.snap then refresh_cache(st.take) end        -- the corners of all notes, read once per change of the take
-    if bh and pstroke and not cur_box.flat then
+    if eh then
+        stroke = { tool = 8, kind = "endpt", box = cur_box, note = cur_box.note, pts = {}, x0 = rx, y0 = ry, v = eh.v }
+        S.status = "end point: drag it up or down near the pitch of a note"
+    elseif bh and pstroke and not cur_box.flat then
         S.status = "a stroke is waiting: Apply or Cancel it first"
     elseif bh and S.bypass then
         if pend and not cur_box.flat then
@@ -2637,6 +2767,10 @@ local function frame()
                 if math.abs(rxx - stroke.x0) > 3 or math.abs(ryy - stroke.y0) > 3 then stroke.moved = true end
                 S.status = string.format("glide: the note ends %+.2f semitones from its pitch%s", (G.gv - 8192) / 8192 * S.range, G.gv == G.tv and " (on the next note's pitch)" or "")
             end
+        elseif stroke.tool == 8 then
+            local v, line = snap_pitch(st.take, mapper, stroke.box.note, ryy)
+            stroke.v, stroke.snap_hit, stroke.snap_y = v, line ~= nil, line and line.y
+            S.status = line and "end point: on the pitch of a note" or string.format("end point: %+.2f semitones from the note's pitch", (v - 8192) / 8192 * S.range)
         elseif stroke.tool == 1 and not S.bypass then
             local last = stroke.pts[#stroke.pts]
             local sx, sy = snap_point(mapper, rxx, ryy)
@@ -2680,6 +2814,7 @@ local function frame()
             local c = boxes[key]
             local nb = { lo = c and c.lo or b.lo, hi = c and c.hi or b.hi, At = c and c.At, Ab = c and c.Ab }
             local here = math.floor(mapper.ppq(rxx))
+            if e.x then here = snap_edge_ppq(st.take, mapper, rxx, here) else edge_snap_x = nil end
             if e.x == "l" then nb.lo = math.max(b.floor, math.min(here, nb.hi - 20))
             elseif e.x == "r" then nb.hi = math.min(b.lim, math.max(here, nb.lo + 20)) end
             if e.y then
@@ -2695,7 +2830,9 @@ local function frame()
             local P = pend
             local b, e = P.b, stroke.edge
             local sdt = P.dt or 0                                   -- a shift that waits moves the edges with it
-            local here = math.floor(mapper.ppq(rxx)) - sdt
+            local here = math.floor(mapper.ppq(rxx))
+            if e.x then here = snap_edge_ppq(st.take, mapper, rxx, here) else edge_snap_x = nil end
+            here = here - sdt
             local lo2, hi2 = P.lo2, P.hi2
             if e.x then
                 if stroke.sym then                                  -- both ends move, around the middle of the box
@@ -2738,6 +2875,9 @@ local function frame()
                 S.status = string.format("box: ticks %.0f-%.0f (note %.0f-%.0f)", bx.lo, bx.hi, n.s, n.e)
             end
         end
+    elseif stroke and not gesture and stroke.tool == 8 then
+        endpt_release(st.take, st, stroke)
+        stroke = nil
     elseif stroke and not gesture and stroke.tool == 5 and stroke.kind == "boxedge" then
         stroke = nil
         S.status = "box set: tools now work inside it"
@@ -2944,6 +3084,18 @@ local function frame()
                 local pp = stroke.p
                 box_view.P = { b = cur_box, lo2 = pp.lo2, hi2 = pp.hi2, kt = pp.ky, kb = pp.ky, dots = {} }
                 box_view.dragging = true
+            end
+        end
+        if not stroke then edge_snap_x = nil end
+        endpt_view = nil          -- the red end point on the right edge of the box
+        if cur_box and not pend and (S.tool == 1 or S.tool == 4) and S.enabled then
+            local ex, ey = endpt_xy(st.take, mapper, cur_box)
+            if stroke and stroke.tool == 8 then ey = C.y_from_value(stroke.v, mapper.y(cur_box.note.pitch), mapper.view.rowHeight) end
+            endpt_view = { x = ex, y = ey }
+            local dragging = (stroke and stroke.tool == 8) and stroke.snap_y or nil
+            if (stroke and stroke.tool == 8) or (S.tool == 4 and stroke and stroke.kind == "handle" and active and stroke.i == #active.ctl) then
+                endpt_view.lines = {}
+                for _, l in ipairs(pitch_lines(st.take, mapper, cur_box.note)) do endpt_view.lines[#endpt_view.lines + 1] = { y = l.y, on = dragging ~= nil and math.abs(l.y - dragging) < 0.5 } end
             end
         end
         refresh_cache(st.take)
