@@ -1880,14 +1880,14 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
                 if px then
                     local a = f.note.muted and 0.45 or 1
                     if pp and pp.square and y ~= py then          -- a held value: flat, then the step (as REAPER draws it)
-                        reaper.JS_LICE_Line(ov.bm, px, py, x, py, 0xFFD0D0D0, a, "COPY", true)
-                        reaper.JS_LICE_Line(ov.bm, px, py - 1, x, py - 1, 0xFFD0D0D0, a, "COPY", true)
-                        reaper.JS_LICE_Line(ov.bm, px, py + 1, x, py + 1, 0xFFD0D0D0, a, "COPY", true)
+                        reaper.JS_LICE_Line(ov.bm, px, py, x, py, 0xFFBBBBBB, a, "COPY", true)
+                        reaper.JS_LICE_Line(ov.bm, px, py - 1, x, py - 1, 0xFFBBBBBB, a, "COPY", true)
+                        reaper.JS_LICE_Line(ov.bm, px, py + 1, x, py + 1, 0xFFBBBBBB, a, "COPY", true)
                         px = x
                     end
-                    reaper.JS_LICE_Line(ov.bm, px, py, x, y, 0xFFD0D0D0, a, "COPY", true)
-                    reaper.JS_LICE_Line(ov.bm, px, py - 1, x, y - 1, 0xFFD0D0D0, a, "COPY", true)
-                    reaper.JS_LICE_Line(ov.bm, px, py + 1, x, y + 1, 0xFFD0D0D0, a, "COPY", true)
+                    reaper.JS_LICE_Line(ov.bm, px, py, x, y, 0xFFBBBBBB, a, "COPY", true)
+                    reaper.JS_LICE_Line(ov.bm, px, py - 1, x, y - 1, 0xFFBBBBBB, a, "COPY", true)
+                    reaper.JS_LICE_Line(ov.bm, px, py + 1, x, y + 1, 0xFFBBBBBB, a, "COPY", true)
                 end
                 px, py, pp = x, y, p
             end
