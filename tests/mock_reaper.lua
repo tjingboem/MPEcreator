@@ -1167,7 +1167,7 @@ for _, q in ipairs(ps.pts) do if q.ppq > 720 and q.ppq < 780 then check(q.value 
 reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 check(MPECREATOR_TEST.pstroke() == nil, "Apply ends the waiting stroke")
 local fnA, lnA = first_nonneutral(), last_nonneutral()
-check(fnA and fnA >= 550 and lnA and lnA <= 1100, "Apply keeps the written line (" .. tostring(fnA) .. ".." .. tostring(lnA) .. ")")
+check(fnA and fnA >= 550 and lnA and lnA <= 1200, "Apply keeps the written line (" .. tostring(fnA) .. ".." .. tostring(lnA) .. ")")
 -- Cancel
 W.ccs = {}
 step(8)
@@ -2067,6 +2067,108 @@ for i = 1, 6 do mouse(mx + i * 20, py(60) + 5, SHIFTWIN); step() end
 mouse(mx + 120, py(60) + 5, 0); step(8)
 check(MPECREATOR_TEST.status():find("stroke written"), "(66) a stroke can start on the round handle while one waits: " .. tostring(MPECREATOR_TEST.status()))
 MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (67) step 3: a drawing in a fixed (solid) empty canvas stays where it was drawn; before it the pitch is neutral, after it the last value holds to the edge of the canvas
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(false)
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)          -- fix the canvas (step 2)
+local c0 = MPECREATOR_TEST.box()
+mouse(px(300), py(60) - 25, SHIFTWIN); step()
+for i = 1, 10 do mouse(px(300 + i * 30), py(60) - 25 - i * 3, SHIFTWIN); step() end
+mouse(px(600), py(60) - 55, 0); step(8)
+check(math.abs(val_at_tick(100) - 8192) < 20, "(67) before the drawing the pitch is neutral (" .. val_at_tick(100) .. ")")
+check(val_at_tick(800) > 8192 + 300 and math.abs(val_at_tick(800) - val_at_tick(598)) < 60, "(67) after the drawing the last value holds to the end of the canvas (" .. val_at_tick(598) .. " -> " .. val_at_tick(800) .. ")")
+MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (68) the same without fixing the canvas first (dashed default box), and with Points
+for _, fix in ipairs({ false, true }) do
+    MPECREATOR_TEST.reset_boxes()
+    MPECREATOR_TEST.write_now(false)
+    W.ccs = {}
+    W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
+    want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+    if fix then reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8) end
+    mouse(px(300), py(60) - 25, SHIFTWIN); step()
+    for i = 1, 10 do mouse(px(300 + i * 30), py(60) - 25 - i * 3, SHIFTWIN); step() end
+    mouse(px(600), py(60) - 55, 0); step(8)
+end
+MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (69) a line drawn all the way to the right edge of a fixed canvas keeps its last height (no blend back to flat)
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(false)
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local cb = MPECREATOR_TEST.box()
+mouse(px(300), py(60) - 25, SHIFTWIN); step()
+for i = 1, 10 do mouse(px(300 + (cb.hi - 300) * i / 10), py(60) - 25 - i * 3, SHIFTWIN); step() end
+mouse(px(cb.hi), py(60) - 55, 0); step(8)
+check(val_at_tick(cb.hi - 3) > val_at_tick(cb.hi - 150) - 60 and val_at_tick(cb.hi - 3) > 8192 + 300, "(69) the line keeps its height at the right edge (" .. val_at_tick(cb.hi - 150) .. " -> " .. val_at_tick(cb.hi - 3) .. ")")
+MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (70) an import whose start and end lie far below the middle line, into a fixed canvas: start and end keep their height
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local fb = MPECREATOR_TEST.box()
+MPECREATOR_TEST.import({ entry = { kind = "curve", name = "low", points = { { t = 0, v = 0.1 }, { t = 0.3, v = 0.1 }, { t = 0.5, v = 0.9 }, { t = 0.6, v = 0.1 }, { t = 1, v = 0.1 } } } })
+step(8)
+local lowv = val_at_tick(5)
+check(lowv < 8192 - 100, "(70) the import starts low at the start of the canvas (" .. tostring(lowv) .. ")")
+check(val_at_tick(fb.hi - 2) < 8192 - 100, "(70) the import ends low at the right edge (" .. tostring(val_at_tick(fb.hi - 2)) .. ")")
+local lastv
+for _, c in ipairs(ccs_on(1)) do if c.ppq <= fb.hi + 1 then lastv = c.m2 | (c.m3 << 7) end end
+check(lastv and lastv < 8192 - 100, "(70) no event at the right edge jumps to the middle (" .. tostring(lastv) .. ")")
+end
+
+do
+-- (71) a curve that starts low at the start of a note that does not begin at tick 0: no neutral bend (a jump from the middle line) just before it, even when
+-- an older neutral bend sits there
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 60, sel = true } }
+W.ccs[#W.ccs + 1] = { ppq = 479, msg = 0xE0, ch = 1, m2 = 0, m3 = 64 }          -- an older neutral reset
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+MPECREATOR_TEST.import({ entry = { kind = "curve", name = "low", points = { { t = 0, v = 0.1 }, { t = 0.5, v = 0.9 }, { t = 1, v = 0.1 } } } })
+step(8)
+local at479
+for _, c in ipairs(ccs_on(1)) do if c.ppq == 479 then at479 = c.m2 | (c.m3 << 7) end end
+check(at479 and at479 < 8192 - 100, "(71) the bend just before the note start is the first value of the curve, not neutral (" .. tostring(at479) .. ")")
+end
+
+do
+-- (73) touching notes on one channel (the first ends exactly where the second starts): the canvas and the curve of the second note still start at its start
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 0, e = 480, ch = 1, pitch = 58, sel = false }, { s = 480, e = 1440, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+local tb = MPECREATOR_TEST.box()
+check(tb and tb.lo == 480, "(73) the box of a note that touches the previous one starts at the note start (" .. tostring(tb and tb.lo) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+MPECREATOR_TEST.import({ entry = { kind = "curve", name = "low", points = { { t = 0, v = 0.1 }, { t = 0.5, v = 0.9 }, { t = 1, v = 0.1 } } } })
+step(8)
+local f480
+for _, c in ipairs(ccs_on(1)) do if c.ppq == 480 then f480 = c.m2 | (c.m3 << 7) end end
+check(f480 and f480 < 8192 - 100, "(73) the curve has its first value at the note start (" .. tostring(f480) .. ")")
 end
 
 do

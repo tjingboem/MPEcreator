@@ -96,10 +96,17 @@ Decided 12 Dec (his choice, no change): MPEcreator does NOT ask "convert to chan
 Dashed = can still change, solid = fixed. Green = editable, yellow = written and fixed.
 1. Nothing selected: grey faint curves (built).
 2. Select a note: dashed box, flat green line (nothing written). Drag handles to size the canvas (the box stays dashed); Apply fixes the box (solid; the flat line turns yellow). BUILT 12 Dec: Apply with nothing waiting fixes the box; Apply of a box edit fixes it; Lock button removed; the Apply button shows while the box is dashed.
-3. Draw or import into the empty canvas: green, stays where drawn, the rest of the canvas flat. NOT yet changed.
+3. Draw or import into the empty canvas: green, stays where drawn, the rest of the canvas flat. BUILT 12 Dec night, awaiting his REAPER test (13 Dec): in a fixed canvas the line stops where you stopped and its last value holds to the canvas end (no blend back to neutral at the end, also when it reaches the right edge); no blend at the start when the canvas starts within 4 ticks of the note start; the first value is written one tick before note-on (no neutral bend, an older one is replaced); touching notes on one channel can start at their own start (lead_floor and write_curve `lower` clamp to note.s); the white ring on the red spot also matches in ticks (box edge is one tick short of note-off, left as it is).
 4. Apply: yellow; a fixed box and a fixed curve; the red spot sits on the right edge of the box (at the end of the flat part). NOT yet: Apply of a stroke should fix the box too.
 5. Drag a handle or add a cyan dot on a solid box: the box turns dashed, box and curve stretch together (green); Apply makes both fixed again. NOT yet for a box with a curve (a locked box stays solid while dragging).
 6. The round handle: same (box turns dashed, move up/down, Apply fixes). NOT yet checked.
 7. Shift+Ctrl+Win drag inside the solid box: an inner box (cyan, dashed) = a selection; Clear curve, Import, Draw act only inside it; a click outside ends it. Not built.
 Title bar echoes the colours: yellow = on, green = something waits, cyan = selection (cyan not built). Step 8 (the red spot, snapping to a note start) comes later.
 Question left open: how a solid box becomes dashed again (a handle press, per step 5).
+
+## 6. State at the end of 12 Dec 2026 (night)
+
+Pushed up to the commit after d559fd9 (this one). Built today after the workflow: steps 1-2 (dashed/solid box, Apply fixes it, flat green line, Lock removed, handle grab radius 13/15), step 3 fixes (above), title bar green while something waits, correction rule on the whole curve span (not the note), the old curve after a corrected stretch stays, handles free while a stroke waits, Delete (curve + own box, flattens, drops Points handles), Undo (Cancel or REAPER undo), box always shown, red spot smaller (hover and drag bigger), guide line only on a whole semitone or a note pitch.
+For tomorrow (his tests first): step 3 in REAPER (end height, start from the first value, touching notes, import low start/end), then step 4 (Apply of a stroke also fixes the box; red spot at the right edge), step 5 (handle on a solid box that has a curve: box turns dashed while editing), step 6 (round handle), step 7 (inner selection box, cyan, title bar cyan).
+Open: manual odt has a "New text to sort" chapter at the end (his to place; then the md follows); Windows/macOS parked; licence file; F-key setting remembered between sessions; "Back to the default box" lives in Settings only.
+Lesson: bugs that show only at big zoom (one tick) came from the box and the curve being one tick off the note edges; test with notes that do not start at tick 0 and with touching notes.

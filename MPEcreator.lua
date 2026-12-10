@@ -212,7 +212,7 @@ local function lead_floor(note)
     for _, n in ipairs(cache.notes) do
         if n.ch == note.ch and n.e <= note.s and n.e + 1 > lower then lower = n.e + 1 end
     end
-    return lower
+    return math.min(lower, note.s)          -- a note that starts exactly where the previous one on its channel ends can still start its curve at its own start
 end
 -- Only inside the project's time selection (the range dragged in the ruler), when the checkbox is on:
 -- nil = no limit (box off, or no time selection); false = a time selection exists but does not touch this note; else lo, hi in ticks.
@@ -228,7 +228,7 @@ local function time_range(take, note)
 end
 -- the events a tool made for the whole note -> only the part inside the time selection changes (the rest stays as it is); nil = refused
 local curve_end_of = function() return nil end          -- set after box_for: where the written curve of a note ends (its release tail included)
-local function limited(take, note, events, drawn, forced, edge, keep_after)
+local function limited(take, note, events, drawn, forced, edge, keep_after, hold_to)
     refresh_cache(take)
     -- events may go on after note-off (a Freehand stroke drawn past the note end): the edit then covers that tail as well
     local tail = events[#events] and events[#events].ppq >= note.e and events[#events].ppq or nil
@@ -261,7 +261,14 @@ local function limited(take, note, events, drawn, forced, edge, keep_after)
         if ce and (not tail or ce > tail) then tail = ce end
     end
     S.lim_note = string.format("%s ticks %.0f-%.0f of note %.0f-%.0f; %d existing bends kept as base", (S.bypass or forced) and "only the stretch:" or "limited to", lo, hi, note.s, note.e, #existing)
-    return C.limit_events(existing, events, note.s, note.e, lo, hi, edge or 60, tail, math.min(note.s, lo))
+    local hold          -- a line drawn inside a canvas whose rest is empty stops where you stopped: its last value holds to the end of the canvas
+    if hold_to and keep_after and (S.bypass or forced) and hold_to >= hi - 2 then
+        hold = hold_to
+        for _, e in ipairs(existing) do
+            if e.ppq > hi and e.ppq <= hold_to and math.abs(e.value - 8192) > 8 then hold = nil; break end
+        end
+    end
+    return C.limit_events(existing, events, note.s, note.e, lo, hi, edge or 60, tail, math.min(note.s, lo), hold)
 end
 
 -- CC events are kept in ppq order (after MIDI_Sort): the index of the first event at or after `ppq`, by binary search, so edits only touch
@@ -539,6 +546,7 @@ local function write_curve(take, note, events, label, lead)
     for _, n in ipairs(cache.notes) do
         if n.ch == ch and n.e <= note.s and n.e + 1 > lower then lower = n.e + 1 end
     end
+    lower = math.min(lower, note.s)          -- touching notes: the curve may still start at the note start
     if events[1] and events[1].ppq < lower then
         local cut = {}
         if events[#events].ppq >= lower then cut[1] = { ppq = lower, value = math.floor(C.value_at(events, lower) + 0.5) } end
@@ -549,6 +557,9 @@ local function write_curve(take, note, events, label, lead)
     local first = events[1] and events[1].ppq or note.s
     local pre = first < note.s
     local find_leadin_cached = not lead and find_leadin(take, note, ch) ~= nil     -- an existing lead-in stays: no reset cutting it off
+    -- a curve that starts at the note start with a bent value sets that value one tick before note-on itself (no neutral bend before it: that would draw a
+    -- jump from the middle line at the left edge); an older neutral bend there is replaced
+    local start_here = (not pre) and (not find_leadin_cached) and note.s > 0 and events[1] and events[1].ppq <= note.s + 4 and math.abs(events[1].value - 8192) > 8 and true or false
     -- Before the line you drew the pitch is neutral, and jumps to its first value (like the jump back to neutral after its end).
     local lead_at
     if lead and events[1] and math.abs(events[1].value - 8192) > 8 and first - 1 >= math.max(0, lower - 1) and first - 1 ~= note.s - 1 then lead_at = first - 1 end
@@ -572,7 +583,7 @@ local function write_curve(take, note, events, label, lead)
                 local v = e.msg:byte(2) | (e.msg:byte(3) << 7)
                 if ppq >= del_from and (ppq < note.e or has_tail) then keep[i] = false
                 elseif ppq == note.e and v == 8192 and not next_note_follows then keep[i] = false
-                elseif ppq == note.s - 1 then has_reset = true end
+                elseif ppq == note.s - 1 then if start_here then keep[i] = false else has_reset = true end end
             end
         end
     else
@@ -582,7 +593,7 @@ local function write_curve(take, note, events, label, lead)
             if ok and cmsg == 0xE0 and cch == ch then
                 if ppq >= del_from and (ppq < note.e or has_tail) then reaper.MIDI_DeleteCC(take, i)
                 elseif ppq == note.e and (m2 | (m3 << 7)) == 8192 and not next_note_follows then reaper.MIDI_DeleteCC(take, i)
-                elseif ppq == note.s - 1 then has_reset = true end
+                elseif ppq == note.s - 1 then if start_here then reaper.MIDI_DeleteCC(take, i) else has_reset = true end end
             end
         end
     end
@@ -608,7 +619,7 @@ local function write_curve(take, note, events, label, lead)
         if not has then next_reset = nxt.s - 1 end
     end
     -- a neutral bend just before note-on, so what an earlier note left behind does not leak in; nothing at note-off (a longer note holds its last pitch)
-    if note.s > 0 and not has_reset and not pre and (lead or not find_leadin_cached) then bend(note.s - 1, 8192) end
+    if note.s > 0 and not has_reset and not pre and (lead or not find_leadin_cached) then bend(note.s - 1, start_here and math.floor(events[1].value + 0.5) or 8192) end
     if lead_at then bend(lead_at, 8192) end
     -- Back to neutral, ready for whatever comes next on this channel: right after the end of a tail you drew; for a curve that ends inside the
     -- note, after the release time of the window (an older tail after the note is left alone). Skipped when the curve already ends neutral,
@@ -1349,7 +1360,7 @@ local function pstroke_result(take)
     local cb = boxes[bkey(take, n)]
     local out, lead
     if cb and cb.lo then          -- a canvas: only inside it
-        out = limited(take, n, events, { math.max(first, cb.lo), math.min(last, cb.hi) }, true, nil, true)
+        out = limited(take, n, events, { math.max(first, cb.lo), math.min(last, cb.hi) }, true, nil, true, cb.hi)
         lead = false
     else
         out = limited(take, n, events, { first, last }, is_correction(take, n, first, last), nil, true)          -- a correction: only the stretch drawn over is replaced, the rest of the curve stays
@@ -2851,7 +2862,8 @@ local function frame()
                     local cy = mapper.y(nn.pitch)
                     for k = 1, 2 do
                         local cx = mapper.x(k == 1 and nn.s or nn.e)
-                        if math.abs(cx - ex_) <= 3 and math.abs(cy - line.y) <= 1.5 then snap_hit = { x = ex_, y = cy } end
+                        local cppq = k == 1 and nn.s or nn.e          -- the box edge is one tick short of the note-off, so the match is in ticks as well as in pixels
+                        if (math.abs(cx - ex_) <= 3 or math.abs(cppq - stroke.box.hi) <= 2) and math.abs(cy - line.y) <= 1.5 then snap_hit = { x = ex_, y = cy } end
                     end
                 end
             end
@@ -3127,7 +3139,7 @@ local function frame()
                 if is_correction(st.take, n, drawn[1], drawn[2]) then vforced = true end          -- a correction: only the stretch drawn over is replaced
             end
             local before = events
-            events = limited(st.take, n, events, drawn, vforced, nil, true)
+            events = limited(st.take, n, events, drawn, vforced, nil, true, cbox and cbox.hi or nil)
             lead = stroke.tool == 1 and events == before       -- a whole-note stroke: neutral before the line starts
             if not events then
                 S.status = S.lim_note or "nothing to change here"
