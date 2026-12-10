@@ -976,7 +976,7 @@ local function box_geom(mapper, b, P)
     return g
 end
 -- the buttons above the white box: Apply and Cancel while an edit waits, Flat always (pressed with the base gesture, like everything else)
-local BTN = { { "apply_box", "Apply", 52, true }, { "cancel_box", "Cancel", 56, true }, { "flat_box", "Clear curve", 80, false, false, true }, { "redo_raw", "Smooth", 60, false }, { "copy_box", "Copy", 44, false }, { "paste_box", "Paste", 50, false }, { "delete_box", "Delete", 52, false },
+local BTN = { { "apply_box", "Apply", 52, true }, { "cancel_box", "Cancel", 56, true }, { "flat_box", "Clear curve", 80, false, false, true }, { "redo_raw", "Smooth", 60, false }, { "copy_box", "Copy", 44, false }, { "paste_box", "Paste", 50, false }, { "delete_box", "Delete", 52, false }, { "undo_box", "Undo", 46, false, false, true },
               { "gp_straight", "Straight", 66, false, true }, { "gp_ease_in", "Slow start", 78, false, true }, { "gp_ease_out", "Slow end", 70, false, true },
               { "gp_s_curve", "S-curve", 64, false, true }, { "gp_s_reverse", "Reverse S", 78, false, true } }          -- 5th field: the Glide curve presets (shown only in Glide mode)
 local function box_buttons(mapper, b, P, roll_w, waiting)
@@ -2640,7 +2640,12 @@ local function frame()
     if cmd == "" and btn_cmd then cmd = btn_cmd end
     if cmd ~= "" then
         reaper.DeleteExtState("MPEcreator", "cmd", false)
-        if cmd == "flat_box" then
+        if cmd == "undo_box" and not stroke then
+            if paste or glide or pstroke or pend or (active and active.reduced) then cmd = "cancel_box"      -- something waits: Undo is Cancel
+            else reaper.Main_OnCommand(40029, 0); S.status = "Undo (REAPER's own Undo)"; cmd = "" end
+        end
+        if cmd == "" then
+        elseif cmd == "flat_box" then
             if stroke then
             elseif S.tool == 6 then clear_curve(st.take, nil)
             elseif cur_box then drop_pend(st.take); if pstroke then cancel_stroke(st.take) end; cur_box = get_box(st.take); clear_curve(st.take, cur_box); active = nil

@@ -21,6 +21,7 @@ R.GetTake = function() return TAKE end
 R.GetMediaItemTake_Item = function() return ITEM end
 R.GetItemStateChunk = function() return true, CHUNK end
 R.MIDIEditor_GetActive = function() return EDITOR end
+R.Main_OnCommand = function(id) W.log[#W.log + 1] = "main " .. id end
 R.MIDIEditor_OnCommand = function(_, id) W.log[#W.log + 1] = "cmd " .. id end
 R.MIDIEditor_GetTake = function() return TAKE end
 R.ValidatePtr2 = function() return true end
@@ -1808,6 +1809,18 @@ local mx = 0
 if b56 then for _, h in ipairs(b56.ctl) do mx = math.max(mx, math.abs(h.value - 8192)) end end
 check((not b56) or mx < 100, "(56c) after Delete the handles are flat (largest " .. mx .. ", " .. tostring(b56 and #b56.ctl) .. " handles)")
 want_tool = 1; step(4)
+end
+
+do
+-- (57) Undo button: nothing waits = REAPER's Undo (action 40029); something waits = Cancel
+W.log = {}
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+reaper.SetExtState("MPEcreator", "cmd", "undo_box", false); step(4)
+local hit = false
+for _, l in ipairs(W.log) do if l == "main 40029" then hit = true end end
+check(hit, "(57) Undo with nothing waiting calls REAPER's Undo")
 end
 
 do
