@@ -949,7 +949,7 @@ local function box_geom(mapper, b, P)
     return g
 end
 -- the buttons above the white box: Apply and Cancel while an edit waits, Flat always (pressed with the base gesture, like everything else)
-local BTN = { { "apply_box", "Apply", 52, true }, { "cancel_box", "Cancel", 56, true }, { "flat_box", "Flat", 40, false }, { "redo_raw", "Smooth", 60, false },
+local BTN = { { "apply_box", "Apply", 52, true }, { "cancel_box", "Cancel", 56, true }, { "flat_box", "Clear curve", 80, false, false, true }, { "redo_raw", "Smooth", 60, false },
               { "gp_straight", "Straight", 66, false, true }, { "gp_ease_in", "Slow start", 78, false, true }, { "gp_ease_out", "Slow end", 70, false, true },
               { "gp_s_curve", "S-curve", 64, false, true }, { "gp_s_reverse", "Reverse S", 78, false, true } }          -- 5th field: the Glide curve presets (shown only in Glide mode)
 local function box_buttons(mapper, b, P, roll_w, waiting)
@@ -958,7 +958,7 @@ local function box_buttons(mapper, b, P, roll_w, waiting)
     for _, kn in ipairs(g.tk) do ytop = math.min(ytop, g.top(kn[1])) end
     local total, list = 0, {}
     for _, d in ipairs(BTN) do
-        if (S.tool ~= 6 and not d[5] and (P or waiting or not d[4])) or (S.tool == 6 and ((waiting and d[4]) or d[5])) then list[#list + 1] = d; total = total + d[3] + 4 end          -- Glide mode: no box; Apply and Cancel while a glide waits, and the curve presets
+        if (S.tool ~= 6 and not d[5] and (P or waiting or not d[4])) or (S.tool == 6 and ((waiting and d[4]) or d[5] or d[6])) then list[#list + 1] = d; total = total + d[3] + 4 end          -- Glide mode: no box; Apply and Cancel while a glide waits, and the curve presets
     end
     local x = 6                        -- fixed in the top left corner: it does not move with zoom or scrolling
     local y = 4                      -- a row at the top edge of the roll
@@ -1489,16 +1489,47 @@ local function glide_items(take, notes)
     end
     return items
 end
+-- ---------- Clear curve: the button on the roll (Freehand, Points and Glide) ----------
+-- Glide: every selected note is made flat (bends and release tail removed). Freehand and Points: the note with the white box; with a box of your own
+-- only inside it, with a time selection (and "Only inside the time selection" ticked) only inside that, else the whole note.
+local function clear_curve(take, cb)
+    if S.tool == 6 then
+        local ns = glide_notes(take)
+        if #ns == 0 then S.status = "Clear curve: select a note (Shift+Win click)"; return end
+        local removed = 0
+        for _, n in ipairs(ns) do removed = removed + reset_note(take, n) end
+        glide = nil; written = nil
+        S.status = string.format("Clear curve: %d notes flat, %d bends removed", #ns, removed)
+        return
+    end
+    if not cb then S.status = "Clear curve: select exactly one note"; return end
+    local n = find_note(take, cb.note)
+    if not n then return end
+    local custom = boxes[bkey(take, cb.note)]
+    if not (custom and custom.lo) then
+        local rlo = time_range(take, n)
+        if rlo == false then S.status = "Clear curve: the time selection does not touch this note"; return end
+        if rlo then
+            local out = limited(take, n, { { ppq = n.s, value = 8192 }, { ppq = math.max(n.s, math.ceil(n.e) - 1), value = 8192 } }, nil, false)
+            local ch = out and write_curve(take, n, out, "flat", false)
+            written = nil
+            S.status = ch and "Clear curve: flat inside the time selection" or (S.lim_note or "nothing to change here")
+            return
+        end
+    end
+    flat_box(take, cb)
+end
 -- ---------- Assign channels: the selected notes get channels so that no release is cut off ----------
 -- A note keeps its channel while it needs it: from its start until its end plus the release time (the last pitch is held that long). A later
 -- note may take that channel only after that. The channels already used by the other notes of the take are respected. A note that changes
 -- channel takes its pitch bends (reset, curve and tail) along. One undo step.
-local function assign_channels(take)
+local function assign_channels(take, single_next)          -- single_next: the one selected note glides to this (unselected) note
     local sel = glide_notes(take)
-    if #sel < 2 then S.status = "Assign channels: select two or more notes"; return end
+    if #sel < 2 and not (#sel == 1 and single_next) then S.status = "Assign channels: select two or more notes"; return 0, 0 end
     refresh_cache(take)
     local nxt_s = {}          -- no release time in Glide: a note's channel is busy until its glide has arrived (the start of the next note in the glide order)
     for i, n in ipairs(sel) do nxt_s[n.key] = sel[i + 1] and sel[i + 1].s or nil end
+    if #sel == 1 then nxt_s[sel[1].key] = single_next.s end
     local function occ_end(n)
         return math.max(n.e, nxt_s[n.key] or 0) + 2
     end
@@ -1546,7 +1577,7 @@ local function assign_channels(take)
     end
     if #plan == 0 then
         S.status = #failed > 0 and string.format("Assign channels: %d notes could not be placed (no free channel)", #failed) or "Assign channels: the notes are already on separate channels"
-        return
+        return 0, #failed
     end
     -- where each moving note's bends are, on its old channel (found before anything changes)
     local ranges = {}
@@ -1584,6 +1615,7 @@ local function assign_channels(take)
     reaper.Undo_EndBlock2(0, "MPEcreator: assign channels", -1)
     S.raw_key = nil
     S.status = string.format("Assign channels: %d notes moved, %d bends carried along%s", #plan, math.max(moved, 0), #failed > 0 and string.format("; %d notes could not be placed (no free channel)", #failed) or "")
+    return #plan, #failed
 end
 
 -- the glide curve: the straight line plus a bend `bd` (bend units) that is largest at 2/3 of the way, where the arrow (the handle) sits
@@ -1619,11 +1651,44 @@ local function glide_events(it)
     ev[#ev + 1] = { ppq = it.gx, value = it.gv }
     return ev
 end
+-- Before a glide is written: the bend lives on the first note's channel from its start until the next note starts. Any other note on that channel in
+-- that stretch (also one that lies between two far-apart notes) would be bent too. Then the notes are spread over free channels first; when no channel
+-- is free nothing is written.
+local function glide_conflicts(take, G)
+    refresh_cache(take)
+    local bad = {}
+    for _, it in ipairs(G.items) do
+        if it.touched then
+            local A, B = it.note, it.B
+            for _, n in ipairs(cache.notes) do if n.s == A.s and n.pitch == A.pitch then A = n; break end end          -- (its channel as it is now)
+            local lo, hi = A.s, math.max(math.ceil(A.e), B.s) + 2
+            for _, n in ipairs(cache.notes) do
+                if n.ch == A.ch and not (n.s == A.s and n.pitch == A.pitch) and n.e >= lo and n.s <= hi then bad[#bad + 1] = n; break end
+            end
+        end
+    end
+    return bad
+end
+local function glide_guard(take, G)
+    local bad = glide_conflicts(take, G)
+    if #bad == 0 then return true end
+    local single = #glide_notes(take) == 1 and G.items[1] and G.items[1].B or nil
+    local moved = assign_channels(take, single)
+    local again = glide_conflicts(take, G)
+    if #again > 0 then
+        S.status = string.format("Connect: no free channel for the glide (%d notes in the way): nothing written", #again)
+        return false
+    end
+    S.status = string.format("Connect: %d notes moved to other channels so that the glide stays clear of the notes in between", moved or 0)
+    G.moved = true
+    return true
+end
 local function glide_trial(take)
     local G = glide
     if G.snap and G.written then restore_snapshot(take, G.snap) end
     G.snap = G.snap or take_snapshot(take)
     G.written = false
+    if not glide_guard(take, G) then return false end
     local any = false
     do          -- every note of the glide starts at 0: a pitch left on the channel by an earlier note is reset just before the note-on
         refresh_cache(take)
@@ -2203,6 +2268,7 @@ local function frame()
         S.status = st and "off" or "waiting for a MIDI editor"
         return
     end
+    if S.status == "waiting for a MIDI editor" or S.status == "off" then S.status = "" end          -- (an old message: the editor is there now)
     local view = take_view(st.take)
     if not view then S.status = "cannot read the editor view"; return end
     S.tb = view.timebase
@@ -2248,6 +2314,8 @@ local function frame()
             active.auto = true
         end
     end
+    if S.tool_prev == 6 and S.tool ~= 6 and glide then glide = nil; S.status = "the glide was applied (you left Connect notes)" end          -- a waiting glide stays in the take
+    if S.tool_prev == 1 and S.tool ~= 1 and pstroke and not stroke then apply_stroke(st.take) end          -- a waiting Freehand stroke or import: applied
     S.tool_prev = S.tool
     if S.tool == 4 and not stroke then reduce_step(st.take) end
 
@@ -2274,14 +2342,14 @@ local function frame()
             local gnotes = glide_notes(st.take)
             local items, why
             if glide then items = glide.items else items, why = glide_items(st.take, gnotes) end
-            if not items then S.status = why or "Glide!: nothing to glide"
+            if not items then S.status = why or "Connect!: nothing to connect"
             else
                 refresh_cache(st.take)
                 if not glide then glide = { items = items, key = glide_sig(gnotes), hash = cache.hash } end
                 for _, it in ipairs(items) do it.touched = true; it.gv = it.tv end          -- every end spot onto the next note's pitch
                 local okg = glide_trial(st.take)
                 refresh_cache(st.take)          -- (this frame's checks compare with the take as it is now)
-                if okg then S.status = string.format("Glide!: %d glides written, still waiting: Apply to finish, Cancel to take them back", #items) end
+                if okg then S.status = string.format("Connect!: %d glides written%s, still waiting: Apply to finish, Cancel to take them back", #items, glide.moved and " (notes moved to free channels)" or "") end
             end
         end
     end
@@ -2357,7 +2425,10 @@ local function frame()
     if cmd ~= "" then
         reaper.DeleteExtState("MPEcreator", "cmd", false)
         if cmd == "flat_box" then
-            if cur_box and not stroke then drop_pend(st.take); cur_box = get_box(st.take); flat_box(st.take, cur_box) else S.status = "Flat: no box (select exactly one note)" end
+            if stroke then
+            elseif S.tool == 6 then clear_curve(st.take, nil)
+            elseif cur_box then drop_pend(st.take); if pstroke then cancel_stroke(st.take) end; cur_box = get_box(st.take); clear_curve(st.take, cur_box)
+            else S.status = "Clear curve: select exactly one note" end
         elseif cmd == "apply_box" then
             if glide and glide.written and not stroke then glide = nil; S.status = "glide applied"
             elseif pstroke and not stroke then apply_stroke(st.take)
@@ -2799,6 +2870,16 @@ local function gui()
         if reaper.ImGui_BeginTabBar(ctx, "mpc_tabs") then
             -- ---------- Tools: what you use while working ----------
             if reaper.ImGui_BeginTabItem(ctx, "Tools") then
+                if reaper.ImGui_RadioButton(ctx, "Freehand", S.tool == 1) then S.tool = 1 end
+                reaper.ImGui_SameLine(ctx)
+                if S.tool == 2 or S.tool == 3 then S.tool = 1 end
+                if reaper.ImGui_RadioButton(ctx, "Points", S.tool == 4) then S.tool = 4 end
+                reaper.ImGui_SameLine(ctx)
+                if reaper.ImGui_RadioButton(ctx, "Connect notes", S.tool == 6) then S.tool = 6 end
+                reaper.ImGui_Separator(ctx)
+                if S.tool == 1 then
+                    local _, sa = reaper.ImGui_SliderInt(ctx, "Smoothing (%)", S.smooth_amt, 0, 100); S.smooth_amt = sa
+                    reaper.ImGui_Text(ctx, "Draw with Shift+Win. Alt while drawing smooths only that stretch.\nThe Smooth button on the roll has its own slider.")
                 if ReaCatRx then          -- a curve from ReaCat / ReaNvelopes goes into the white box of the selected note
                     local want_pick = false
                     reaper.ImGui_SetNextItemWidth(ctx, 150)
@@ -2813,26 +2894,13 @@ local function gui()
                     if want_pick then reaper.ImGui_OpenPopup(ctx, "##reacatmpe") end
                     local taken = ReaCatRx.Picker.popup(ctx, ReaCatRx.st, "##reacatmpe", { kind = "curve", width = 680, noRange = true })
                     if taken then import_req = taken end
-                    reaper.ImGui_Separator(ctx)
                 end
-                if reaper.ImGui_RadioButton(ctx, "Freehand", S.tool == 1) then S.tool = 1 end
-                reaper.ImGui_SameLine(ctx)
-                if reaper.ImGui_RadioButton(ctx, "Reset to Flat", S.tool == 2) then S.tool = 2 end
-                reaper.ImGui_SameLine(ctx)
-                if S.tool == 3 then S.tool = 1 end
-                if reaper.ImGui_RadioButton(ctx, "Points", S.tool == 4) then S.tool = 4 end
-                reaper.ImGui_SameLine(ctx)
-                if reaper.ImGui_RadioButton(ctx, "Glide", S.tool == 6) then S.tool = 6 end
-                reaper.ImGui_Separator(ctx)
-                if S.tool == 1 then
-                    local _, sa = reaper.ImGui_SliderInt(ctx, "Smoothing (%)", S.smooth_amt, 0, 100); S.smooth_amt = sa
-                    reaper.ImGui_Text(ctx, "Draw with Shift+Win. Alt while drawing smooths only that stretch.\nThe Smooth button on the roll has its own slider.")
                 end
                 if S.tool == 6 then
                     if reaper.ImGui_Button(ctx, "Assign channels") then assign_req = true end
                     reaper.ImGui_SameLine(ctx)
                     reaper.ImGui_TextDisabled(ctx, "(selected notes: no release is cut off)")
-                    if reaper.ImGui_Button(ctx, "Glide!") then glide_req = true end
+                    if reaper.ImGui_Button(ctx, "Connect!") then glide_req = true end
                     reaper.ImGui_SameLine(ctx)
                     reaper.ImGui_TextDisabled(ctx, "(every selected note glides to the next one)")
                     reaper.ImGui_TextDisabled(ctx, "The curve presets are the buttons at the top of the roll (Shift+Win click).")
@@ -2843,16 +2911,12 @@ local function gui()
                     if reaper.ImGui_RadioButton(ctx, "by selection order", S.glide_order == "sequence") then S.glide_order = "sequence"; reaper.SetExtState("MPEcreator", "glide_order", "sequence", true) end
                     reaper.ImGui_Text(ctx, "Select a note (Shift+Win click). Red line: from the end of its curve to the start of the\nnext note. Drag the red end spot; click it, or drag it near the ring, to snap it to the pitch\nwhere the next curve starts. Apply or Cancel.")
                 end
-                if S.tool == 2 then
-                    reaper.ImGui_Text(ctx, "Click a note: its bends and its release tail are removed.\nWith a box (Shift+Ctrl+Win drag): flat only inside the box.")
-                end
                 if S.tool == 4 then
                     local _, rd = reaper.ImGui_SliderInt(ctx, "Reduce points (%)", S.reduce, 0, 100); S.reduce = rd
                     reaper.ImGui_Text(ctx, "The slider thins the points inside the box (the two ends stay); the result waits\nfor Apply (or Cancel). Drag a handle; drag the curve up/down to bend a segment;\ndouble-click the curve to add a handle; Alt-click a handle deletes it;\ndrag elsewhere to draw a new curve.")
                 end
                 reaper.ImGui_Separator(ctx)
                 local _, sb = reaper.ImGui_Checkbox(ctx, "Show the box of the selected note (Win+Alt click)", S.show_box); S.show_box = sb
-                if reaper.ImGui_Button(ctx, "Back to the default box") then boxes = {} end
                 reaper.ImGui_EndTabItem(ctx)
             end
             -- ---------- Settings: set once ----------
@@ -2882,7 +2946,10 @@ local function gui()
                 local _, ss = reaper.ImGui_Checkbox(ctx, "Yellow line for the selected notes", S.show_sel); S.show_sel = ss
                 local _, lp = reaper.ImGui_SliderInt(ctx, "Lift button: lane preset number", S.lift_preset, 1, 10)
                 if lp ~= S.lift_preset then S.lift_preset = lp; reaper.SetExtState("MPEcreator", "lift_preset", tostring(lp), true) end
-                if reaper.ImGui_Button(ctx, "Clear curve") then written = nil end
+                if reaper.ImGui_Button(ctx, "Hide the last written line") then written = nil end
+                if reaper.ImGui_Button(ctx, "Back to the default box") then boxes = {} end
+                reaper.ImGui_SameLine(ctx)
+                reaper.ImGui_TextDisabled(ctx, "(forgets the boxes you made; no MIDI changes)")
                 reaper.ImGui_Separator(ctx)
                 reaper.ImGui_Text(ctx, "Behaviour")
                 local _, sn = reaper.ImGui_Checkbox(ctx, "Snap to the corners of the notes", S.snap); S.snap = sn
@@ -2908,17 +2975,12 @@ local function gui()
                 reaper.ImGui_Text(ctx, "Position of the overlay on the piano roll")
                 local _, xo = reaper.ImGui_SliderInt(ctx, "Offset X", S.xoff, -100, 100); S.xoff = xo
                 local _, yo = reaper.ImGui_SliderInt(ctx, "Offset Y", S.yoff, -150, 150); S.yoff = yo
-                reaper.ImGui_EndTabItem(ctx)
-            end
-            -- ---------- Help ----------
-            if reaper.ImGui_BeginTabItem(ctx, "Help") then
-                reaper.ImGui_Text(ctx, "Shift+Win: draw / click (the tool's main action). Drag a handle of the white box: scale (one handle = one edge or one side;\nwith Alt both together: both ends, or both sides).\nShift+Ctrl+Win drag (every tool): make the box over a stretch of the note (a click = the default box).\nFreehand and Reset to Flat then work only inside it.\nShift+Alt+Win: the opposite (Freehand: smooth, Points: delete a handle).\nWin+Alt click: show or hide the box.\nDots: press on the top or bottom line (not on the middle square) to add one and drag it;\nShift+Alt+Win click removes it.\nRound handle in the middle of the box: drag = shift the content up/down and sideways (waits for Apply).\nApply, Cancel, Flat and Smooth: the buttons at the top edge of the roll (Shift+Win click).")
-                reaper.ImGui_Separator(ctx)
-                reaper.ImGui_TextDisabled(ctx, "For finding problems")
-                reaper.ImGui_Text(ctx, string.format("mouse/key state: %d (1 left, 4 ctrl, 8 shift, 16 alt, 32 win)", S.keys or 0))
-                reaper.ImGui_Text(ctx, string.format("editor time base: %s (%s)", tostring(S.tb), S.tb and (C.beats({ timebase = S.tb }) and "beats" or "seconds") or "?"))
-                reaper.ImGui_Text(ctx, string.format("last write %.0f ms; preview refresh %.0f ms; box preview %.0f ms (%d CC events in the take)\nwrite parts: delete %.0f, find reset %.0f, insert %.0f, sort %.0f, shapes %.0f ms", S.t_write or 0, S.t_cache or 0, S.t_prev or 0, S.n_events or 0, S.t_del or 0, S.t_ins0 or 0, S.t_ins or 0, S.t_sort or 0, S.t_shape or 0))
-                reaper.ImGui_Text(ctx, string.format("Undo steps made by MPEcreator since the script started: %d (last: %s)", undo_count, undo_last))
+                if reaper.ImGui_CollapsingHeader(ctx, "For finding problems") then
+                    reaper.ImGui_Text(ctx, string.format("mouse/key state: %d (1 left, 4 ctrl, 8 shift, 16 alt, 32 win)", S.keys or 0))
+                    reaper.ImGui_Text(ctx, string.format("editor time base: %s (%s)", tostring(S.tb), S.tb and (C.beats({ timebase = S.tb }) and "beats" or "seconds") or "?"))
+                    reaper.ImGui_Text(ctx, string.format("last write %.0f ms; preview refresh %.0f ms; box preview %.0f ms (%d CC events in the take)\nwrite parts: delete %.0f, find reset %.0f, insert %.0f, sort %.0f, shapes %.0f ms", S.t_write or 0, S.t_cache or 0, S.t_prev or 0, S.n_events or 0, S.t_del or 0, S.t_ins0 or 0, S.t_ins or 0, S.t_sort or 0, S.t_shape or 0))
+                    reaper.ImGui_Text(ctx, string.format("Undo steps made by MPEcreator since the script started: %d (last: %s)", undo_count, undo_last))
+                end
                 reaper.ImGui_EndTabItem(ctx)
             end
             reaper.ImGui_EndTabBar(ctx)
@@ -2926,7 +2988,11 @@ local function gui()
         reaper.ImGui_Separator(ctx)
         reaper.ImGui_TextDisabled(ctx, S.raw_state or "")
         reaper.ImGui_Text(ctx, S.lim_note or "")
-        reaper.ImGui_Text(ctx, S.status)
+        if S.status and S.status ~= "" then
+            reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), 0xD03030FF)
+            reaper.ImGui_TextWrapped(ctx, S.status)
+            reaper.ImGui_PopStyleColor(ctx)
+        end
         reaper.ImGui_End(ctx)
     end
     return open

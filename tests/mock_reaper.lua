@@ -81,7 +81,7 @@ R.JS_LICE_CreateBitmap = function() return {} end
 R.ImGui_CreateContext = function() return {} end
 R.ImGui_Begin = function() return false, true end
 R.ImGui_Cond_FirstUseEver = function() return 0 end
-for _, n in ipairs({ "ImGui_SetNextWindowSize", "ImGui_End", "ImGui_Text", "ImGui_SameLine", "ImGui_Separator" }) do R[n] = function() end end
+for _, n in ipairs({ "ImGui_SetNextWindowSize", "ImGui_End", "ImGui_Text", "ImGui_TextWrapped", "ImGui_SameLine", "ImGui_Separator" }) do R[n] = function() end end
 local want_limit = false
 local want_snap = true
 R.ImGui_Checkbox = function(_, label, v) if label:find("time selection") then return true, want_limit end if label:find("Snap to") then return true, want_snap end return false, v end
@@ -103,7 +103,7 @@ R.ImGui_RadioButton = function(_, label, on)
     if label == "Freehand" and want_tool == 1 and not on then return true end
     if label == "Reset to Flat" and want_tool == 2 and not on then return true end
     if label == "Points" and want_tool == 4 and not on then return true end
-    if label == "Glide" and want_tool == 6 and not on then return true end
+    if label == "Connect notes" and want_tool == 6 and not on then return true end
     if label == "Shift+Win" and want_mod == 3 and not on then return true end
     if label == "F-key" and want_mod == 4 and not on then return true end
     return false
@@ -129,6 +129,12 @@ local function step(n) for _ = 1, n or 1 do W.now = W.now + 0.05; local f = W.de
 local ZOOM, ROWH, TOPP = 0.5, 12, 95
 local function px(ppq) return LEFT + ppq * ZOOM end
 local function py(pitch) return TOP + (TOPP - pitch + 0.5) * ROWH + 62 end        -- offset Y 62 is the script's default
+local function clear_click(i)          -- the Clear curve button: select note i alone, press it
+    for _, n in ipairs(W.notes) do n.sel = false end
+    W.notes[i or 1].sel = true; step(6)
+    reaper.SetExtState("MPEcreator", "cmd", "flat_box", false); step(8)
+    W.notes[i or 1].sel = false; step(6)
+end
 local function mouse(x, y, state) W.mouse.x, W.mouse.y, W.mouse.state = x, y, state end
 local SHIFTWIN = 1 | 8 | 32
 local function ccs_on(ch) local o = {} for _, c in ipairs(W.ccs) do if c.msg == 0xE0 and c.ch == ch then o[#o + 1] = c end end return o end
@@ -153,9 +159,7 @@ check(shape_ok, "events are linear-shaped")
 check(W.undo == 1, "one undo block")
 
 -- FLAT
-want_tool = 2; step()
-mouse(px(300), py(60), SHIFTWIN); step()
-mouse(px(300), py(60), 0); step()
+want_tool = 1; step(); clear_click()
 local c2 = ccs_on(1)
 local flat = true
 for _, c in ipairs(c2) do if c.ppq < 960 and (c.m2 | (c.m3 << 7)) ~= 8192 then flat = false end end
@@ -242,8 +246,7 @@ local function val_at_tick(t)
 end
 local rising_outside = val_at_tick(700)
 W.ts = { 0.1, 0.2 }                       -- 192..384 ticks
-want_tool = 2; step()
-mouse(px(300), py(60), SHIFTWIN); step(); mouse(px(300), py(60), 0); step()
+want_tool = 1; step(); clear_click()
 check(math.abs(val_at_tick(288) - 8192) < 30, "inside the time selection the note is flat (" .. val_at_tick(288) .. ")")
 check(math.abs(val_at_tick(700) - rising_outside) < 25, "outside it the curve is unchanged (" .. rising_outside .. " -> " .. val_at_tick(700) .. ")")
 -- a time selection that does not touch the note: refused, nothing written
@@ -291,9 +294,9 @@ mouse(px(300), py(60), CTRL); step(); mouse(px(300), py(60), 0); step()
 check(#W.ccs == nb2, "a Ctrl click without a drag changes nothing")
 
 -- fractional tick positions (a real time selection is rarely on a whole tick) must not break the status text
-want_limit = true; want_tool = 2; step()
+want_limit = true; want_tool = 1; step()
 W.ts = { 0.12345, 0.23456 }
-mouse(px(300), py(60), SHIFTWIN); step(); mouse(px(300), py(60), 0); step()
+clear_click()
 check(true, "fractional time selection ran without error")
 W.ts = { 0, 0 }; want_limit = false; step()
 
@@ -456,8 +459,7 @@ mouse(px(1220), py(60) - 84, 0); step()
 table.insert(W.ccs, { ppq = 2100, msg = 0xE0, ch = 1, m2 = 0, m3 = 90 })       -- and one of its own bends
 table.sort(W.ccs, function(a, b) return a.ppq < b.ppq end)
 local before_n = #ccs_on(1)
-want_tool = 2; step()
-mouse(px(300), py(60), SHIFTWIN); step(); mouse(px(300), py(60), 0); step()
+want_tool = 1; step(); clear_click(1)
 local left = ccs_on(1)
 local kept_next = 0
 for _, c in ipairs(left) do if c.ppq >= 1999 then kept_next = kept_next + 1 end end
@@ -506,15 +508,15 @@ mouse(px(100), py(60), SHIFTWIN); step()
 for i = 1, 22 do mouse(px(100 + i * 35), py(60) - 40 - (i % 5) * 4, SHIFTWIN); step() end   -- a bent curve over most of the note
 mouse(px(900), py(60) - 40, 0); step()
 local v700, v400_before = value_of(700), value_of(400)
-want_tool = 2; step()
+want_tool = 1; step()
 mouse(px(300), py(60), SHIFTWIN | 4); step()
 for i = 1, 8 do mouse(px(300 + i * 12), py(60), SHIFTWIN | 4); step() end      -- across ticks 300..396
 mouse(px(396), py(60), 0); step()
-mouse(px(350), py(60), SHIFTWIN); step(); mouse(px(350), py(60), 0); step()                   -- a click now flattens only the box
-check(math.abs(value_of(350) - 8192) < 40, "Reset to Flat with a box flattens the box (" .. value_of(350) .. ")")
+clear_click(1)                   -- Clear curve now flattens only the box
+check(math.abs(value_of(350) - 8192) < 40, "Clear curve with a box flattens the box (" .. value_of(350) .. ")")
 check(math.abs(value_of(700) - v700) < 30, "the rest of the curve stays (" .. v700 .. " -> " .. value_of(700) .. ")")
 mouse(px(500), py(60), SHIFTWIN | 4); step(); mouse(px(500), py(60), 0); step()                -- a Ctrl click: the default box again
-mouse(px(500), py(60), SHIFTWIN); step(); mouse(px(500), py(60), 0); step()                   -- now a click resets the whole note
+clear_click(1)                   -- now Clear curve resets the whole note
 local bent = false
 for _, c in ipairs(ccs_on(1)) do if math.abs((c.m2 | (c.m3 << 7)) - 8192) > 8 then bent = true end end
 check(not bent, "after clearing the box a click resets the whole note")
@@ -581,8 +583,7 @@ table.sort(W.ccs, function(a, b) return a.ppq < b.ppq end)
 local pre = 0
 for _, c in ipairs(ccs_on(1)) do if c.ppq > 4000 then pre = pre + 1 end end
 check(pre >= 5, "test setup: the long tail is on channel 1 (" .. pre .. ")")
-want_tool = 2; step()
-mouse(px(300), py(60), SHIFTWIN); step(); mouse(px(300), py(60), 0); step()
+want_tool = 1; step(); clear_click(1)
 local far = 0
 for _, c in ipairs(ccs_on(1)) do if c.ppq > 4000 and c.ppq < 29000 then far = far + 1 end end
 check(far == 0, "the whole long tail is removed (" .. far .. " events left beyond 4 s)")
@@ -654,9 +655,8 @@ local function amp_all(a, b)
     return mx - mn
 end
 check(amp_all(400, 1100) > 40, "a curve is drawn")
-want_tool = 2; step()
-mouse(px(100), py(60), SHIFTWIN | ALT); step(); mouse(px(100), py(60), 0); step()
-check(amp_all(400, 1100) < 3, "Reset to Flat also works with Alt held")
+want_tool = 1; step(); clear_click(1)
+check(amp_all(400, 1100) < 3, "Clear curve flattens a drawn curve")
 want_tool = 1; step()
 
 -- (17) the box of the selected note: default box, scaling its edges, Win+Alt click shows/hides it
@@ -1500,6 +1500,62 @@ for _, cfg in ipairs({ { 1, false }, { 1, true }, { 2, true }, { 4, true }, { 6,
     local joined = table.concat(W.log, ",")
     check(joined:find("cmd 40312") and joined:find("cmd 40368") and joined:find("cmd 40237") and joined:find("cmd 42000"), "the lane buttons run the lane actions, tool " .. cfg[1] .. (cfg[2] and " with a selected note" or "") .. " (" .. joined .. ")")
 end
+want_tool = 1; step(4)
+end
+
+do
+-- (45) a waiting imported curve must not block the lane buttons
+W.log = {}; W.ccs = {}
+W.notes = { { s = 500, e = 1400, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; step(8)
+MPECREATOR_TEST.import({ entry = { kind = "curve", name = "test", points = { { t = 0, v = 0.5 }, { t = 0.3, v = 1 }, { t = 0.6, v = 0 }, { t = 1, v = 0.5 } } } })
+step(8)
+check(MPECREATOR_TEST.pstroke() ~= nil, "(45) the import waits")
+local function pressw(x) mouse(LEFT + x, TOP + 14, SHIFTWIN); step(); mouse(LEFT + x, TOP + 14, 0); step(3) end
+pressw(570); pressw(630)
+local jw = table.concat(W.log, ",")
+check(jw:find("cmd 40312") and jw:find("cmd 40368"), "(45) the lane buttons work while an imported curve waits: " .. jw)
+check(MPECREATOR_TEST.pstroke() ~= nil, "(45) the import still waits after the lane button")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+end
+
+do
+-- (46) Connect notes: two far-apart notes with a note between them on the first note's channel: the channels are sorted out first
+W.ccs = {}
+W.notes = { { s = 0, e = 300, ch = 1, pitch = 60, sel = true }, { s = 400, e = 900, ch = 1, pitch = 62, sel = false },
+            { s = 1000, e = 1300, ch = 3, pitch = 64, sel = false }, { s = 1500, e = 1800, ch = 4, pitch = 67, sel = true } }
+want_tool = 6; step(8)
+MPECREATOR_TEST.glide_all(); step(8)
+local g46 = MPECREATOR_TEST.glide()
+check(g46 and g46.written, "(46) the glide is written: " .. tostring(MPECREATOR_TEST.status()))
+local chs = {}
+for i, n in ipairs(W.notes) do chs[i] = n.ch end
+check(chs[1] ~= chs[2] and chs[1] ~= chs[3], "(46) the first note left the channel of the notes in between (" .. table.concat(chs, ",") .. ")")
+check(chs[2] == 1 and chs[3] == 3, "(46) the notes that were not selected stay where they were")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+-- no free channel: all members taken by notes in the way: nothing is written
+W.ccs = {}; W.notes = { { s = 0, e = 300, ch = 1, pitch = 60, sel = true }, { s = 1500, e = 1800, ch = 2, pitch = 67, sel = true } }
+for c = 0, 15 do if true then W.notes[#W.notes + 1] = { s = 400, e = 1400, ch = c, pitch = 40 + c, sel = false } end end
+want_tool = 1; step(4); want_tool = 6; step(8)
+MPECREATOR_TEST.glide_all(); step(8)
+local g46b = MPECREATOR_TEST.glide()
+check(not (g46b and g46b.written) and #ccs_on(1) == 0, "(46) no free channel: nothing is written (" .. tostring(MPECREATOR_TEST.status()) .. ")")
+end
+
+do
+-- (47) Clear curve in Connect notes clears every selected note; leaving Connect notes applies a waiting glide
+W.ccs = {}
+W.notes = { { s = 0, e = 300, ch = 1, pitch = 60, sel = true }, { s = 600, e = 900, ch = 2, pitch = 67, sel = true } }
+want_tool = 6; step(8)
+MPECREATOR_TEST.glide_all(); step(8)
+check(#ccs_on(1) > 0, "(47) setup: a glide is written")
+want_tool = 1; step(8)
+check(MPECREATOR_TEST.glide() == nil and #ccs_on(1) > 0, "(47) leaving Connect notes keeps the glide (applied)")
+want_tool = 6; step(8)
+reaper.SetExtState("MPEcreator", "cmd", "flat_box", false); step(8)
+local bent47 = false
+for _, c in ipairs(ccs_on(1)) do if math.abs((c.m2 | (c.m3 << 7)) - 8192) > 8 then bent47 = true end end
+check(not bent47, "(47) Clear curve in Connect notes makes the selected notes flat")
 want_tool = 1; step(4)
 end
 

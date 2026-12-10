@@ -1,8 +1,8 @@
 # MPEcreator: to do
 
-Made 11 Dec 2026 from his random thoughts. Nothing here is built yet. The .odt is the master of the manual; the md follows it.
+Made 11 Dec 2026 from his random thoughts. 12 Dec: sections 1 and 2 are BUILT (waiting for his test in REAPER, not committed); section 2b is not built (see there); section 3 waits for him. The .odt is the master of the manual; the md follows it.
 
-## 1. Make the UI more logical (his series of questions, in progress)
+## 1. Make the UI more logical (his series of questions, in progress) - BUILT 12 Dec
 
 1. Import curve shows only in Freehand mode, below the Smoothing slider. Switching tool drops a pending import. It needs a white box, so it makes no sense in Glide or Reset.
 2. Reset to Flat stops being a tool and becomes the action Clear Curve: a roll button next to the lane buttons, present in Freehand, Points and Glide. It clears the selected notes, or only the part inside the white box when one is drawn. In Glide it clears the whole note including its glide. The tool row becomes Freehand, Points, Glide. Open: the old click-on-a-note reset goes away (he has not said yes to that yet). Tool number 2 stays unused.
@@ -12,7 +12,7 @@ Made 11 Dec 2026 from his random thoughts. Nothing here is built yet. The .odt i
 6. Remove the Help tab (the third tab, [MPEcreator.lua:2914](MPEcreator.lua#L2914)); the manual is the help. Move anything in it that is still needed (for example the Mouse Modifiers hint) to the Settings tab or the manual first.
 7. More questions from him to come; add them here.
 
-## 2. Glide: connect any two notes safely
+## 2. Glide: connect any two notes safely - BUILT 12 Dec
 
 1. Selecting two far-apart notes (REAPER's Ctrl+click) and pressing Glide! already works.
 2. Automatic channel check in Glide! and when an end spot is dragged by hand: for each pair look at the stretch from the start of the first note to the start of the second, plus 2 ticks. If a note he did not select sits on the first note's channel in that stretch, run the channel assignment for the selected notes first. The status line says what moved. If no channel is free, write nothing and say which pair failed.
@@ -20,19 +20,20 @@ Made 11 Dec 2026 from his random thoughts. Nothing here is built yet. The .odt i
 4. Mock test: two notes ten notes apart, with a note in between on the same channel.
 5. Rename: the Glide option (tool radio and the mode in the UI) is called Connect notes. Decide what the Glide! button is called then (Connect!), and change the manual and README wording to match.
 
-## 2b. The tools aware of each other (his thought, 11 Dec)
+## 2b. The tools aware of each other (his thought, 11 Dec) - NOT built: design open
 
 1. Freehand, Points and Connect notes all show the existing connections (glides) and the existing curves, and know about each other.
 2. Example: a note has a weird Freehand curve. Connect notes should then continue from where that curve ends and run to the selected next note, instead of drawing its own line over the whole first note (today it writes over the first note's span and so replaces that curve). The start spot would sit at the end of the existing curve, anchored there.
 3. The other way round: Freehand and Points show a glide that already lies on the note, so a curve is drawn with the glide in view and can join it.
 4. His correction (11 Dec): the release lets a curve run on past the note's end, so the curve of a note has its own end, usually later than the note. Connect notes puts a red point at that end (the last bend of the chain, release tail included) and connects from there to the selected note; with no curve the point sits at the note's own end as now. The line from that point to the next note is the only part written; the curve before it stays.
-5. Design question to settle first: where does the "end of the curve" lie when the note has several bends, and does the glide start there or at the last bend that is not the neutral reset? Earlier (9 Dec) he replaced the idea of a glide from the end of a curve through the gap by the line over the first note; this thought brings it back in a refined form. Decide how the two live together.
+5. Why it waits: a glide that is already written is itself a chain of bends from the note start to the next note, so "the end of the curve" would move to the end of the glide and the read-back of a written glide (end spot, Bezier handle) would break. We need a way to tell a drawn curve from a written glide (a mark in the take memory, like the Freehand records) before building. Design question to settle first: where does the "end of the curve" lie when the note has several bends, and does the glide start there or at the last bend that is not the neutral reset? Earlier (9 Dec) he replaced the idea of a glide from the end of a curve through the gap by the line over the first note; this thought brings it back in a refined form. Decide how the two live together.
 
 ## 3. Manual
 
 1. The paragraph "Two notes far apart" waits for him to paste it into the .odt, then it is copied into the md. Text is in the 11 Dec conversation.
 2. After the UI changes: Import curve (Freehand only), Clear Curve (replaces the Reset to Flat section), Glide channel check (drop the Assign channels advice).
-3. Do not rebuild the .odt from the md; he edits it by hand. Changes go to him as text.
+3. Manual pointer (his decision, 12 Dec: no Ignore Channels button, no non-MPE mode): MPEcreator is MPE only. For one global curve on one channel (a non-MPE instrument) use ReaCat's Send To MIDI CC, which writes a curve into the CC lane last clicked in the MIDI editor, pitch bend included. Text given to him; goes into the .odt (chapter "What you need" or "Things to know"), then into the md.
+4. Do not rebuild the .odt from the md; he edits it by hand. Changes go to him as text.
 
 ## 4. Older open items
 
