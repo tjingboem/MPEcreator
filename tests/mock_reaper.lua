@@ -1560,6 +1560,34 @@ want_tool = 1; step(4)
 end
 
 do
+-- (48) Freehand corrects: a stroke over part of the note replaces only that stretch (waiting mode and write-at-once mode)
+for _, now in ipairs({ false, true }) do
+    MPECREATOR_TEST.write_now(now)
+    W.ccs = {}
+    W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false } }
+    want_tool = 1; want_limit = false; want_smooth = 0; step(6)
+    mouse(px(100), py(60), SHIFTWIN); step()
+    for i = 1, 20 do mouse(px(100 + i * 40), py(60) - 60, SHIFTWIN); step() end          -- a high line over the note
+    mouse(px(900), py(60) - 60, 0); step(8)
+    if not now then reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8) end
+    local function vat(ppq)
+        local ev = {}
+        for _, c in ipairs(ccs_on(1)) do ev[#ev + 1] = { ppq = c.ppq, value = c.m2 | (c.m3 << 7) } end
+        return require("MPEcreator_core").value_at(ev, ppq)
+    end
+    local out1, out2 = vat(150), vat(800)
+    check(out1 > 8192 + 300, "(48) setup: the first line is high (" .. out1 .. ")")
+    mouse(px(400), py(60), SHIFTWIN); step()
+    for i = 1, 8 do mouse(px(400 + i * 20), py(60) + 60, SHIFTWIN); step() end          -- a low stretch in the middle only
+    mouse(px(560), py(60) + 60, 0); step(8)
+    check(vat(480) < 8192 - 300, "(48) " .. (now and "at once" or "waiting") .. ": the stretch drawn over is replaced (" .. vat(480) .. ")")
+    check(math.abs(vat(150) - out1) < 60 and math.abs(vat(800) - out2) < 60, "(48) the rest of the curve stays (" .. vat(150) .. " / " .. vat(800) .. ")")
+    if not now then reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8) end
+end
+MPECREATOR_TEST.write_now(true)
+end
+
+do
 -- (44) the F-key gesture: hold F5 and press the left button (no Win or Shift); without the key nothing happens
 W.ccs = {}
 W.notes = { { s = 0, e = 1500, ch = 1, pitch = 60, sel = false } }

@@ -43,6 +43,11 @@ do
     end
 end
 local ctx = reaper.ImGui_CreateContext("MPEcreator")
+local status_font = nil          -- a larger font for the red status line (made and attached once, as ReaSnap does; guarded so that no version can stop the script)
+do
+    local okf, f = pcall(reaper.ImGui_CreateFont, "sans-serif")
+    if okf and f and pcall(reaper.ImGui_Attach, ctx, f) then status_font = f end
+end
 local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false, smooth_amt = 0, keep_channels = false, hold_on = true, hold_s = 2.0, show_box = true, write_now = false, reduce = 0, glide_order = "pitch", lift_preset = 1, smooth_btn = 30, show_sel = true, snap = true, snap_r = 10,
            }   -- tool 1 Freehand, 2 Flat, 4 Points, 6 Glide   -- mod 1 = Ctrl+Alt, 2 = Win, 3 = Shift+Win, 4 = an F-key (S.fkey)
 local saved_range = tonumber(reaper.GetExtState("MPEcreator", "range")) or tonumber(reaper.GetExtState("ReaMPE", "range"))   -- (the old name as fallback)
@@ -220,6 +225,18 @@ local function time_range(take, note)
     local hi = math.min(note.e, reaper.MIDI_GetPPQPosFromProjTime(take, re))
     if hi - lo < 2 then return false end
     return lo, hi
+end
+-- Freehand corrects: when the note already has a curve and the stroke covers less than 90% of the note (from its start to its end), only the stretch
+-- drawn over is replaced. A stroke across the whole note (or on past its end, the release), or on a note without a curve, is the curve of the note.
+local function is_correction(take, note, first, last)
+    local len = math.max(1, note.e - note.s)
+    local a, b = math.max(first, note.s), math.min(last, note.e)
+    if (b - a) >= 0.9 * len then return false end
+    refresh_cache(take)
+    for _, e in ipairs(cache.ev[note.ch] or {}) do
+        if e.ppq >= note.s and e.ppq <= note.e then return true end
+    end
+    return false
 end
 -- the events a tool made for the whole note -> only the part inside the time selection changes (the rest stays as it is); nil = refused
 local function limited(take, note, events, drawn, forced, edge)
@@ -1310,7 +1327,7 @@ local function pstroke_result(take)
         out = limited(take, n, events, { math.max(first, cb.lo), math.min(last, cb.hi) }, true)
         lead = false
     else
-        out = limited(take, n, events, { first, last }, false)
+        out = limited(take, n, events, { first, last }, is_correction(take, n, first, last))          -- a correction: only the stretch drawn over is replaced, the rest of the curve stays
         lead = out == events
     end
     return n, out, lead, raw, cb and cb.lo and true or false
@@ -2783,7 +2800,8 @@ local function frame()
                 local x1, x2 = math.huge, -math.huge
                 for _, p in ipairs(stroke.pts) do x1 = math.min(x1, p.x); x2 = math.max(x2, p.x) end
                 drawn = { mapper.ppq(x1), mapper.ppq(x2) }
-                if cbox then drawn = { math.max(drawn[1], cbox.lo), math.min(drawn[2], cbox.hi) }; vforced = true end   -- only inside the box
+                if cbox then drawn = { math.max(drawn[1], cbox.lo), math.min(drawn[2], cbox.hi) } end   -- only inside the box
+                if is_correction(st.take, n, drawn[1], drawn[2]) then vforced = true end          -- a correction: only the stretch drawn over is replaced
             end
             local before = events
             events = limited(st.take, n, events, drawn, vforced)
@@ -2989,9 +3007,11 @@ local function gui()
         reaper.ImGui_TextDisabled(ctx, S.raw_state or "")
         reaper.ImGui_Text(ctx, S.lim_note or "")
         if S.status and S.status ~= "" then
+            local pushed_f = status_font and (pcall(reaper.ImGui_PushFont, ctx, status_font, 18))
             reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), 0xD03030FF)
             reaper.ImGui_TextWrapped(ctx, S.status)
             reaper.ImGui_PopStyleColor(ctx)
+            if pushed_f then reaper.ImGui_PopFont(ctx) end
         end
         reaper.ImGui_End(ctx)
     end
