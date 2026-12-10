@@ -2211,10 +2211,10 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             if l.on then reaper.JS_LICE_Line(ov.bm, ex - 160, ly + 1, ex + 60, ly + 1, 0xFFE03030, 1, "COPY", true) end
         end
         if reaper.JS_LICE_FillCircle then
-            reaper.JS_LICE_FillCircle(ov.bm, ex, ey, 7, 0xFFFFFFFF, 1, "COPY", true)
-            reaper.JS_LICE_FillCircle(ov.bm, ex, ey, 6, 0xFFE03030, 1, "COPY", true)
+            reaper.JS_LICE_FillCircle(ov.bm, ex, ey, 3.5, 0xFFFFFFFF, 1, "COPY", true)
+            reaper.JS_LICE_FillCircle(ov.bm, ex, ey, 2.5, 0xFFE03030, 1, "COPY", true)
         else
-            reaper.JS_LICE_FillRect(ov.bm, ex - 5, ey - 5, 11, 11, 0xFFE03030, 1, "COPY")
+            reaper.JS_LICE_FillRect(ov.bm, ex - 2, ey - 2, 5, 5, 0xFFE03030, 1, "COPY")
         end
     end
     if box_view then
