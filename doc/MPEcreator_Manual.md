@@ -319,3 +319,10 @@ MPEcreator is written for Linux and has only been tried there. It uses js_ReaScr
 
 
 **Every note of a glide starts at 0.** When a glide is written, each note in it (the one that glides and the one it glides to) gets a neutral pitch bend just before its note-on if the channel still holds a pitch from an earlier note. The red start spot of such a note sits on the note's own pitch.
+
+
+### Lane buttons: CC74, Pressure, Velocity, Lift
+
+MPE has more than the pitch. In the top right corner of the roll there are five small buttons that show another lane under the piano roll: **Pitch**, **CC74** (Slide), **Pressure** (Press), **Velocity** (Strike) and **Lift** (the note-off velocity). Press them with Shift+Win and a click, like the other buttons on the roll. You then draw in that lane with REAPER's own tools; MPEcreator does not draw these curves.
+
+Pitch, CC74, Pressure and Velocity use REAPER's own actions "CC: Set CC lane to ...", so they need nothing from you. REAPER has no such action for the note-off velocity, so **Lift** loads a **lane preset**. Make it once: show the Off velocity lane in the MIDI editor (right-click the lane label), then use REAPER's action "Save CC/velocity lane preset..." and give it a name. Then set the **Lift button: lane preset number** slider in the Settings tab to the position of that preset in the list (1 to 10). Loading a preset also changes the other lanes to what was saved in it.

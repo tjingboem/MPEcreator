@@ -21,6 +21,7 @@ R.GetTake = function() return TAKE end
 R.GetMediaItemTake_Item = function() return ITEM end
 R.GetItemStateChunk = function() return true, CHUNK end
 R.MIDIEditor_GetActive = function() return EDITOR end
+R.MIDIEditor_OnCommand = function(_, id) W.log[#W.log + 1] = "cmd " .. id end
 R.MIDIEditor_GetTake = function() return TAKE end
 R.ValidatePtr2 = function() return true end
 R.JS_Window_FindChildByID = function() return ROLL end
@@ -1532,6 +1533,21 @@ local mid = val_at(1, 200)
 check(mid and straight and math.abs(mid - val_at(1, 200)) < 1 and #ccs_on(1) > 10, "the S-curve is written as several bends (" .. #ccs_on(1) .. ")")
 reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
 want_tool = 1; step(8)
+end
+
+do
+-- (43) lane buttons in the top right corner of the roll: CC74, Pressure, Velocity run REAPER's own "Set CC lane" actions; Lift loads a lane preset
+W.log = {}
+local function press(x) mouse(LEFT + x, TOP + 14, SHIFTWIN); step(); mouse(LEFT + x, TOP + 14, 0); step(3) end
+for _, cfg in ipairs({ { 1, false }, { 1, true }, { 2, true }, { 4, true }, { 6, true } }) do
+    W.log = {}
+    W.notes = { { s = 0, e = 400, ch = 1, pitch = 60, sel = cfg[2] } }
+    want_tool = cfg[1]; step(6)
+    press(570); press(630); press(700); press(755)
+    local joined = table.concat(W.log, ",")
+    check(joined:find("cmd 40312") and joined:find("cmd 40368") and joined:find("cmd 40237") and joined:find("cmd 42000"), "the lane buttons run the lane actions, tool " .. cfg[1] .. (cfg[2] and " with a selected note" or "") .. " (" .. joined .. ")")
+end
+want_tool = 1; step(4)
 end
 
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))

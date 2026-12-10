@@ -43,9 +43,10 @@ do
     end
 end
 local ctx = reaper.ImGui_CreateContext("MPEcreator")
-local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false, smooth_amt = 0, keep_channels = false, hold_on = true, hold_s = 2.0, vib_step = 0.4, show_box = true, write_now = false, reduce = 0, glide_order = "pitch", smooth_btn = 30, show_sel = true, snap = true, snap_r = 10,
+local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false, smooth_amt = 0, keep_channels = false, hold_on = true, hold_s = 2.0, vib_step = 0.4, show_box = true, write_now = false, reduce = 0, glide_order = "pitch", lift_preset = 1, smooth_btn = 30, show_sel = true, snap = true, snap_r = 10,
            vib = { depth = C.VIB_DEFAULT.depth, rate = C.VIB_DEFAULT.rate, start = C.VIB_DEFAULT.start, ramp = C.VIB_DEFAULT.ramp } }   -- tool 1 Freehand, 2 Flat, 3 Vibrato, 4 Smooth   -- mod 1 = Ctrl+Alt, 2 = Win, 3 = Shift+Win
 local saved_range = tonumber(reaper.GetExtState("MPEcreator", "range")) or tonumber(reaper.GetExtState("ReaMPE", "range"))   -- (the old name as fallback)
+S.lift_preset = tonumber(reaper.GetExtState("MPEcreator", "lift_preset")) or 1
 S.show_vibrato = reaper.GetExtState("MPEcreator", "show_vibrato") == "1"          -- the Vibrato tool is hidden unless this is ticked in Settings
 do local go = reaper.GetExtState("MPEcreator", "glide_order"); if go == "pitch" or go == "sequence" then S.glide_order = go end end
 if saved_range and saved_range >= 1 and saved_range <= 96 then S.range = math.floor(saved_range) end
@@ -976,6 +977,26 @@ local function box_buttons(mapper, b, P, roll_w, waiting)
     end
     return out
 end
+-- the lane buttons in the top right corner of the roll: they show another lane under the piano roll (REAPER's own "CC: Set CC lane to ..." actions;
+-- a script cannot set the lane in any other way). Lift (the note-off velocity) has no such action: it loads a lane preset (Settings: slot number).
+local LANE_BTN = { { "lane_pitch", "Pitch", 40366, 44 }, { "lane_slide", "CC74", 40312, 44 }, { "lane_press", "Pressure", 40368, 66 },
+                   { "lane_vel", "Velocity", 40237, 64 }, { "lane_lift", "Lift", nil, 38 } }
+local function lane_buttons(roll_w)
+    local total = 0
+    for _, d in ipairs(LANE_BTN) do total = total + d[4] + 4 end
+    local x = roll_w - total - 22          -- (the scroll bar of the roll is at the far right)
+    local out = {}
+    for _, d in ipairs(LANE_BTN) do
+        out[#out + 1] = { cmd = d[1], label = d[2], x = math.floor(x), y = 4, w = d[4], h = 22, action = d[3] }
+        x = x + d[4] + 4
+    end
+    return out
+end
+local function lane_button_at(roll_w, x, y)
+    for _, bt in ipairs(lane_buttons(roll_w)) do
+        if x >= bt.x and x < bt.x + bt.w and y >= bt.y and y < bt.y + bt.h then return bt end
+    end
+end
 local function button_at(mapper, b, P, roll_w, x, y, waiting)
     for _, bt in ipairs(box_buttons(mapper, b, P, roll_w, waiting)) do
         if x >= bt.x and x < bt.x + bt.w and y >= bt.y and y < bt.y + bt.h then return bt end
@@ -1743,6 +1764,8 @@ end
 local box_view = nil
 local btn_font = nil
 local btn_was = false
+local lbtn_was = false
+local lane_req = nil          -- a lane button was pressed (handled in the next frame)
 local green_range, green_note = nil, nil          -- while an edit waits: the part of that note's curve inside this ppq range is green (editable), the rest yellow
 local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dots, hit)
     ensure_overlay(st)
@@ -1955,17 +1978,22 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             open_spot(x2, y2, 4)
         end
     end
+    if btn_font == nil then
+        btn_font = false
+        pcall(function()
+            local f = reaper.JS_LICE_CreateFont()
+            local gdi = reaper.JS_GDI_CreateFont(15, 600, 0, false, false, false, "Arial")
+            reaper.JS_LICE_SetFontFromGDI(f, gdi, "")
+            reaper.JS_LICE_SetFontColor(f, 0xFFFFFFFF)
+            btn_font = f
+        end)
+    end
+    for _, bt in ipairs(lane_buttons(st.w)) do          -- the lane buttons (always there)
+        reaper.JS_LICE_FillRect(ov.bm, bt.x, bt.y, bt.w, bt.h, 0xFF8C8C8C, 1, "COPY")
+        reaper.JS_LICE_FillRect(ov.bm, bt.x + 1, bt.y + 1, bt.w - 2, bt.h - 2, 0xFF2B2B2B, 1, "COPY")
+        if btn_font then pcall(reaper.JS_LICE_DrawText, ov.bm, btn_font, bt.label, #bt.label, bt.x + 5, bt.y + 3, bt.x + bt.w, bt.y + bt.h) end
+    end
     if box_view then
-        if btn_font == nil then
-            btn_font = false
-            pcall(function()
-                local f = reaper.JS_LICE_CreateFont()
-                local gdi = reaper.JS_GDI_CreateFont(15, 600, 0, false, false, false, "Arial")
-                reaper.JS_LICE_SetFontFromGDI(f, gdi, "")
-                reaper.JS_LICE_SetFontColor(f, 0xFFFFFFFF)
-                btn_font = f
-            end)
-        end
         for _, bt in ipairs(box_buttons(mapper, box_view.b, box_view.P, st.w, box_view.waiting)) do
             reaper.JS_LICE_FillRect(ov.bm, bt.x, bt.y, bt.w, bt.h, 0xFFFFFFFF, 1, "COPY")
             reaper.JS_LICE_FillRect(ov.bm, bt.x + 1, bt.y + 1, bt.w - 2, bt.h - 2, bt.cmd == "apply_box" and 0xFF2E7D32 or bt.cmd == "cancel_box" and 0xFF8E2B2B or 0xFF333333, 1, "COPY")
@@ -2301,6 +2329,17 @@ local function frame()
             end
         end
     end
+    if lane_req then
+        local lb = lane_req
+        lane_req = nil
+        local ed = reaper.MIDIEditor_GetActive and reaper.MIDIEditor_GetActive()
+        if not ed then S.status = "lane: no active MIDI editor"
+        elseif lb.action then reaper.MIDIEditor_OnCommand(ed, lb.action); S.status = "lane: " .. lb.label
+        else
+            reaper.MIDIEditor_OnCommand(ed, 41999 + math.max(1, math.min(10, S.lift_preset or 1)))          -- "Load CC/velocity lane preset N"
+            S.status = "lane: Lift (lane preset " .. (S.lift_preset or 1) .. ")"
+        end
+    end
     if assign_req then
         assign_req = false
         if stroke then
@@ -2329,8 +2368,11 @@ local function frame()
     end
     if pstroke and not stroke and not pstroke.exact and pstroke.amt ~= S.smooth_amt then pstroke_trial(st.take) end        -- the Smoothing slider moved
     local btn = cur_box and gesture and not stroke and inside and not S.bypass and button_at(mapper, cur_box, pend, st.w, rx, ry, pstroke ~= nil or (active and active.reduced and S.tool == 4) or (glide and glide.written) or false) or nil
+    local lbtn = gesture and not stroke and inside and not S.bypass and lane_button_at(st.w, rx, ry) or nil
     local btn_cmd = nil
     if btn and not btn_was then btn_cmd = btn.cmd end
+    if lbtn and not lbtn_was then lane_req = lbtn end
+    lbtn_was = lbtn ~= nil
     btn_was = btn ~= nil
     local cmd = reaper.GetExtState("MPEcreator", "cmd")
     if cmd == "" and btn_cmd then cmd = btn_cmd end
@@ -2358,7 +2400,7 @@ local function frame()
             S.status = "unknown command: " .. cmd
         end
     end
-    local bh = cur_box and S.tool ~= 6 and gesture and not stroke and inside and not btn and box_hit(mapper, cur_box, rx, ry) or nil          -- (no box in Glide mode)
+    local bh = cur_box and S.tool ~= 6 and gesture and not stroke and inside and not btn and not lbtn and box_hit(mapper, cur_box, rx, ry) or nil          -- (no box in Glide mode)
     if S.bypass and bh and not (bh.kind == "edge" and not bh.line) then bh = nil end          -- Ctrl: only the edge handles (they move the box alone)
 
     local preview = nil
@@ -2403,8 +2445,8 @@ local function frame()
                 S.status = string.format("box of note %d (pitch %d, channel %d): drag an edge", nb.idx, nb.pitch, cur_box.ch + 1)
             end
         end
-    elseif btn then
-        -- a press on one of the buttons above the box: handled above, no stroke
+    elseif btn or lbtn then
+        -- a press on one of the buttons on the roll: handled above, no stroke
     elseif gesture and not stroke and inside and S.tool == 6 then
         stroke = glide_press(st, mapper, rx, ry)
     elseif gesture and not stroke and inside and S.tool == 4 then
@@ -2907,6 +2949,8 @@ local function gui()
                 reaper.ImGui_Text(ctx, "What is shown")
                 local _, sh = reaper.ImGui_Checkbox(ctx, "Show all curves (faint)", S.show); S.show = sh
                 local _, ss = reaper.ImGui_Checkbox(ctx, "Yellow line for the selected notes", S.show_sel); S.show_sel = ss
+                local _, lp = reaper.ImGui_SliderInt(ctx, "Lift button: lane preset number", S.lift_preset, 1, 10)
+                if lp ~= S.lift_preset then S.lift_preset = lp; reaper.SetExtState("MPEcreator", "lift_preset", tostring(lp), true) end
                 local _, sv = reaper.ImGui_Checkbox(ctx, "Show the Vibrato tool", S.show_vibrato)
                 if sv ~= S.show_vibrato then S.show_vibrato = sv; reaper.SetExtState("MPEcreator", "show_vibrato", sv and "1" or "0", true) end
                 if reaper.ImGui_Button(ctx, "Clear curve") then written = nil end

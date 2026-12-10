@@ -1,0 +1,227 @@
+42465	Set pitchwheel lane semitone range
+42469	Edit: Insert CC event at edit cursor in current lane
+43449	Save default CC lanes (and disable auto-save default CC lanes)
+43450	Auto-save default CC lanes on window close
+53924	SWS/FNG: Cycle through CC lanes
+53925	SWS/FNG: Cycle through CC lanes (keep lane heights constant)
+53926	SWS/FNG: Show only used CC lanes
+53927	SWS/FNG: Hide unused CC lanes
+53928	SWS/FNG: Show only top CC lane
+54215	SWS/BR: Insert CC event at edit cursor in lane under mouse cursor
+54216	SWS/BR: Show only used CC lanes (detect 14-bit)
+54217	SWS/BR: Show only used CC lanes with selected events (detect 14-bit)
+54218	SWS/BR: Create CC lane and make it last clicked
+54219	SWS/BR: Move last clicked CC lane up
+54220	SWS/BR: Move last clicked CC lane up (keep lane height constant)
+54221	SWS/BR: Move last clicked CC lane down
+54222	SWS/BR: Move last clicked CC lane down (keep lane height constant)
+54232	SWS/BR: Set all CC lanes' height to 0 pixel
+54233	SWS/BR: Set all CC lanes' height to 010 pixel
+54234	SWS/BR: Set all CC lanes' height to 020 pixel
+54235	SWS/BR: Set all CC lanes' height to 030 pixel
+54236	SWS/BR: Set all CC lanes' height to 040 pixel
+54237	SWS/BR: Set all CC lanes' height to 050 pixel
+54238	SWS/BR: Set all CC lanes' height to 060 pixel
+54239	SWS/BR: Set all CC lanes' height to 070 pixel
+54240	SWS/BR: Set all CC lanes' height to 080 pixel
+54241	SWS/BR: Set all CC lanes' height to 090 pixel
+54242	SWS/BR: Set all CC lanes' height to 100 pixel
+54243	SWS/BR: Set all CC lanes' height to 110 pixel
+54244	SWS/BR: Set all CC lanes' height to 120 pixel
+54245	SWS/BR: Set all CC lanes' height to 130 pixel
+54246	SWS/BR: Set all CC lanes' height to 140 pixel
+54247	SWS/BR: Set all CC lanes' height to 150 pixel
+54248	SWS/BR: Set all CC lanes' height to 160 pixel
+54249	SWS/BR: Set all CC lanes' height to 170 pixel
+54250	SWS/BR: Set all CC lanes' height to 180 pixel
+54251	SWS/BR: Set all CC lanes' height to 190 pixel
+54252	SWS/BR: Set all CC lanes' height to 200 pixel
+54253	SWS/BR: Increase all CC lanes' height by 001 pixel
+54254	SWS/BR: Increase all CC lanes' height by 002 pixel
+54255	SWS/BR: Increase all CC lanes' height by 003 pixel
+54256	SWS/BR: Increase all CC lanes' height by 004 pixel
+54257	SWS/BR: Increase all CC lanes' height by 005 pixel
+54258	SWS/BR: Increase all CC lanes' height by 010 pixel
+54259	SWS/BR: Increase all CC lanes' height by 020 pixel
+54260	SWS/BR: Increase all CC lanes' height by 030 pixel
+54261	SWS/BR: Increase all CC lanes' height by 040 pixel
+54262	SWS/BR: Increase all CC lanes' height by 050 pixel
+54263	SWS/BR: Increase all CC lanes' height by 100 pixel
+54264	SWS/BR: Decrease all CC lanes' height by 001 pixel
+54265	SWS/BR: Decrease all CC lanes' height by 002 pixel
+54266	SWS/BR: Decrease all CC lanes' height by 003 pixel
+54267	SWS/BR: Decrease all CC lanes' height by 004 pixel
+54268	SWS/BR: Decrease all CC lanes' height by 005 pixel
+54269	SWS/BR: Decrease all CC lanes' height by 010 pixel
+54270	SWS/BR: Decrease all CC lanes' height by 020 pixel
+54271	SWS/BR: Decrease all CC lanes' height by 030 pixel
+54272	SWS/BR: Decrease all CC lanes' height by 040 pixel
+54273	SWS/BR: Decrease all CC lanes' height by 050 pixel
+54274	SWS/BR: Decrease all CC lanes' height by 100 pixel
+54275	SWS/BR: Hide last clicked CC lane
+54276	SWS/BR: Hide all CC lanes except last clicked lane
+54277	SWS/BR: Toggle hide all CC lanes except last clicked lane
+54278	SWS/BR: Toggle hide all CC lanes except last clicked lane (set lane height to 50 pixel)
+54279	SWS/BR: Toggle hide all CC lanes except last clicked lane (set lane height to 100 pixel)
+54280	SWS/BR: Toggle hide all CC lanes except last clicked lane (set lane height to 150 pixel)
+54281	SWS/BR: Toggle hide all CC lanes except last clicked lane (set lane height to 200 pixel)
+54282	SWS/BR: Toggle hide all CC lanes except last clicked lane (set lane height to 250 pixel)
+54283	SWS/BR: Toggle hide all CC lanes except last clicked lane (set lane height to 300 pixel)
+54284	SWS/BR: Toggle hide all CC lanes except last clicked lane (set lane height to 350 pixel)
+54285	SWS/BR: Toggle hide all CC lanes except last clicked lane (set lane height to 400 pixel)
+54286	SWS/BR: Toggle hide all CC lanes except last clicked lane (set lane height to 450 pixel)
+54287	SWS/BR: Toggle hide all CC lanes except last clicked lane (set lane height to 500 pixel)
+54288	SWS/BR: Hide CC lane under mouse cursor
+54289	SWS/BR: Hide all CC lanes except lane under mouse cursor
+54290	SWS/BR: Toggle hide all CC lanes except lane under mouse cursor
+54291	SWS/BR: Toggle hide all CC lanes except lane under mouse cursor (set lane height to 50 pixel)
+54292	SWS/BR: Toggle hide all CC lanes except lane under mouse cursor (set lane height to 100 pixel)
+54293	SWS/BR: Toggle hide all CC lanes except lane under mouse cursor (set lane height to 150 pixel)
+54294	SWS/BR: Toggle hide all CC lanes except lane under mouse cursor (set lane height to 200 pixel)
+54295	SWS/BR: Toggle hide all CC lanes except lane under mouse cursor (set lane height to 250 pixel)
+54296	SWS/BR: Toggle hide all CC lanes except lane under mouse cursor (set lane height to 300 pixel)
+54297	SWS/BR: Toggle hide all CC lanes except lane under mouse cursor (set lane height to 350 pixel)
+54298	SWS/BR: Toggle hide all CC lanes except lane under mouse cursor (set lane height to 400 pixel)
+54299	SWS/BR: Toggle hide all CC lanes except lane under mouse cursor (set lane height to 450 pixel)
+54300	SWS/BR: Toggle hide all CC lanes except lane under mouse cursor (set lane height to 500 pixel)
+54305	SWS/BR: Convert selected points in selected envelope to CC events in last clicked CC lane
+54306	SWS/BR: Convert selected points in selected envelope to CC events in last clicked CC lane (clear existing events)
+54307	SWS/BR: Convert selected points in selected envelope to CC events in CC lane at mouse cursor
+54308	SWS/BR: Convert selected points in selected envelope to CC events in CC lane at mouse cursor (clear existing events)
+54309	SWS/BR: Convert selected envelope's curve in time selection to CC events in last clicked CC lane
+54310	SWS/BR: Convert selected envelope's curve in time selection to CC events in last clicked CC lane (clear existing events)
+54311	SWS/BR: Convert selected envelope's curve in time selection to CC events in CC lane at mouse cursor
+54312	SWS/BR: Convert selected envelope's curve in time selection to CC events in CC lane at mouse cursor (clear existing events)
+54313	SWS/BR: Copy selected CC events in active item to last clicked lane
+54314	SWS/BR: Copy selected CC events in active item to lane under mouse cursor
+54315	SWS/BR: Delete all events in last clicked lane
+54316	SWS/BR: Delete selected events in last clicked lane
+54381	SWS/BR: Save selected events in last clicked CC lane, slot 01
+54382	SWS/BR: Save selected events in last clicked CC lane, slot 02
+54383	SWS/BR: Save selected events in last clicked CC lane, slot 03
+54384	SWS/BR: Save selected events in last clicked CC lane, slot 04
+54385	SWS/BR: Save selected events in last clicked CC lane, slot 05
+54386	SWS/BR: Save selected events in last clicked CC lane, slot 06
+54387	SWS/BR: Save selected events in last clicked CC lane, slot 07
+54388	SWS/BR: Save selected events in last clicked CC lane, slot 08
+54389	SWS/BR: Save selected events in last clicked CC lane, slot 09
+54390	SWS/BR: Save selected events in last clicked CC lane, slot 10
+54391	SWS/BR: Save selected events in last clicked CC lane, slot 11
+54392	SWS/BR: Save selected events in last clicked CC lane, slot 12
+54393	SWS/BR: Save selected events in last clicked CC lane, slot 13
+54394	SWS/BR: Save selected events in last clicked CC lane, slot 14
+54395	SWS/BR: Save selected events in last clicked CC lane, slot 15
+54396	SWS/BR: Save selected events in last clicked CC lane, slot 16
+54397	SWS/BR: Save selected events in CC lane under mouse cursor, slot 01
+54398	SWS/BR: Save selected events in CC lane under mouse cursor, slot 02
+54399	SWS/BR: Save selected events in CC lane under mouse cursor, slot 03
+54400	SWS/BR: Save selected events in CC lane under mouse cursor, slot 04
+54401	SWS/BR: Save selected events in CC lane under mouse cursor, slot 05
+54402	SWS/BR: Save selected events in CC lane under mouse cursor, slot 06
+54403	SWS/BR: Save selected events in CC lane under mouse cursor, slot 07
+54404	SWS/BR: Save selected events in CC lane under mouse cursor, slot 08
+54405	SWS/BR: Save selected events in CC lane under mouse cursor, slot 09
+54406	SWS/BR: Save selected events in CC lane under mouse cursor, slot 10
+54407	SWS/BR: Save selected events in CC lane under mouse cursor, slot 11
+54408	SWS/BR: Save selected events in CC lane under mouse cursor, slot 12
+54409	SWS/BR: Save selected events in CC lane under mouse cursor, slot 13
+54410	SWS/BR: Save selected events in CC lane under mouse cursor, slot 14
+54411	SWS/BR: Save selected events in CC lane under mouse cursor, slot 15
+54412	SWS/BR: Save selected events in CC lane under mouse cursor, slot 16
+54413	SWS/BR: Restore events to last clicked CC lane, slot 01
+54414	SWS/BR: Restore events to last clicked CC lane, slot 02
+54415	SWS/BR: Restore events to last clicked CC lane, slot 03
+54416	SWS/BR: Restore events to last clicked CC lane, slot 04
+54417	SWS/BR: Restore events to last clicked CC lane, slot 05
+54418	SWS/BR: Restore events to last clicked CC lane, slot 06
+54419	SWS/BR: Restore events to last clicked CC lane, slot 07
+54420	SWS/BR: Restore events to last clicked CC lane, slot 08
+54421	SWS/BR: Restore events to last clicked CC lane, slot 09
+54422	SWS/BR: Restore events to last clicked CC lane, slot 10
+54423	SWS/BR: Restore events to last clicked CC lane, slot 11
+54424	SWS/BR: Restore events to last clicked CC lane, slot 12
+54425	SWS/BR: Restore events to last clicked CC lane, slot 13
+54426	SWS/BR: Restore events to last clicked CC lane, slot 14
+54427	SWS/BR: Restore events to last clicked CC lane, slot 15
+54428	SWS/BR: Restore events to last clicked CC lane, slot 16
+54429	SWS/BR: Restore events to CC lane under mouse cursor, slot 01
+54430	SWS/BR: Restore events to CC lane under mouse cursor, slot 02
+54431	SWS/BR: Restore events to CC lane under mouse cursor, slot 03
+54432	SWS/BR: Restore events to CC lane under mouse cursor, slot 04
+54433	SWS/BR: Restore events to CC lane under mouse cursor, slot 05
+54434	SWS/BR: Restore events to CC lane under mouse cursor, slot 06
+54435	SWS/BR: Restore events to CC lane under mouse cursor, slot 07
+54436	SWS/BR: Restore events to CC lane under mouse cursor, slot 08
+54437	SWS/BR: Restore events to CC lane under mouse cursor, slot 09
+54438	SWS/BR: Restore events to CC lane under mouse cursor, slot 10
+54439	SWS/BR: Restore events to CC lane under mouse cursor, slot 11
+54440	SWS/BR: Restore events to CC lane under mouse cursor, slot 12
+54441	SWS/BR: Restore events to CC lane under mouse cursor, slot 13
+54442	SWS/BR: Restore events to CC lane under mouse cursor, slot 14
+54443	SWS/BR: Restore events to CC lane under mouse cursor, slot 15
+54444	SWS/BR: Restore events to CC lane under mouse cursor, slot 16
+54445	SWS/BR: Restore events to all visible CC lanes, slot 01
+54446	SWS/BR: Restore events to all visible CC lanes, slot 02
+54447	SWS/BR: Restore events to all visible CC lanes, slot 03
+54448	SWS/BR: Restore events to all visible CC lanes, slot 04
+54449	SWS/BR: Restore events to all visible CC lanes, slot 05
+54450	SWS/BR: Restore events to all visible CC lanes, slot 06
+54451	SWS/BR: Restore events to all visible CC lanes, slot 07
+54452	SWS/BR: Restore events to all visible CC lanes, slot 08
+54453	SWS/BR: Restore events to all visible CC lanes, slot 09
+54454	SWS/BR: Restore events to all visible CC lanes, slot 10
+54455	SWS/BR: Restore events to all visible CC lanes, slot 11
+54456	SWS/BR: Restore events to all visible CC lanes, slot 12
+54457	SWS/BR: Restore events to all visible CC lanes, slot 13
+54458	SWS/BR: Restore events to all visible CC lanes, slot 14
+54459	SWS/BR: Restore events to all visible CC lanes, slot 15
+54460	SWS/BR: Restore events to all visible CC lanes, slot 16
+55176	SWS/S&M: Hide all CC lanes
+55177	SWS/S&M: Create CC lane
+55538	SWS/S&M: Restore displayed CC lanes, slot 1
+55539	SWS/S&M: Restore displayed CC lanes, slot 2
+55540	SWS/S&M: Restore displayed CC lanes, slot 3
+55541	SWS/S&M: Restore displayed CC lanes, slot 4
+55542	SWS/S&M: Restore displayed CC lanes, slot 5
+55543	SWS/S&M: Restore displayed CC lanes, slot 6
+55544	SWS/S&M: Restore displayed CC lanes, slot 7
+55545	SWS/S&M: Restore displayed CC lanes, slot 8
+55546	SWS/S&M: Save displayed CC lanes, slot 1
+55547	SWS/S&M: Save displayed CC lanes, slot 2
+55548	SWS/S&M: Save displayed CC lanes, slot 3
+55549	SWS/S&M: Save displayed CC lanes, slot 4
+55550	SWS/S&M: Save displayed CC lanes, slot 5
+55551	SWS/S&M: Save displayed CC lanes, slot 6
+55552	SWS/S&M: Save displayed CC lanes, slot 7
+55553	SWS/S&M: Save displayed CC lanes, slot 8
+55840	zaibuyidao: Set default MIDI note velocity...
+55849	Script: mrtnz_MVelocity.lua
+55861	Script: zaibuyidao_Set CC Lane.lua
+55935	Script: kawa_MIDI_VelocityInterPolation_Liner.lua
+56914	Script: zaibuyidao_Strum Velocity Decrement.lua
+56920	Script: zaibuyidao_Slide Out.lua
+56921	Script: zaibuyidao_Slide Out with Bezier.lua
+56922	Script: zaibuyidao_Slide In.lua
+56923	Script: zaibuyidao_Slide In with Bezier.lua
+56924	Script: zaibuyidao_Slide -10.lua
+56926	Script: zaibuyidao_Slide -01.lua
+56928	Script: zaibuyidao_Slide +10.lua
+56930	Script: zaibuyidao_Slide +01.lua
+56933	Script: zaibuyidao_Set Velocity.lua
+56935	Script: zaibuyidao_Set Velocity (Percentages).lua
+56936	Script: zaibuyidao_Set Off Velocity.lua
+56965	Script: zaibuyidao_Scale Velocity.lua
+56966	Script: zaibuyidao_Scale Velocity (Multitrack).lua
+56967	Script: zaibuyidao_Scale Velocity (Fast).lua
+56973	Script: zaibuyidao_Random Velocity.lua
+56975	Script: zaibuyidao_Random Velocity - GUI.lua
+56976	Script: zaibuyidao_Random Velocity (Limit Range).lua
+56977	Script: zaibuyidao_Random Velocity (Customize).lua
+57001	Script: zaibuyidao_Note Off Velocity -10.lua
+57002	Script: zaibuyidao_Note Off Velocity -01.lua
+57003	Script: zaibuyidao_Note Off Velocity +10.lua
+57004	Script: zaibuyidao_Note Off Velocity +01.lua
+57066	Script: zaibuyidao_Humanize Velocity.lua
+57067	Script: zaibuyidao_Humanize Velocity (Customize).lua
+LaneActions: 1824 actions in the section, 431 shown
+
