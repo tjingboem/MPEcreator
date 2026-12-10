@@ -68,7 +68,7 @@ Glide! button (`glide_req`): sets every item `touched` with `gv = tv`, one `glid
 10 Dec: `S.glide_order` ("pitch" default / "sequence", ExtState glide_order): `glide_notes` keeps `sel_seq`, the selection order across frames; pitch mode sorts notes that start within `min_ticks` by pitch. Red line thinner (2 px), one white chevron, start spot radius 2.
 Glide bend: item field `bd` (bend units, largest at u = 2/3 = GLIDE_U); `glide_value`, `glide_events` (16 samples when bd ~= 0); the arrow is the handle (`glide_press` kind "bend", click resets). Mock test (40).
 Glide ignores the release time: `glide_trial` sets S.hold_on false while writing (jump right after the last event); `assign_channels` occupancy = max(note end, start of the next note in glide order) + 2.
-Vibrato tool hidden unless S.show_vibrato (ExtState show_vibrato, Settings tick); the code stays.
+11 Dec: the Vibrato tool is REMOVED (his decision: vibrato from the instrument's LFO, envelopes, REAPER's LFO, or imported from ReaCat). Gone: tool 3 and its UI, vib_* functions, the vibrato functions of the core and their tests. Take records of kind "vib" from older versions are still read and written back untouched; tool number 3 stays unused.
 Glide writes no jump back to neutral: S.glide_writing (set in glide_trial) makes write_curve skip `jump`.
 Glide: `leaked_start(ev, s)`; `glide_trial` resets (8192 at s-1) the channel of every note A and B of the items when a pitch has leaked in; `glide_item` reads sv = 8192 for such a note. Mock test (41).
 A click on the glide arrow now removes the glide (sv = gv = 8192, bd = 0, written flat) instead of straightening it.

@@ -102,7 +102,6 @@ local want_tool, want_mod = 1, 3
 R.ImGui_RadioButton = function(_, label, on)
     if label == "Freehand" and want_tool == 1 and not on then return true end
     if label == "Reset to Flat" and want_tool == 2 and not on then return true end
-    if label == "Vibrato" and want_tool == 3 and not on then return true end
     if label == "Points" and want_tool == 4 and not on then return true end
     if label == "Glide" and want_tool == 6 and not on then return true end
     return false
@@ -134,7 +133,6 @@ local function ccs_on(ch) local o = {} for _, c in ipairs(W.ccs) do if c.msg == 
 
 -- a note: pitch 60, 0..960 ticks, channel 1 (index 0)
 W.notes = { { s = 0, e = 960, ch = 0, pitch = 60, sel = false }, { s = 1000, e = 1500, ch = 0, pitch = 64, sel = false } }
-MPECREATOR_TEST.show_vibrato(true)
 step(2)
 
 -- FREEHAND: tool 1, press on the note, draw a ramp up, release
@@ -160,16 +158,6 @@ local c2 = ccs_on(1)
 local flat = true
 for _, c in ipairs(c2) do if c.ppq < 960 and (c.m2 | (c.m3 << 7)) ~= 8192 then flat = false end end
 check(flat or #c2 == 0, "reset leaves no bent events")
-
--- VIBRATO
-want_tool = 3; step()
-mouse(px(300), py(60), SHIFTWIN); step()
-mouse(px(300), py(60) - 20, SHIFTWIN); step()      -- up: depth
-mouse(px(300), py(60) - 20, 0); step()
-local c3 = ccs_on(1)
-local lo, hi = 16383, 0
-for _, c in ipairs(c3) do local v = c.m2 | (c.m3 << 7); lo = math.min(lo, v); hi = math.max(hi, v) end
-check(#c3 > 20 and hi > 8192 + 50 and lo < 8192 - 50, "vibrato swings both ways (" .. #c3 .. " events, " .. lo .. ".." .. hi .. ")")
 
 -- SMOOTH (a clean note)
 W.ccs = {}
@@ -648,12 +636,14 @@ for _, c in ipairs(W.ccs) do c.ppq = c.ppq + 2000 end
 step(10)
 check(MPECREATOR_TEST.written() == nil, "after the note and its bends are moved the old yellow line is gone")
 
--- (15) Vibrato: Shift+Alt+Win click makes the vibrato weaker over the whole note (Alt = the opposite)
+-- (15) Reset to Flat also works with Alt held (Alt = the opposite in the tools that have one)
 W.ccs = {}
 W.notes = { { s = 0, e = 1500, ch = 1, pitch = 60, sel = false } }
-want_tool = 3; step()
+want_tool = 1; step()
 local ALT = 16
-mouse(px(100), py(60), SHIFTWIN); step(); mouse(px(100), py(60), 0); step()
+mouse(px(100), py(60), SHIFTWIN); step()
+for i = 1, 10 do mouse(px(100 + i * 100), py(60) - i * 3, SHIFTWIN); step() end
+mouse(px(1100), py(60) - 30, 0); step()
 local function amp_all(a, b)
     local mn, mx = math.huge, -math.huge
     for _, c in ipairs(ccs_on(1)) do
@@ -661,50 +651,11 @@ local function amp_all(a, b)
     end
     return mx - mn
 end
-local w0 = amp_all(400, 1100)
-mouse(px(100), py(60), SHIFTWIN | ALT); step(); mouse(px(100), py(60), 0); step()
-local w1 = amp_all(400, 1100)
-check(w0 > 40 and w1 < w0 * 0.85, "Alt-click makes the vibrato weaker over the whole note (" .. w0 .. " -> " .. w1 .. ")")
+check(amp_all(400, 1100) > 40, "a curve is drawn")
 want_tool = 2; step()
 mouse(px(100), py(60), SHIFTWIN | ALT); step(); mouse(px(100), py(60), 0); step()
 check(amp_all(400, 1100) < 3, "Reset to Flat also works with Alt held")
-
--- (16) Vibrato: Shift+Ctrl+Win selects a stretch (nothing is written); a drawn line is the depth envelope; a click is flat at the Depth
-W.ccs = {}
-W.notes = { { s = 0, e = 1500, ch = 1, pitch = 60, sel = false } }
-want_tool = 3; step()
-local CTRL = 4
-local function amp_in(a, b)
-    local mn, mx = math.huge, -math.huge
-    for _, c in ipairs(ccs_on(1)) do
-        if c.ppq >= a and c.ppq <= b then local v = c.m2 | (c.m3 << 7); mn = math.min(mn, v); mx = math.max(mx, v) end
-    end
-    return mx - mn
-end
-mouse(px(300), py(60), SHIFTWIN | CTRL); step()
-for i = 1, 9 do mouse(px(300 + i * 100), py(60), SHIFTWIN | CTRL); step() end
-mouse(px(1200), py(60), 0); step()
-check(#ccs_on(1) == 0, "selecting a stretch writes nothing")
-mouse(px(100), py(60), SHIFTWIN); step(); mouse(px(100), py(60), 0); step()           -- a click: flat vibrato, only inside the selection (ticks 300-1200)
-check(amp_in(400, 1100) > 80 and amp_in(0, 250) < 3 and amp_in(1300, 1500) < 3, "a click with a selection makes vibrato only inside it (" .. amp_in(400, 1100) .. ", outside " .. amp_in(0, 250) .. "/" .. amp_in(1300, 1500) .. ")")
--- Alt click: weaker inside the selection only
-local before_in = amp_in(400, 1100)
-mouse(px(100), py(60), SHIFTWIN | 16); step(); mouse(px(100), py(60), 0); step()
-check(amp_in(400, 1100) < before_in * 0.85, "Alt-click makes the selected vibrato weaker (" .. before_in .. " -> " .. amp_in(400, 1100) .. ")")
--- a click with Ctrl and no drag clears the selection: the next click is a whole-note vibrato
-mouse(px(100), py(60), SHIFTWIN | CTRL); step(); mouse(px(100), py(60), 0); step()
-W.ccs = {}
-mouse(px(100), py(60), SHIFTWIN); step(); mouse(px(100), py(60), 0); step()
-check(amp_in(0, 250) > 40 and amp_in(1300, 1480) > 40, "after clearing the selection a click covers the whole note")
--- draw the envelope: a line 24 px (2 rows = 200 cents) above the note's pitch line from tick 400 to 1000, no selection
-W.ccs = {}
-mouse(px(400), py(60), SHIFTWIN); step()                                  -- the press is on the note, then the line goes up
-mouse(px(400), py(60) - 24, SHIFTWIN); step()
-for i = 1, 6 do mouse(px(400 + i * 100), py(60) - 24, SHIFTWIN); step() end
-mouse(px(1000), py(60) - 24, 0); step()
-local per_cent = 8192 / 48 / 100
-check(amp_in(500, 900) / 2 > 150 * per_cent and amp_in(500, 900) / 2 < 250 * per_cent, "the drawn height sets the depth (" .. amp_in(500, 900) / 2 .. " vs " .. 200 * per_cent .. ")")
-check(amp_in(0, 300) < 3 and amp_in(1100, 1500) < 3, "nothing outside the drawn line")
+want_tool = 1; step()
 
 -- (17) the box of the selected note: default box, scaling its edges, Win+Alt click shows/hides it
 W.ccs = {}

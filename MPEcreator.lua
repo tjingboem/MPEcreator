@@ -43,11 +43,10 @@ do
     end
 end
 local ctx = reaper.ImGui_CreateContext("MPEcreator")
-local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false, smooth_amt = 0, keep_channels = false, hold_on = true, hold_s = 2.0, vib_step = 0.4, show_box = true, write_now = false, reduce = 0, glide_order = "pitch", lift_preset = 1, smooth_btn = 30, show_sel = true, snap = true, snap_r = 10,
-           vib = { depth = C.VIB_DEFAULT.depth, rate = C.VIB_DEFAULT.rate, start = C.VIB_DEFAULT.start, ramp = C.VIB_DEFAULT.ramp } }   -- tool 1 Freehand, 2 Flat, 3 Vibrato, 4 Smooth   -- mod 1 = Ctrl+Alt, 2 = Win, 3 = Shift+Win
+local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false, smooth_amt = 0, keep_channels = false, hold_on = true, hold_s = 2.0, show_box = true, write_now = false, reduce = 0, glide_order = "pitch", lift_preset = 1, smooth_btn = 30, show_sel = true, snap = true, snap_r = 10,
+           }   -- tool 1 Freehand, 2 Flat, 4 Points, 6 Glide   -- mod 1 = Ctrl+Alt, 2 = Win, 3 = Shift+Win
 local saved_range = tonumber(reaper.GetExtState("MPEcreator", "range")) or tonumber(reaper.GetExtState("ReaMPE", "range"))   -- (the old name as fallback)
 S.lift_preset = tonumber(reaper.GetExtState("MPEcreator", "lift_preset")) or 1
-S.show_vibrato = reaper.GetExtState("MPEcreator", "show_vibrato") == "1"          -- the Vibrato tool is hidden unless this is ticked in Settings
 do local go = reaper.GetExtState("MPEcreator", "glide_order"); if go == "pitch" or go == "sequence" then S.glide_order = go end end
 if saved_range and saved_range >= 1 and saved_range <= 96 then S.range = math.floor(saved_range) end
 local ov = { bm = nil, roll = nil, w = 0, h = 0 }
@@ -225,7 +224,7 @@ local function limited(take, note, events, drawn, forced, edge)
     local nn = { s = note.s, e = math.max(note.e, tail and tail + 1 or 0), ch = note.ch, pitch = note.pitch }
     local lo, hi
     if S.bypass or forced then
-        -- Ctrl held (Shift+Ctrl+Win), or a range given by the tool (the Vibrato selection): only that stretch is replaced; no time selection needed.
+        -- Ctrl held (Shift+Ctrl+Win), or a range given by the tool (the box): only that stretch is replaced; no time selection needed.
         -- Tools without a drawn stretch (handles) edit the whole note.
         if not drawn then S.lim_note = "Ctrl held: whole note"; return events end
         lo, hi = math.max(lead_floor(note), drawn[1]), math.min(nn.e, drawn[2])          -- may reach before the note start (a lead-in)
@@ -312,7 +311,7 @@ local function find_leadin(take, note, ch)
 end
 
 -- ---------- bulk editing of the take's MIDI ----------
--- Single calls (MIDI_InsertCC / MIDI_DeleteCC) cost milliseconds each in a take with thousands of events; a vibrato of 2800 bends took 30 s.
+-- Single calls (MIDI_InsertCC / MIDI_DeleteCC) cost milliseconds each in a take with thousands of events; a curve of 2800 bends took 30 s.
 -- So the take's whole event stream is read once, changed in Lua and written back once (checked afterwards; restored if the counts differ).
 local function read_stream(take)
     if not reaper.MIDI_GetAllEvts or not reaper.MIDI_SetAllEvts then return nil end
@@ -755,24 +754,12 @@ local function conv_for(take)
              time_to_ppq = function(t) return reaper.MIDI_GetPPQPosFromProjTime(take, t) end }
 end
 
--- Vibrato stronger / weaker over a stretch of the note (Shift+Ctrl+Win drag; with Alt: weaker): the events for the stretch, to be blended in by limited()
-local function vib_scale_events(take, note, range, mode)
-    refresh_cache(take)
-    C.RANGE = S.range
-    return C.vibrato_scale(cache.ev[note.ch] or {}, range[1], range[2], mode, S.vib, conv_for(take), S.vib_step)
-end
-
 -- ---------- the box of the selected note ----------
 -- A white box shows the stretch of the selected note's curve that the tools work on: by default from the note start to the end of its release
 -- tail, as high as the curve's highest amplitude around the note's pitch line (at least two rows). Drag an edge to scale what is inside (left/right:
--- time, top/bottom: amplitude). Shift+Ctrl+Win drag in the Vibrato tool makes the box smaller (only that stretch); a click gives the default back.
+-- time, top/bottom: amplitude). Shift+Ctrl+Win drag makes the box smaller (only that stretch); a click gives the default back.
 local boxes = {}          -- per note: the box the user made: { lo, hi, A }
 local function bkey(take, note) return tostring(take) .. ":" .. note.s .. ":" .. note.pitch end
-local function vib_target(take, note)
-    local b = boxes[bkey(take, note)]
-    if b and b.lo then return { b.lo, b.hi }, true end
-    return { note.s, math.max(note.s, math.ceil(note.e) - 1) }, false
-end
 -- how far a curve of this note may reach: two ticks before the next note on its channel
 local function chan_limit(note)
     local lim = math.huge
@@ -1107,23 +1094,7 @@ local function box_hit(mapper, b, x, y)
     if ex or ey then return { kind = "edge", x = ex, y = ey, line = ey and not on_handle or nil, u2 = u2, g = g } end
 end
 
--- the line drawn with the mouse -> the depth envelope: height above or below the note's own pitch line = depth (a row = 100 cents)
-local function vib_drawn(take, note, base, pts, mapper)
-    local cy, rh = mapper.y(note.pitch), mapper.view.rowHeight
-    local env = {}
-    for _, p in ipairs(pts) do env[#env + 1] = { ppq = mapper.ppq(p.x), cents = math.min(600, math.abs(p.y - cy) / rh * 100) } end
-    table.sort(env, function(a, b) return a.ppq < b.ppq end)
-    if #env < 2 then return nil end
-    local last = math.max(note.s, math.ceil(note.e) - 1)
-    local range, sel = vib_target(take, note)
-    if not sel then range = { math.max(note.s, env[1].ppq), math.min(last, env[#env].ppq) } end
-    if range[2] - range[1] < 2 then return nil end
-    C.RANGE = S.range
-    return C.vibrato_envelope(base, range[1], range[2], env, S.vib.depth, S.vib.rate, conv_for(take)), range
-end
-
--- vibrato is added to the note's curve as it was BEFORE the last vibrato: remembered per note while the script runs
--- ---------- what the take remembers (handles, segment shapes, the curve under a vibrato) ----------
+-- ---------- what the take remembers (handles, segment shapes, the raw stroke) ----------
 -- Kept in the take's own P_EXT data (saved with the project, not MIDI). An entry is valid only while the note's bends are still exactly what the
 -- script wrote: it stores a hash of them, and a native edit makes the hash differ, so the entry is then ignored. Key = note start:pitch.
 local PEXT = "P_EXT:MPEcreator_memory"
@@ -1209,17 +1180,10 @@ local function pers_set(take, kind, key, value)
     pers_load(take)[kind][key] = value
     pers_save(take)
 end
-local VIB = {}
-local function vib_key(take, note) return note.s .. ":" .. note.pitch end
-local function vibrato_baseline(take, note)
-    local cur = note_bends(take, note, note.ch)
-    local mem = pers_load(take).vib[vib_key(take, note)]
-    if mem and mem.hash == hashstr(C.serialize(cur)) then return mem.base end
-    return cur
-end
+local function note_key(take, note) return note.s .. ":" .. note.pitch end
 -- the raw Freehand stroke of a note (the clay): valid while the note's bends are still exactly what was written from it
 local function raw_for(take, note)
-    local mem = pers_load(take).raw[vib_key(take, note)]
+    local mem = pers_load(take).raw[note_key(take, note)]
     if not mem or mem.raw.range ~= S.range then return nil end
     if mem.hash ~= hashstr(C.serialize(note_bends(take, note, note.ch))) then return nil end
     return mem.raw
@@ -1230,7 +1194,7 @@ local function raw_store(take, note, ch, pts, mapper, rowh)
     local cy = mapper.y(note.pitch)
     for _, p in ipairs(pts) do raw.pts[#raw.pts + 1] = { ppq = math.floor(mapper.ppq(p.x) + 0.5), value = C.value_from_y(p.y, cy, rowh), alt = p.alt and true or false } end
     local moved = { s = note.s, e = note.e, pitch = note.pitch, ch = ch }
-    pers_set(take, "raw", vib_key(take, note), { hash = hashstr(C.serialize(note_bends(take, moved, ch))), raw = raw })
+    pers_set(take, "raw", note_key(take, note), { hash = hashstr(C.serialize(note_bends(take, moved, ch))), raw = raw })
 end
 -- the stored stroke -> events again: the Smoothing it was drawn with (base), then the stretches that were smoothed again later (segs)
 local function raw_events(raw, n)
@@ -1291,7 +1255,7 @@ local function redo_raw(take)
     if not ch then S.status = "refused: no free member channel (2-16) left in this take"; return end
     written = nil
     local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
-    pers_set(take, "raw", vib_key(take, n), { hash = hashstr(C.serialize(note_bends(take, moved, ch))), raw = raw })
+    pers_set(take, "raw", note_key(take, n), { hash = hashstr(C.serialize(note_bends(take, moved, ch))), raw = raw })
     S.raw_key = nil
     S.status = string.format("redone from the raw stroke: %d bends, smoothing %d%%%s", #events, S.smooth_btn, box and box.lo and " inside the box" or " everywhere")
 end
@@ -1377,9 +1341,9 @@ local function pstroke_trial(take)
     if not ch then S.status = "refused: no free member channel (2-16) left in this take"; return false end
     local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
     if lead then
-        pers_set(take, "raw", vib_key(take, n), { hash = hashstr(C.serialize(note_bends(take, moved, ch))), raw = raw })
+        pers_set(take, "raw", note_key(take, n), { hash = hashstr(C.serialize(note_bends(take, moved, ch))), raw = raw })
     else
-        pers_set(take, "raw", vib_key(take, n), nil)
+        pers_set(take, "raw", note_key(take, n), nil)
     end
     pstroke.written = true
     written = nil
@@ -2247,7 +2211,7 @@ local function frame()
     local want = (S.mod == 3) and (1 | 8 | 32) or (S.mod == 2) and (1 | 32) or (1 | 4 | 16)
     local mask = 1 | 4 | 16 | 8 | 32
     if S.mod ~= 1 then mask = mask & ~4 end                 -- with Win / Shift+Win, Ctrl may be added: it ignores the time selection
-    if S.mod ~= 1 then mask = mask & ~16 end  -- Smooth: Alt-click deletes a handle; Freehand: Alt held while drawing = smooth that stretch; Vibrato: Alt = weaker
+    if S.mod ~= 1 then mask = mask & ~16 end  -- Points: Alt-click deletes a handle; Freehand: Alt held while drawing = smooth that stretch
     local live_bypass = S.mod ~= 1 and (state & 4) ~= 0
     if stroke and stroke.bypass ~= nil then S.bypass = stroke.bypass else S.bypass = live_bypass end
     local gesture = (state & mask) == want
@@ -2456,12 +2420,7 @@ local function frame()
         local note = pick_note(st.take, mapper, rx, ry)
         if note then
             local sx, sy = snap_point(mapper, rx, ry)
-            stroke = { pts = { { x = sx, y = sy, alt = (state & 16) ~= 0 } }, note = note, st = st, tool = S.tool, x0 = rx, y0 = ry,
-                       vib = { depth = S.vib.depth, rate = S.vib.rate, start = S.vib.start, ramp = S.vib.ramp } }
-            if S.tool == 3 then stroke.base = vibrato_baseline(st.take, note)
-                local alt = S.mod ~= 1 and (state & 16) ~= 0
-                stroke.weaker = alt                                    -- Alt = the opposite: weaker (Ctrl: only a stretch)
-            end
+            stroke = { pts = { { x = sx, y = sy, alt = (state & 16) ~= 0 } }, note = note, st = st, tool = S.tool, x0 = rx, y0 = ry }
             S.status = string.format("note %d (pitch %d, channel %d)", note.idx, note.pitch, note.ch + 1)
         else
             S.status = "no note under the cursor and none selected"
@@ -2590,25 +2549,6 @@ local function frame()
                 boxes[bkey(st.take, n)] = bx
                 S.status = string.format("box: ticks %.0f-%.0f (note %.0f-%.0f)", bx.lo, bx.hi, n.s, n.e)
             end
-        elseif stroke.tool == 3 and stroke.weaker then
-            S.status = string.format("vibrato weaker: let go to apply (step %.0f%%)", S.vib_step * 100)
-        elseif stroke.tool == 3 then
-            -- the line you draw is the upper edge of the vibrato: its height above the note's pitch line is the depth
-            local last = stroke.pts[#stroke.pts]
-            if math.abs(last.x - rxx) >= 1 or math.abs(last.y - ryy) >= 1 then stroke.pts[#stroke.pts + 1] = { x = rxx, y = ryy } end
-            local x1, x2 = math.huge, -math.huge
-            for _, p in ipairs(stroke.pts) do x1 = math.min(x1, p.x); x2 = math.max(x2, p.x) end
-            if x2 - x1 >= 6 then
-                local tnow = reaper.time_precise()
-                if not stroke.pt or tnow - stroke.pt > 0.08 then
-                    stroke.pt = tnow
-                    local evs, range = vib_drawn(st.take, stroke.note, stroke.base, stroke.pts, mapper)
-                    stroke.pre = evs and { note = stroke.note, events = limited(st.take, stroke.note, evs, range, true) or {} } or nil
-                    S.t_prev = (reaper.time_precise() - tnow) * 1000
-                end
-                preview = stroke.pre
-                S.status = string.format("vibrato envelope: %d points, rate %.1f Hz", #stroke.pts, S.vib.rate)
-            end
         end
     elseif stroke and not gesture and stroke.tool == 5 and stroke.kind == "boxedge" then
         stroke = nil
@@ -2732,26 +2672,7 @@ local function frame()
         else
             events = {}
         end
-        local vrange, vforced, vstore       -- Vibrato: the stretch to replace, whether it was given by the tool, whether to remember the curve under it
-        if stroke.tool == 3 then
-            local x1, x2 = math.huge, -math.huge
-            for _, p in ipairs(stroke.pts) do x1 = math.min(x1, p.x); x2 = math.max(x2, p.x) end
-            if stroke.weaker then
-                local range, sel = vib_target(st.take, n)
-                events = vib_scale_events(st.take, n, range, "less")
-                if sel then vrange, vforced = range, true end
-            elseif x2 - x1 >= 6 then
-                events, vrange = vib_drawn(st.take, n, stroke.base, stroke.pts, mapper)
-                events = events or {}
-                vforced, vstore = true, true
-            else
-                local range, sel = vib_target(st.take, n)
-                C.RANGE = S.range
-                events = C.vibrato_envelope(stroke.base, range[1], range[2], nil, S.vib.depth, S.vib.rate, conv_for(st.take))
-                if sel then vrange, vforced = range, true end
-                vstore = true
-            end
-        end
+        local vrange, vforced       -- the stretch to replace (nil: the tool decides), whether a range was given by the box
         local cbox = boxes[bkey(st.take, n)]
         cbox = cbox and cbox.lo and S.show_box and cbox or nil          -- the box the user made is the region of Freehand and Reset to Flat
         if stroke.tool == 2 and cbox then
@@ -2787,7 +2708,7 @@ local function frame()
                 stroke = nil
                 goto done
             end
-            local ch = write_curve(st.take, n, events, stroke.tool == 3 and "vibrato" or stroke.tool == 2 and "flat" or "pitch curve", lead)
+            local ch = write_curve(st.take, n, events, stroke.tool == 2 and "flat" or "pitch curve", lead)
             if not ch then
                 S.status = "refused: no free member channel (2-16) left in this take"
                 stroke = nil
@@ -2796,13 +2717,9 @@ local function frame()
             written = { note = n, events = written_events(st.take, n, ch, events[1] and events[1].ppq), t = reaper.time_precise(), hash = cache.hash }
             if stroke.tool == 1 then
                 if lead and #stroke.pts >= 2 then raw_store(st.take, n, ch, stroke.pts, mapper, view.rowHeight)       -- keep the raw stroke: the clay
-                else pers_set(st.take, "raw", vib_key(st.take, n), nil) end
+                else pers_set(st.take, "raw", note_key(st.take, n), nil) end
             end
-            if vstore then
-                local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
-                pers_set(st.take, "vib", vib_key(st.take, n), { base = stroke.base, hash = hashstr(C.serialize(note_bends(st.take, moved, ch))) })
-            end
-            local what = ({ "wrote %d bends", "flat: %d bends", stroke.weaker and "weaker vibrato: %d bends" or "vibrato: %d bends" })[stroke.tool]
+            local what = ({ "wrote %d bends", "flat: %d bends" })[stroke.tool] or "wrote %d bends"
             S.status = string.format(what .. "; note channel %d -> %d%s", #events, n.ch + 1, ch + 1, ch ~= n.ch and " (moved: overlap)" or "")
         end
         stroke = nil
@@ -2888,10 +2805,7 @@ local function gui()
                 reaper.ImGui_SameLine(ctx)
                 if reaper.ImGui_RadioButton(ctx, "Reset to Flat", S.tool == 2) then S.tool = 2 end
                 reaper.ImGui_SameLine(ctx)
-                if S.show_vibrato then
-                    if reaper.ImGui_RadioButton(ctx, "Vibrato", S.tool == 3) then S.tool = 3 end
-                    reaper.ImGui_SameLine(ctx)
-                elseif S.tool == 3 then S.tool = 1 end
+                if S.tool == 3 then S.tool = 1 end
                 if reaper.ImGui_RadioButton(ctx, "Points", S.tool == 4) then S.tool = 4 end
                 reaper.ImGui_SameLine(ctx)
                 if reaper.ImGui_RadioButton(ctx, "Glide", S.tool == 6) then S.tool = 6 end
@@ -2917,12 +2831,6 @@ local function gui()
                 end
                 if S.tool == 2 then
                     reaper.ImGui_Text(ctx, "Click a note: its bends and its release tail are removed.\nWith a box (Shift+Ctrl+Win drag): flat only inside the box.")
-                end
-                if S.tool == 3 then
-                    local _, d = reaper.ImGui_SliderDouble(ctx, "Depth (cents)", S.vib.depth, 0, 600, "%.0f"); S.vib.depth = d
-                    local _, r = reaper.ImGui_SliderDouble(ctx, "Rate (Hz)", S.vib.rate, 2, 10, "%.1f"); S.vib.rate = r
-                    local _, vs = reaper.ImGui_SliderDouble(ctx, "Weaker step (%)", S.vib_step * 100, 10, 100, "%.0f"); S.vib_step = vs / 100
-                    reaper.ImGui_Text(ctx, "Click: flat vibrato. Drag: draw the depth envelope (height above the pitch line).\nShift+Alt+Win click: weaker.")
                 end
                 if S.tool == 4 then
                     local _, rd = reaper.ImGui_SliderInt(ctx, "Reduce points (%)", S.reduce, 0, 100); S.reduce = rd
@@ -2951,8 +2859,6 @@ local function gui()
                 local _, ss = reaper.ImGui_Checkbox(ctx, "Yellow line for the selected notes", S.show_sel); S.show_sel = ss
                 local _, lp = reaper.ImGui_SliderInt(ctx, "Lift button: lane preset number", S.lift_preset, 1, 10)
                 if lp ~= S.lift_preset then S.lift_preset = lp; reaper.SetExtState("MPEcreator", "lift_preset", tostring(lp), true) end
-                local _, sv = reaper.ImGui_Checkbox(ctx, "Show the Vibrato tool", S.show_vibrato)
-                if sv ~= S.show_vibrato then S.show_vibrato = sv; reaper.SetExtState("MPEcreator", "show_vibrato", sv and "1" or "0", true) end
                 if reaper.ImGui_Button(ctx, "Clear curve") then written = nil end
                 reaper.ImGui_Separator(ctx)
                 reaper.ImGui_Text(ctx, "Behaviour")
@@ -2983,12 +2889,12 @@ local function gui()
             end
             -- ---------- Help ----------
             if reaper.ImGui_BeginTabItem(ctx, "Help") then
-                reaper.ImGui_Text(ctx, "Shift+Win: draw / click (the tool's main action). Drag a handle of the white box: scale (one handle = one edge or one side;\nwith Alt both together: both ends, or both sides).\nShift+Ctrl+Win drag (every tool): make the box over a stretch of the note (a click = the default box).\nFreehand and Reset to Flat then work only inside it.\nShift+Alt+Win: the opposite (Freehand: smooth, Vibrato: weaker, Smooth: delete a handle).\nWin+Alt click: show or hide the box.\nDots: press on the top or bottom line (not on the middle square) to add one and drag it;\nShift+Alt+Win click removes it.\nRound handle in the middle of the box: drag = shift the content up/down and sideways (waits for Apply).\nApply, Cancel, Flat and Smooth: the buttons at the top edge of the roll (Shift+Win click).")
+                reaper.ImGui_Text(ctx, "Shift+Win: draw / click (the tool's main action). Drag a handle of the white box: scale (one handle = one edge or one side;\nwith Alt both together: both ends, or both sides).\nShift+Ctrl+Win drag (every tool): make the box over a stretch of the note (a click = the default box).\nFreehand and Reset to Flat then work only inside it.\nShift+Alt+Win: the opposite (Freehand: smooth, Points: delete a handle).\nWin+Alt click: show or hide the box.\nDots: press on the top or bottom line (not on the middle square) to add one and drag it;\nShift+Alt+Win click removes it.\nRound handle in the middle of the box: drag = shift the content up/down and sideways (waits for Apply).\nApply, Cancel, Flat and Smooth: the buttons at the top edge of the roll (Shift+Win click).")
                 reaper.ImGui_Separator(ctx)
                 reaper.ImGui_TextDisabled(ctx, "For finding problems")
                 reaper.ImGui_Text(ctx, string.format("mouse/key state: %d (1 left, 4 ctrl, 8 shift, 16 alt, 32 win)", S.keys or 0))
                 reaper.ImGui_Text(ctx, string.format("editor time base: %s (%s)", tostring(S.tb), S.tb and (C.beats({ timebase = S.tb }) and "beats" or "seconds") or "?"))
-                reaper.ImGui_Text(ctx, string.format("last write %.0f ms; preview refresh %.0f ms; vibrato preview %.0f ms (%d CC events in the take)\nwrite parts: delete %.0f, find reset %.0f, insert %.0f, sort %.0f, shapes %.0f ms", S.t_write or 0, S.t_cache or 0, S.t_prev or 0, S.n_events or 0, S.t_del or 0, S.t_ins0 or 0, S.t_ins or 0, S.t_sort or 0, S.t_shape or 0))
+                reaper.ImGui_Text(ctx, string.format("last write %.0f ms; preview refresh %.0f ms; box preview %.0f ms (%d CC events in the take)\nwrite parts: delete %.0f, find reset %.0f, insert %.0f, sort %.0f, shapes %.0f ms", S.t_write or 0, S.t_cache or 0, S.t_prev or 0, S.n_events or 0, S.t_del or 0, S.t_ins0 or 0, S.t_ins or 0, S.t_sort or 0, S.t_shape or 0))
                 reaper.ImGui_Text(ctx, string.format("Undo steps made by MPEcreator since the script started: %d (last: %s)", undo_count, undo_last))
                 reaper.ImGui_EndTabItem(ctx)
             end
@@ -3010,6 +2916,6 @@ local function main()
 end
 reaper.atexit(remove_overlay)
 if MPECREATOR_TEST then MPECREATOR_TEST.written = function() return written end; MPECREATOR_TEST.sel = function() return sel_cache.list end
-    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.preset = function(n) glide_preset_req = n end; MPECREATOR_TEST.glide = function() return glide, glide_draw end; MPECREATOR_TEST.show_vibrato = function(v) S.show_vibrato = v end
+    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.preset = function(n) glide_preset_req = n end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
     MPECREATOR_TEST.roundtrip = function(ctl) return dec_ctl(enc_ctl(ctl)) end; MPECREATOR_TEST.activate = function(take, note) activate(take, note) return active.ctl end end   -- for tests/mock_reaper.lua only
 main()

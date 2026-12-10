@@ -10,8 +10,12 @@ MPEcreator is a script for REAPER. It was written and tried on **Linux** with KD
 
 - **Freehand**: draw the curve with the mouse, with an optional smoothing.
 - **Reset to Flat**: remove all the bends of a note, with its release tail.
-- **Vibrato**: add a natural vibrato to a note.
 - **Points** (formerly Smooth): a curve with handles, which you move, bend, add and delete.
+- **Glide**: let notes glide into each other, like a portamento. Select several notes, give them their own channels (**Assign channels**), make all the connections at once (**Glide!**), and shape each glide with presets or with the arrow handle on its red line.
+
+A vibrato is not a tool of MPEcreator: use the LFO of the instrument, an envelope or REAPER's own LFO, or import a vibrato curve from ReaCat or ReaNvelopes.
+
+Next to these there is the **white box** around a note, in which you stretch, shift, scale and warp its curve before you press Apply, the **import** of curves from ReaCat and ReaNvelopes, and the **lane buttons** that show the CC74, Pressure, Velocity and Lift lanes under the piano roll. In MPE terms: the pitch bend is the *glide*, CC74 the *slide*, channel pressure the *press*, the note-on velocity the *strike* and the note-off velocity the *lift*. MPEcreator draws the glide; the other four you draw with REAPER's own lanes.
 
 You can change a whole note, a part of a note given by REAPER's time selection, or only the stretch you draw over. All of it is one undo step per edit.
 
@@ -28,7 +32,7 @@ MPEcreator does not set up the instrument. It only writes the MIDI.
 
 The idea comes from **reaper-mpe**, a REAPER extension for Windows and macOS that draws per-note pitch curves in the MIDI editor. It cannot be built for Linux. MPEcreator is a new script in Lua, written for Linux, using the same idea and the same numbers for how the editor is laid out. None of the code of reaper-mpe is used. That project has no licence file, so ask its author before you pass MPEcreator on.
 
-MPEcreator has things that reaper-mpe does not have: the smoothing slider and Alt-smoothing, drawing inside a time selection or only where you draw, drawing past the end of the note for the release, an automatic return to neutral, a pitch bend range setting, and a faint preview of all curves.
+MPEcreator has things that reaper-mpe does not have: the smoothing slider and Alt-smoothing, drawing inside a time selection or only where you draw, drawing past the end of the note for the release, an automatic return to neutral, a pitch bend range setting, a faint preview of all curves, the white box with Apply and Cancel, the Points tool, curves imported from ReaCat, and the Glide tool with its automatic channel assignment.
 
 ## The idea in one minute
 
@@ -56,15 +60,16 @@ A curve is measured in piano roll rows from the middle of the note: **one row up
 
 The window has three tabs and a status area. **Tools** holds what you use while you work. **Settings** holds what you set once. **Help** has the key summary and the lines for finding problems. The **On** tick at the top and the status lines at the bottom are always there.
 
-- **Tools tab:** the tool (Freehand, Reset to Flat, Vibrato, Points, Glide) with the settings of the chosen tool (Smoothing, Depth, Rate, Weaker step, Reduce points), the tick "Show the box of the selected note" and "Back to the default box".
-- **Settings tab:** the keys for the mouse gestures (the modifier), what is shown, behaviour (snap, time selection, channels), pitch bend range, release and Min ticks, and the Offset X and Y of the overlay.
+- **Tools tab:** the tool (Freehand, Reset to Flat, Points, Glide) with the settings of the chosen tool (Smoothing, Reduce points, and for Glide the buttons Assign channels and Glide! and the order of the glides), the Import curve menu, the tick "Show the box of the selected note" and "Back to the default box".
+- **Settings tab:** the keys for the mouse gestures (the modifier), what is shown, behaviour (snap, time selection, channels, writing strokes at once), pitch bend range, release and Min ticks, the Lift button's lane preset number, and the Offset X and Y of the overlay.
 - **Help tab:** the key summary and the diagnostic lines (mouse state, time base, write times).
 
 In detail:
 
 - **On.** Switches MPEcreator on and off. When it is off the layer is removed and the MIDI editor works as before.
 - **The modifier.** Ctrl+Alt, Win key or Shift+Win. Shift+Win is the default. See The modifier keys.
-- **The tool.** Freehand, Reset to Flat, Vibrato or Points. The settings of the chosen tool appear below.
+- **The tool.** Freehand, Reset to Flat, Points or Glide. The settings of the chosen tool appear below.
+- **Lift button: lane preset number.** Which saved lane preset the Lift button loads (see The lane buttons).
 - **Snap to the corners of the notes, Snap distance (px).** See Snapping to the corners of the notes.
 - **Show all curves (faint).** The grey preview of every curve.
 - **Yellow line for the selected notes.** Shows the full curve of each selected note in yellow (up to 40 notes). Untick it if you only want the yellow line after an edit.
@@ -79,7 +84,7 @@ In detail:
 - **Clear curve.** Removes the yellow line.
 - **The lines of text.** The time base the MIDI editor reports, the time the last write took, what the time selection did, and the status of the last action.
 
-None of these settings except the pitch bend range is remembered when you close the window.
+The pitch bend range, the order of the glides, and the Lift preset number are remembered when you close the window. The other settings are not.
 
 ## The tools
 
@@ -107,22 +112,6 @@ With "Only inside the time selection" ticked and a time selection that touches t
 
 **Flat for one stretch only.** Hold Shift+Ctrl+Win and drag across a stretch of the note: the white box then covers that stretch (nothing is written). A click on the note with Shift+Win now makes only the box flat, blended into the rest. A Shift+Ctrl+Win click without dragging gives the default box back, and the next click resets the whole note.
 
-### Vibrato
-
-Vibrato is a **sine wave at the Rate** you set, multiplied by a **depth envelope**: the envelope says how deep the vibrato is, moment by moment. The Depth slider (0 to 600 cents, default 35) is the default depth. The envelope can be flat, drawn by you, or (later) taken from ReaCat.
-
-**Choose a stretch.** Press Shift+Ctrl+Win and drag across a stretch of the selected note: the white box then covers only that stretch (it may go past the end of the note, into the release, up to the next note on the channel). A Shift+Ctrl+Win click without a drag gives the box of the whole note back. Nothing is written. Without a chosen stretch, vibrato covers the whole note.
-
-**Make the vibrato.**
-
-- **Click** (Shift+Win): a vibrato with a flat envelope, at the Depth slider, over the box (if you chose a stretch) or the whole note. Doing it again replaces it.
-- **Drag** (Shift+Win): the line you draw is the **upper edge of the vibrato**. Press on the note, then draw: the height of the line above (or below) the note's own pitch line is the depth at that moment, on the same scale as the pitch curves, where one piano-roll row is 100 cents. Draw it high for strong vibrato, low for a weak one, and let it fall to the pitch line to end it. The vibrato is made only where your line is: with a chosen stretch, inside it; without one, between the left and right ends of your line. The depth is 0 outside your line, and the old curve stays there. The Depth slider is not used for a drawn envelope. A green line shows what you draw and a yellow preview follows it.
-- **Weaker** (Shift+Alt+Win click): the vibrato in the chosen stretch, or in the whole note, becomes weaker by one step (the **Weaker step** slider, default 40%: divided by 1.4). Click again for another step. The vibrato is found by taking one cycle's average off the curve, with the **Rate** slider as the cycle length, so set Rate to the rate of the vibrato you want to change.
-
-The last half cycle of every vibrato falls to zero depth, so the pitch ends on the curve under it and nothing odd is held after the note ends. The edges of a selection blend in over a few ticks.
-
-Vibrato is added on top of the curve that the note already has. Making vibrato again over the same stretch replaces the earlier vibrato and keeps the curve under it. The take remembers that curve (inside the take, saved with the project), so you can change the vibrato again after closing REAPER. The memory is used only while the note's bends are still exactly what MPEcreator wrote; after a native edit, an existing vibrato counts as the curve of the note.
-
 ### Glide
 
 The fifth tool, **Glide**, makes a note glide to the pitch where the next note starts. The two notes are on different channels, so the glide is independent of the next note: it never matters whether the notes touch, overlap or have a gap.
@@ -133,11 +122,13 @@ The fifth tool, **Glide**, makes a note glide to the pitch where the next note s
    - the **end spot**, at the end of the note, moves **up and down** only. When there is a **gap** before the next note, the line runs on over the gap and the end spot sits at the start of the next note (the pitch bends are written there; only the release time after the note's end is heard of that stretch, so for a longer audible glide let the first note reach the next one);
    - the **ring** marks the pitch where the next note starts.
 3. **Drag the end spot** up or down. Near the ring's pitch it **clicks** onto it. A plain **click** on the end spot puts it on the ring's pitch at once.
-4. When you let go, the line is written to the pitch bends of the first note's channel (relative to that note's own pitch) and shown green. After the end of the note the last pitch holds, as with every curve (the Hold setting). **Apply** makes it final and **Cancel** takes it back.
+4. When you let go, the line is written to the pitch bends of the first note's channel (relative to that note's own pitch) and shown green. After the end of the glide the last pitch holds. **Apply** makes it final and **Cancel** takes it back.
 
 In Glide mode there are **no yellow lines** either (the glide is the red line; the yellow line belongs to the other system and returns when you choose another tool). There is **no white box** (it is hidden and its handles do not react); only the red spots, and Apply and Cancel while a glide waits. **Several notes.** Every note is a note to glide to and a note to glide from. Select two or more notes (with REAPER's own selection: Ctrl+click more notes, or draw a rectangle around them) and each selected note gets its own red line that glides to the next selected note. Three notes give two glides. Only a glide whose end spot you touch is written; the others stay as they are. With one note selected it glides to the next note in time, whether that one is selected or not.
 
 **The order of the glides.** In the Tools tab you choose how the selected notes are put in order: **by pitch** (default: by start time, and notes that start together, such as a chord or parallel notes, from low to high, so a chord glides as one tidy fan) or **by selection order** (the order in which you selected the notes; you choose which voice goes to which). The script remembers the order from frame to frame, so select the notes one at a time with Shift+Win click. A rectangle selection counts in time order. The choice is remembered.
+
+**Every note of a glide starts at 0.** When a glide is written, each note in it (the one that glides and the one it glides to) gets a neutral pitch bend just before its note-on if the channel still holds a pitch from an earlier note. The red start spot of such a note sits on the note's own pitch.
 
 **Assign channels.** In Glide mode the Tools tab has an **Assign channels** button. Select the notes first (two or more). The **Release time** setting does not apply to Glide: a glide stays on the pitch it arrived at (there is no jump back to neutral; the next note on that channel resets the pitch itself). A note keeps its channel while it needs it: from its start until its glide has arrived (the end of the note, or the start of the next selected note when that comes later). A later note may take that channel only after that. A note that is in the way moves to a free channel, the one that has been free the longest (member channels 2 to 16 unless you changed that setting). The channels already used by the notes you did not select are respected. A moved note takes its pitch bends along (reset, curve and release). One undo step. If no channel is free for a note, the status line says how many notes could not be placed and leaves them alone.
 
@@ -189,7 +180,7 @@ Tick **Only inside the time selection** in the window and drag a time selection 
 
 ### Shift+Ctrl+Win: make the box
 
-Add Ctrl to your gesture and drag across a stretch of the note, in **any tool**: the white box takes that size (it may start before the note, back to just after the previous note on the channel, and run on into the release, up to the next note on the channel). Nothing is written. The box is then the region the tools work in: **Freehand** replaces only what is inside the box (a stroke drawn wider than the box is cut at its edges), **Reset to Flat** flattens only the box, **Vibrato** fills only the box. A Shift+Ctrl+Win click without a drag gives the default box back. No time selection is needed. This is for small corrections.
+Add Ctrl to your gesture and drag across a stretch of the note, in **any tool**: the white box takes that size (it may start before the note, back to just after the previous note on the channel, and run on into the release, up to the next note on the channel). Nothing is written. The box is then the region the tools work in: **Freehand** replaces only what is inside the box (a stroke drawn wider than the box is cut at its edges) and **Reset to Flat** flattens only the box. A Shift+Ctrl+Win click without a drag gives the default box back. No time selection is needed. This is for small corrections.
 
 ### Alt-smoothing
 
@@ -204,7 +195,7 @@ This lets one note flow into another. Draw a line that ends on the start corner 
 - **Where it works.** In Freehand, for every point of the stroke; in Points, for a stroke drawn away from the curve and for a handle you drag.
 - **Only the corners near the mouse count.** A note 5 notes away is a target as soon as the mouse is close to its corner. Notes far from the mouse do not pull on the line.
 - **The window** has a checkbox "Snap to the corners of the notes" and a slider "Snap distance (px)", from 1 to 30. With the checkbox off nothing snaps. A smaller distance gives you more freedom close to the notes.
-- Vibrato and Reset to Flat do not use snapping.
+- Reset to Flat does not use snapping.
 
 ## Channels and resets
 
@@ -225,7 +216,7 @@ The neutral bend just before a note starts (its reset) stays behind when you mov
 
 ## The faint preview
 
-Every note in the take with a bend that is not neutral shows a thin grey curve. Muted notes are dimmer. It follows scrolling and zooming and reads the take again only when the MIDI changes. Untick **Show all curves** to turn it off.
+Every note in the take with a bend that is not neutral shows a thin grey curve. Muted notes are dimmer. It follows scrolling and zooming and reads the take again only when the MIDI changes. Untick **Show all curves** to turn it off. A held value is drawn as REAPER draws it: flat, then a step. In Glide mode the grey curves are shown only for the notes that have no red line (the notes you have not selected), so you can still see what is written elsewhere.
 
 ## The box
 
@@ -247,14 +238,13 @@ Select one note, and a **white box** appears around its curve. The box shows wha
 
 ## The same keys in every tool
 
-Two keys have the same meaning in all four tools. **Ctrl** makes the box: drag across a stretch of the note and the box takes that size; the tools then work only inside it. **Alt** decides which way: without it, you add or set something; with it, the opposite (smoother, weaker, a handle removed). Shift+Win is always the base.
+Two keys have the same meaning in the tools that edit a stroke or a curve (Freehand, Reset to Flat and Points). Glide has its own gestures, described above. **Ctrl** makes the box: drag across a stretch of the note and the box takes that size; the tools then work only inside it. **Alt** decides which way: without it, you add or set something; with it, the opposite (smoother, weaker, a handle removed). Shift+Win is always the base.
 
 | | Shift+Win | Shift+Ctrl+Win | Shift+Alt+Win | Shift+Ctrl+Alt+Win |
 |---|---|---|---|---|
 | | the tool's action | make the box | the opposite | the opposite, in the box |
 | **Freehand** | draw the curve | drag across: make the box; the next stroke replaces only what is inside it | draw: the line is smoothed (by the slider) | draw: smoothed, only inside the box |
 | **Reset to Flat** | click: all bends and the release tail removed | drag across: make the box; the next click flattens only the box | the same as plain | the same as with Ctrl |
-| **Vibrato** | click: flat vibrato over the box or the note; drag: draw the depth envelope | drag across: make the box; a click gives the default box back | click: weaker vibrato over the box or the note | (the same as with Ctrl) |
 | **Points** | click: handles; drag a handle or a segment; drag away to draw; double-click adds a handle | draw: only that stretch is replaced | click on a handle: delete it | the same as with Ctrl |
 
 ## The modifier keys
@@ -277,6 +267,12 @@ REAPER also has its own actions on some key combinations in the MIDI editor. If 
 
 The click rows matter: without them a click can change the note. What you will still see is that **the note you press on becomes selected**. This is useful: it shows which note you are working on. The note itself does not change, only its selection. If the note is also moved, resized or changed, a combination is still bound in REAPER: check the rows above.
 
+## The lane buttons: CC74, Pressure, Velocity, Lift
+
+MPE has more than the pitch. In the top right corner of the roll there are five small buttons that show another lane under the piano roll: **Pitch**, **CC74** (Slide), **Pressure** (Press), **Velocity** (Strike) and **Lift** (the note-off velocity). Press them with Shift+Win and a click, like the other buttons on the roll. You then draw in that lane with REAPER's own tools; MPEcreator does not draw these curves.
+
+Pitch, CC74, Pressure and Velocity use REAPER's own actions "CC: Set CC lane to ...", so they need nothing from you. REAPER has no such action for the note-off velocity, so **Lift** loads a **lane preset**. Make it once: show the Off velocity lane in the MIDI editor (right-click the lane label), then use REAPER's action "Save CC/velocity lane preset..." and give it a name. Then set the **Lift button: lane preset number** slider in the Settings tab to the position of that preset in the list (1 to 10). Loading a preset also changes the other lanes to what was saved in it.
+
 ## Undo
 
 Every edit is one REAPER undo step: Ctrl+Z takes it back and Ctrl+Shift+Z brings it back. The faint curves and the handles follow.
@@ -286,7 +282,9 @@ Every edit is one REAPER undo step: Ctrl+Z takes it back and Ctrl+Shift+Z brings
 - MPEcreator edits the **active take** of the MIDI editor.
 - The cyan box must sit on the note. If it does not, move Offset X and Offset Y. In the time view of the editor (View, Time base, Project time) MPEcreator follows the same mapping as in the beats view. The line "editor time base" in the window shows which one it reads.
 - The pitch bend range is the setting of your instrument. MPEcreator cannot read it, so set the same number in the window.
-- The window forgets everything except the pitch bend range when you close it.
+- The window forgets its settings when you close it, except the pitch bend range, the order of the glides, and the Lift preset number.
+- A glide replaces the bends of the note that glides. If that note has a curve of its own from another tool, make the curves first and the glides after; Cancel gives the old curve back.
+- A glide ignores the Release time and writes no jump back to neutral: it stays on the pitch it arrived at, and the next note on that channel resets the pitch itself.
 - A dense curve, such as a played-in bend, is simplified when you edit it with Points and commit.
 - Handles that were not drawn with MPEcreator are built from the MIDI and are an approximation.
 - The yellow line shows the whole curve of the note as it is stored: the lead-in before the note, the note itself and the release tail. When you correct a part with a time selection or Shift+Ctrl+Win, the lead-in and the tail stay as they are.
@@ -308,21 +306,10 @@ Every edit is one REAPER undo step: Ctrl+Z takes it back and Ctrl+Shift+Z brings
 | The curve is too big or too small in the sound | The pitch bend range in the window must match the instrument. |
 | The edit changes the whole note | Tick "Only inside the time selection" and set a selection, or make a box with Shift+Ctrl+Win. |
 | The time selection edit is refused | The selection does not touch the note. |
+| A lane button does nothing | Press it with Shift+Win and a click. Lift needs a saved lane preset first (see The lane buttons). |
+| A glide line floats away from its note | The channel still held a pitch from an earlier note. Press Glide! or a preset: every note of the glide is reset to 0. |
 | The window shows an error message | Copy it and report it. REAPER's ReaScript console shows more. |
 
 ## Other systems
 
 MPEcreator is written for Linux and has only been tried there. It uses js_ReaScriptAPI and ReaImGui, which exist for Windows and macOS too, and its core is plain Lua. Not tried elsewhere, and probably different: the Win key as a modifier (Windows keeps it for itself, and on macOS the keys are numbered differently), the screen position of the piano roll (the Offset X/Y sliders were found on Linux), whether the overlay drawing (JS_Composite) behaves the same, and where REAPER keeps `reaper-mouse.ini` for the mouse modifier setting. Until it is tried there, treat it as Linux only.
-
-
-**The Vibrato tool is hidden by default.** Tick **Show the Vibrato tool** in the Settings tab to bring it back. A vibrato can also be drawn in ReaCat or ReaNvelopes and imported into the white box.
-
-
-**Every note of a glide starts at 0.** When a glide is written, each note in it (the one that glides and the one it glides to) gets a neutral pitch bend just before its note-on if the channel still holds a pitch from an earlier note. The red start spot of such a note sits on the note's own pitch.
-
-
-### Lane buttons: CC74, Pressure, Velocity, Lift
-
-MPE has more than the pitch. In the top right corner of the roll there are five small buttons that show another lane under the piano roll: **Pitch**, **CC74** (Slide), **Pressure** (Press), **Velocity** (Strike) and **Lift** (the note-off velocity). Press them with Shift+Win and a click, like the other buttons on the roll. You then draw in that lane with REAPER's own tools; MPEcreator does not draw these curves.
-
-Pitch, CC74, Pressure and Velocity use REAPER's own actions "CC: Set CC lane to ...", so they need nothing from you. REAPER has no such action for the note-off velocity, so **Lift** loads a **lane preset**. Make it once: show the Off velocity lane in the MIDI editor (right-click the lane label), then use REAPER's action "Save CC/velocity lane preset..." and give it a name. Then set the **Lift button: lane preset number** slider in the Settings tab to the position of that preset in the list (1 to 10). Loading a preset also changes the other lanes to what was saved in it.
