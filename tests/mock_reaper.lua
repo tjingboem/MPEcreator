@@ -1824,6 +1824,65 @@ check(hit, "(57) Undo with nothing waiting calls REAPER's Undo")
 end
 
 do
+-- (58) the red end point on a WAITING (green) stroke that fills the note, next note starts at the box edge
+MPECREATOR_TEST.write_now(false)
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true }, { s = 960, e = 1600, ch = 2, pitch = 65, sel = false } }
+want_tool = 1; want_limit = false; want_smooth = 40; step(8)
+mouse(px(2), py(60), SHIFTWIN); step()
+for i = 1, 40 do mouse(px(2 + i * 23), py(60) - ((i * 37) % 60) + 25, SHIFTWIN); step() end
+mouse(px(958), py(60), 0); step(8)
+local bx58 = MPECREATOR_TEST.box()
+local ev58 = {}
+local pst = MPECREATOR_TEST.pstroke()
+check(pst ~= nil, "(58) setup: the stroke waits")
+local e58 = {}
+for _, c in ipairs(ccs_on(1)) do e58[#e58 + 1] = { ppq = c.ppq, value = c.m2 | (c.m3 << 7) } end
+local v58 = require("MPEcreator_core").value_at(e58, bx58.hi)
+local ex, ey = px(bx58.hi), py(60) - (v58 - 8192) / 8192 * 48 * ROWH
+mouse(ex, ey, SHIFTWIN); step()
+mouse(ex, ey - 30, SHIFTWIN); step()
+mouse(ex, py(65) + 2, SHIFTWIN); step()
+local st1 = MPECREATOR_TEST.status()
+mouse(ex, py(65) + 2, 0); step(8)
+check(MPECREATOR_TEST.pstroke() ~= nil, "(58) after release the stroke still waits; status: " .. tostring(MPECREATOR_TEST.status()) .. " | during: " .. tostring(st1))
+local want_v = 8192 + 5 / 48 * 8192
+local last58, lastp = nil, -1
+for _, c in ipairs(ccs_on(1)) do if c.ppq <= bx58.hi and c.ppq >= lastp then lastp = c.ppq; last58 = c.m2 | (c.m3 << 7) end end
+for _, c in ipairs(ccs_on(1)) do if c.ppq > bx58.hi - 80 then print("58ev", c.ppq, c.m2 | (c.m3 << 7)) end end print("58 hi", bx58.hi, st1, MPECREATOR_TEST.status())
+check(last58 and math.abs(last58 - want_v) < 120, "(58) the curve ends on the pitch of the next note (" .. tostring(last58) .. " vs " .. string.format("%.0f", want_v) .. ")")
+MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (58b) the same with a box of your own that ends inside a longer note
+MPECREATOR_TEST.write_now(false)
+W.ccs = {}
+W.notes = { { s = 0, e = 1600, ch = 1, pitch = 60, sel = true }, { s = 960, e = 1700, ch = 2, pitch = 65, sel = false } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+local CTRL58 = SHIFTWIN | 4
+mouse(px(2), py(60) - 30, CTRL58); step(); mouse(px(960), py(60) + 30, CTRL58); step(); mouse(px(960), py(60) + 30, 0); step(8)
+local bx = MPECREATOR_TEST.box()
+check(bx and bx.hi - bx.lo < 1200, "(58b) setup: own box " .. tostring(bx and (bx.lo .. "-" .. bx.hi)))
+mouse(px(2), py(60), SHIFTWIN); step()
+for i = 1, 40 do mouse(px(2 + i * 23), py(60) - ((i * 37) % 60) + 25, SHIFTWIN); step() end
+mouse(px(958), py(60), 0); step(8)
+check(MPECREATOR_TEST.pstroke() ~= nil, "(58b) setup: the stroke waits (" .. tostring(MPECREATOR_TEST.status()) .. ")")
+local e = {}
+for _, c in ipairs(ccs_on(1)) do e[#e + 1] = { ppq = c.ppq, value = c.m2 | (c.m3 << 7) } end
+local v = require("MPEcreator_core").value_at(e, bx.hi)
+local ex, ey = px(bx.hi), py(60) - (v - 8192) / 8192 * 48 * ROWH
+mouse(ex, ey, SHIFTWIN); step()
+mouse(ex, ey - 30, SHIFTWIN); step()
+mouse(ex, py(65) + 2, SHIFTWIN); step()
+local st1 = MPECREATOR_TEST.status()
+mouse(ex, py(65) + 2, 0); step(8)
+print("58b", st1, "|", MPECREATOR_TEST.status())
+check(MPECREATOR_TEST.pstroke() ~= nil and MPECREATOR_TEST.status():find("end point"), "(58b) result waits: " .. tostring(MPECREATOR_TEST.status()))
+MPECREATOR_TEST.write_now(true)
+end
+
+do
 -- (44) the F-key gesture: hold F5 and press the left button (no Win or Shift); without the key nothing happens
 W.ccs = {}
 W.notes = { { s = 0, e = 1500, ch = 1, pitch = 60, sel = false } }

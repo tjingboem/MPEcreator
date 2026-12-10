@@ -1442,18 +1442,18 @@ end
 local function endpt_release(take, st, sk)
     local b = sk.box
     local n = find_note(take, b.note)
-    if not n then return end
+    if not n then S.status = "end point: the note is gone (the selection changed?), nothing written"; return end
     if pend then S.status = "a box edit waits: Apply or Cancel it first"; return end
+    local cur = sel_note(take)
+    if not (cur and cur.s == n.s and cur.pitch == n.pitch) then S.status = "end point: another note got selected while dragging, nothing written"; return end
     refresh_cache(take)
     local key = bkey(take, n)
-    local base
-    if pstroke and pstroke.key == key then base = pstroke.pts
-    else
-        base = {}
-        base[1] = { ppq = b.lo, value = C.value_at(cache.ev[n.ch] or {}, b.lo), alt = false }
-        for _, e in ipairs(cache.ev[n.ch] or {}) do
-            if e.ppq > b.lo and e.ppq < b.hi then base[#base + 1] = { ppq = e.ppq, value = e.value, alt = false } end
-        end
+    -- the curve as it is written in the take (a waiting stroke is already written there, smoothed as it was): the same starting point
+    -- for a yellow and a green curve, so the end point behaves the same on both
+    local base = {}
+    base[1] = { ppq = b.lo, value = C.value_at(cache.ev[n.ch] or {}, b.lo), alt = false }
+    for _, e in ipairs(cache.ev[n.ch] or {}) do
+        if e.ppq > b.lo and e.ppq < b.hi then base[#base + 1] = { ppq = e.ppq, value = e.value, alt = false } end
     end
     local pts = {}
     for _, p in ipairs(base) do if p.ppq < b.hi then pts[#pts + 1] = { ppq = p.ppq, value = p.value, alt = p.alt } end end
@@ -1462,8 +1462,8 @@ local function endpt_release(take, st, sk)
     if lastp and hi - lastp.ppq < 4 and #pts > 1 then pts[#pts] = nil end          -- the curve touches the edge: its last point is the end point
     pts[#pts + 1] = { ppq = hi, value = math.max(0, math.min(16383, math.floor(sk.v + 0.5))), alt = false }
     pts = stroke_clean(pts)
-    if #pts < 2 then return end
-    if pstroke and pstroke.key == key then pstroke.pts = pts
+    if #pts < 2 then S.status = "end point: too few points left, nothing written"; return end
+    if pstroke and pstroke.key == key then pstroke.pts = pts; pstroke.exact = true          -- Cancel still goes back to before the first stroke
     else pstroke = { take = take, key = key, hash = cache.hash, note = n, pts = pts, snap = take_snapshot(take), exact = true } end
     if pstroke_trial(take) then
         S.status = sk.snap_hit and "end point on the pitch of a note: Apply to finish, Cancel to take it back" or "end point moved: Apply to finish, Cancel to take it back"
@@ -3332,6 +3332,6 @@ local function main()
 end
 reaper.atexit(remove_overlay)
 if MPECREATOR_TEST then MPECREATOR_TEST.written = function() return written end; MPECREATOR_TEST.sel = function() return sel_cache.list end
-    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.show_box = function(v) if v ~= nil then S.show_box = v end; return S.show_box end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.preset = function(n) glide_preset_req = n end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
+    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.show_box = function(v) if v ~= nil then S.show_box = v end; return S.show_box end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.endpt = function() if endpt_view then return endpt_view.x, endpt_view.y end end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.preset = function(n) glide_preset_req = n end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
     MPECREATOR_TEST.roundtrip = function(ctl) return dec_ctl(enc_ctl(ctl)) end; MPECREATOR_TEST.activate = function(take, note) activate(take, note) return active.ctl end end   -- for tests/mock_reaper.lua only
 main()
