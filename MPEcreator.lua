@@ -2327,12 +2327,17 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
     if box_view then
         for _, bt in ipairs(box_buttons(mapper, box_view.b, box_view.P, st.w, box_view.waiting)) do
             reaper.JS_LICE_FillRect(ov.bm, bt.x, bt.y, bt.w, bt.h, 0xFFFFFFFF, 1, "COPY")
-            reaper.JS_LICE_FillRect(ov.bm, bt.x + 1, bt.y + 1, bt.w - 2, bt.h - 2, bt.cmd == "apply_box" and 0xFF2E7D32 or bt.cmd == "cancel_box" and 0xFF8E2B2B or 0xFF333333, 1, "COPY")
+            local apply_col = 0xFF2E7D32
+            if box_view.waiting or box_view.P then          -- something waits for Apply: the button flashes (about twice a second)
+                apply_col = (math.floor(reaper.time_precise() / 0.3) % 2 == 0) and 0xFF4CD964 or 0xFF2E7D32
+            end
+            reaper.JS_LICE_FillRect(ov.bm, bt.x + 1, bt.y + 1, bt.w - 2, bt.h - 2, bt.cmd == "apply_box" and apply_col or bt.cmd == "cancel_box" and 0xFF8E2B2B or 0xFF333333, 1, "COPY")
             if btn_font then pcall(reaper.JS_LICE_DrawText, ov.bm, btn_font, bt.label, #bt.label, bt.x + 6, bt.y + 3, bt.x + bt.w, bt.y + bt.h) end
         end
     end
     reaper.JS_Composite(st.roll, 0, 0, st.w, st.h, ov.bm, 0, 0, st.w, st.h, true)
     reaper.JS_Window_InvalidateRect(st.roll, 0, 0, st.w, st.h, false)
+    if box_view and (box_view.waiting or box_view.P) and reaper.JS_Window_Update then reaper.JS_Window_Update(st.roll) end          -- the flashing Apply button must repaint also while the mouse rests
 end
 
 -- ---------- snapping to the corners of the notes ----------

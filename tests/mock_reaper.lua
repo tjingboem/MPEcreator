@@ -2329,6 +2329,48 @@ MPECREATOR_TEST.write_now(true)
 end
 
 do
+-- (80) Clear curve flattens a fixed box whose curve runs past the note end (his screenshot: high start, flat, a drop at the box end)
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 60, sel = true }, { s = 1440, e = 1900, ch = 2, pitch = 64, sel = false } }
+W.ccs = {}
+local function cc80(ppq, v) W.ccs[#W.ccs + 1] = { ppq = ppq, msg = 0xE0, ch = 1, m2 = v & 127, m3 = v >> 7 } end
+cc80(479, 14000); cc80(520, 8192); cc80(1700, 8192); cc80(1750, 2000)
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local b80 = MPECREATOR_TEST.box()
+check(b80 and b80.b.locked, "(80) the box is fixed (" .. tostring(b80 and b80.lo) .. "-" .. tostring(b80 and b80.hi) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "flat_box", false); step(8)
+local bent80 = 0
+for _, c in ipairs(ccs_on(1)) do if math.abs((c.m2 | (c.m3 << 7)) - 8192) > 8 then bent80 = bent80 + 1 end end
+check(bent80 == 0, "(80) Clear curve leaves no bent event on the channel (" .. bent80 .. ")")
+end
+
+do
+-- (81) Clear curve after a box stretch (step 5): the stretched, fixed box and its curve go flat
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(false)
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 60, sel = true }, { s = 4000, e = 4400, ch = 1, pitch = 62, sel = false } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(700), py(60) - 25, SHIFTWIN); step()
+for i = 1, 10 do mouse(px(700 + i * 40), py(60) - 25 - i * 2, SHIFTWIN); step() end
+mouse(px(1100), py(60) - 45, 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local s81 = MPECREATOR_TEST.box()
+mouse(px(s81.hi) + 14, py(60), SHIFTWIN); step()
+mouse(px(s81.hi) + 80, py(60), SHIFTWIN); step()
+mouse(px(s81.hi) + 160, py(60), 0); step(6)
+local s82 = MPECREATOR_TEST.box()
+reaper.SetExtState("MPEcreator", "cmd", "flat_box", false); step(8)
+local bent81 = 0
+for _, c in ipairs(ccs_on(1)) do if math.abs((c.m2 | (c.m3 << 7)) - 8192) > 8 then bent81 = bent81 + 1 end end
+check(MPECREATOR_TEST.pend() == nil, "(81) a box edit that waited is dropped by Clear curve (it would draw the old curve again)")
+check(bent81 == 0, "(81) Clear curve after a stretch leaves no bent event (" .. bent81 .. "; box " .. tostring(s82 and (s82.lo .. "-" .. s82.hi)) .. ")")
+MPECREATOR_TEST.write_now(true)
+end
+
+do
 -- (44) the F-key gesture: hold F5 and press the left button (no Win or Shift); without the key nothing happens
 W.ccs = {}
 MPECREATOR_TEST.reset_boxes(); W.notes = { { s = 0, e = 1500, ch = 1, pitch = 60, sel = false } }
