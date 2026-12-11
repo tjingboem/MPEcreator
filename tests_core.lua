@@ -211,5 +211,38 @@ local st = C.curve_samples({ { t = 0, v = 0.2, shape = 1 }, { t = 1, v = 0.9 } }
 check(#st == 3 and st[2].v == 0.2 and st[2].t < 1, "a step holds its value until just before the next point")
 end
 
+-- AutoConnect plan: repeatable, and the three seeds are independent
+do
+    local shapes = { "straight", "ease_in", "ease_out", "s_curve", "s_reverse" }
+    local function plan(a, b, c, extra)
+        local p = { seed_a = a, seed_b = b, seed_c = c, reach = 3, skip = 30, shapes = shapes }
+        for k, v in pairs(extra or {}) do p[k] = v end
+        return C.autoconnect_plan(12, p)
+    end
+    local function targets(pl) local t = {} for i, e in ipairs(pl) do t[i] = e and e.to or 0 end return table.concat(t, ",") end
+    local function shp(pl) local t = {} for i, e in ipairs(pl) do t[i] = e and e.shape or "-" end return table.concat(t, ",") end
+    local function conn(pl) local t = {} for i, e in ipairs(pl) do t[i] = e and 1 or 0 end return table.concat(t, ",") end
+    check(targets(plan(5, 6, 7)) == targets(plan(5, 6, 7)) and shp(plan(5, 6, 7)) == shp(plan(5, 6, 7)), "AutoConnect: the same seeds give the same plan")
+    -- with nothing skipped, the targets depend on seed A only and the shapes on seed B only
+    local base = plan(5, 6, 7, { skip = 0 })
+    check(targets(plan(5, 99, 3, { skip = 0 })) == targets(base), "AutoConnect: seeds B and C do not change which note glides to which")
+    check(shp(plan(8, 6, 3, { skip = 0 })) == shp(base), "AutoConnect: seeds A and C do not change the shapes")
+    check(targets(plan(6, 6, 7, { skip = 0 })) ~= targets(base), "AutoConnect: seed A changes the targets")
+    check(shp(plan(5, 7, 7, { skip = 0 })) ~= shp(base), "AutoConnect: seed B changes the shapes")
+    check(conn(plan(5, 6, 7)) == conn(plan(99, 77, 7)), "AutoConnect: seeds A and B do not change which notes stay unconnected")
+    check(conn(plan(5, 6, 8)) ~= conn(plan(5, 6, 7)), "AutoConnect: seed C changes which notes stay unconnected")
+    local all = plan(1, 1, 1, { skip = 0 })
+    local ok = true
+    for i = 1, 11 do if not (all[i] and all[i].to > i and all[i].to <= i + 3) then ok = false end end
+    check(ok and all[12] == false, "AutoConnect: skip 0 connects every note but the last, at most `reach` ahead")
+    local none = plan(1, 1, 1, { skip = 100 })
+    local any = false for _, e in ipairs(none) do if e then any = true end end
+    check(not any, "AutoConnect: skip 100 leaves every note unconnected")
+    local r1 = plan(3, 3, 3, { skip = 0, reach = 1 })
+    local ok1 = true for i = 1, 11 do if r1[i].to ~= i + 1 then ok1 = false end end
+    check(ok1, "AutoConnect: reach 1 = always the next note")
+    check(plan(3, 3, 3, { shapes = { "straight" }, skip = 0 })[1].shape == "straight", "AutoConnect: only the allowed shapes")
+end
+
 print(string.format("RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

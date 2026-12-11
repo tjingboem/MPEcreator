@@ -129,6 +129,7 @@ end
 R.ImGui_Begin = function() return true, true end
 for _, nme in ipairs({ "Col_TitleBg", "Col_TitleBgActive", "Col_TitleBgCollapsed", "Col_Text" }) do R["ImGui_" .. nme] = function() return 1 end end
 R.ImGui_SetNextItemWidth = function() end; R.ImGui_BeginCombo = function() return false end; R.ImGui_OpenPopup = function() end; R.ImGui_BeginPopup = function() return false end
+R.ImGui_InputInt = function(_, label, v) return false, v end
 R.ImGui_PushStyleColor = function() end; R.ImGui_PopStyleColor = function() end
 R.ImGui_GetForegroundDrawList = function() return 1 end; R.ImGui_GetWindowPos = function() return 0, 0 end; R.ImGui_GetWindowWidth = function() return 500 end
 R.ImGui_CalcTextSize = function() return 100, 12 end; R.ImGui_GetFrameHeight = function() return 20 end; R.ImGui_DrawList_AddText = function() end
@@ -2554,6 +2555,37 @@ do local bent = 0 for _, c in ipairs(ccs_on(1)) do if c.ppq < 1499 and math.abs(
 check(math.abs((v86(700) or 8192) - 8192) <= 8, "(86) Apply erases the bend over the note (" .. tostring(v86(700)) .. ")")
 check(v86(1600) and math.abs(v86(1600) - 11000) < 60, "(86) the curve inside the box stays (" .. tostring(v86(1600)) .. ")")
 MPECREATOR_TEST.reset_boxes()
+end
+
+do
+-- (87) AutoConnect: a plan from three seeds, written as waiting glides; the same seeds give the same result; Cancel takes it back; another seed C changes only which notes stay unconnected
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+local function mk()
+    W.ccs = {}
+    W.notes = {}
+    for i = 1, 8 do W.notes[i] = { s = (i - 1) * 300, e = (i - 1) * 300 + 250, ch = (i - 1) % 4 + 1, pitch = 55 + (i * 5) % 12, sel = true } end
+end
+local function snapshot_ccs() local o = {} for _, c in ipairs(W.ccs) do o[#o + 1] = c.ppq .. ":" .. c.ch .. ":" .. (c.m2 | (c.m3 << 7)) end table.sort(o) return table.concat(o, " ") end
+mk(); want_tool = 6; step(8)
+MPECREATOR_TEST.autoconnect(11, 22, 33, 3, 0); step(10)
+local g1 = MPECREATOR_TEST.glide()
+check(g1 and g1.ac and g1.written and #g1.items == 7, "(87) AutoConnect with nothing skipped writes a glide for every note but the last (" .. tostring(g1 and #g1.items) .. ")")
+local first = snapshot_ccs()
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+check(MPECREATOR_TEST.glide() == nil and snapshot_ccs() == "", "(87) Cancel takes all of it back")
+MPECREATOR_TEST.autoconnect(11, 22, 33, 3, 0); step(10)
+check(snapshot_ccs() == first, "(87) the same seeds give the same result")
+-- a Dice (a new plan) while one waits starts again from the original notes
+MPECREATOR_TEST.autoconnect(12, 22, 33, 3, 0); step(10)
+local g2 = MPECREATOR_TEST.glide()
+check(g2 and g2.ac and g2.written and snapshot_ccs() ~= first, "(87) another seed A gives another plan, the old one is taken back first")
+MPECREATOR_TEST.autoconnect(11, 22, 33, 3, 40); step(10)
+local g3 = MPECREATOR_TEST.glide()
+check(g3 and g3.ac and #g3.items < 7, "(87) with 40 percent unconnected fewer glides are written (" .. tostring(g3 and #g3.items) .. "; " .. tostring(MPECREATOR_TEST.status()) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+check(MPECREATOR_TEST.glide() == nil and snapshot_ccs() ~= "", "(87) Apply keeps the AutoConnect")
+want_tool = 1; step(8)
 end
 
 do

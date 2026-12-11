@@ -12,7 +12,7 @@ ALSO BUILT AND PUSHED: the box edge snaps onto the start/end of notes while drag
 
 NEVER SEEN IN REAPER BY HIM (all built 12 Dec): red status font and its centring (ImGui_Attach), Freehand correction (90% rule), Connect! channel check, Clear curve button, Copy/Paste of the box, box widening in time, red end point, Import in Points.
 
-DECIDED, NOT BUILT: AutoConnect with three seeds and ReaSnap integration (section 2d); manual text for him (section 3).
+AutoConnect with three seeds BUILT 14 Dec (section 2d), awaiting his REAPER test; the ReaSnap integration contract is NOT built; manual text for him (section 3).
 
 UNFINISHED BUSINESS before the AutoConnect idea:
 1. The red end point is uncommitted: test in REAPER, then commit.

@@ -544,4 +544,36 @@ function M.tail_chain(events, note_e, lim, gap)
     return last
 end
 
+-- ---------- AutoConnect: the random plan of connections ----------
+-- A small seeded generator (mulberry32): the same seed always gives the same numbers.
+function M.rng(seed)
+    local a = ((seed or 1) * 2654435761 + 12345) & 0xFFFFFFFF
+    return function()
+        a = (a + 0x6D2B79F5) & 0xFFFFFFFF
+        local t = a
+        t = ((t ~ (t >> 15)) * (t | 1)) & 0xFFFFFFFF
+        t = (t ~ (t + (((t ~ (t >> 7)) * (t | 61)) & 0xFFFFFFFF))) & 0xFFFFFFFF
+        return ((t ~ (t >> 14)) & 0xFFFFFFFF) / 4294967296
+    end
+end
+-- The plan for n notes in glide order: plan[i] = { to = j, shape = name } (note i glides to the later note j) or false (note i stays unconnected).
+-- THREE seeds, so one aspect can be varied while the others stay: seed_a = which note glides to which (a later note, at most `reach` ahead),
+-- seed_b = the shape of each glide (one of `shapes`), seed_c = which notes stay unconnected (`skip` percent of them). Every aspect draws its numbers for
+-- every note, whatever the other aspects decided, so changing one seed never changes the other two aspects.
+function M.autoconnect_plan(n, p)
+    local ra, rb, rc = M.rng(p.seed_a), M.rng(p.seed_b), M.rng(p.seed_c)
+    local shapes = p.shapes
+    local plan = {}
+    for i = 1, n do
+        local da, db, dc = ra(), rb(), rc()
+        local ahead = math.min(math.max(1, p.reach or 1), n - i)
+        if ahead < 1 or dc * 100 < (p.skip or 0) or not shapes or #shapes == 0 then
+            plan[i] = false
+        else
+            plan[i] = { to = i + 1 + math.floor(da * ahead), shape = shapes[1 + math.floor(db * #shapes)] }
+        end
+    end
+    return plan
+end
+
 return M

@@ -52,6 +52,17 @@ local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiti
            }   -- tool 1 Freehand, 2 Flat, 4 Points, 6 Glide   -- mod 1 = Ctrl+Alt, 2 = Win, 3 = Shift+Win, 4 = an F-key (S.fkey)
 local saved_range = tonumber(reaper.GetExtState("MPEcreator", "range")) or tonumber(reaper.GetExtState("ReaMPE", "range"))   -- (the old name as fallback)
 S.lift_preset = tonumber(reaper.GetExtState("MPEcreator", "lift_preset")) or 1
+-- AutoConnect (Connect notes): three seeds (0 = a new random one each time), reach, the share of notes that stay unconnected, and the allowed shapes
+S.ac_list = { { "straight", "Straight" }, { "ease_in", "Slow start" }, { "ease_out", "Slow end" }, { "s_curve", "S-curve" }, { "s_reverse", "Reverse S" } }
+do
+    local function num(k, d) local v = tonumber(reaper.GetExtState("MPEcreator", k)); return v or d end
+    S.ac_seed_a, S.ac_seed_b, S.ac_seed_c = num("ac_a", 0), num("ac_b", 0), num("ac_c", 0)
+    S.ac_reach, S.ac_skip = num("ac_reach", 3), num("ac_skip", 25)
+    S.ac_shapes = {}
+    local str = reaper.GetExtState("MPEcreator", "ac_shapes")
+    for _, sh in ipairs(S.ac_list) do S.ac_shapes[sh[1]] = (str == "") and true or (str:find(sh[1], 1, true) ~= nil) end
+end
+S.ac_used = nil          -- the seeds the last AutoConnect really used { a, b, c }
 S.show_release = reaper.GetExtState("MPEcreator", "show_release") == "1"          -- the flat line of the release and its drop to neutral: hidden unless he switched it on (remembered)
 S.runup = reaper.GetExtState("MPEcreator", "runup") == "1"          -- Tick in front: off unless he switched it on (remembered)
 do          -- the gesture keys are remembered: 1..4 (see S above) and the number of the F-key (1 = F1 ... 19 = F19)
@@ -1866,13 +1877,14 @@ end
 -- A note keeps its channel while it needs it: from its start until its end plus the release time (the last pitch is held that long). A later
 -- note may take that channel only after that. The channels already used by the other notes of the take are respected. A note that changes
 -- channel takes its pitch bends (reset, curve and tail) along. One undo step.
-local function assign_channels(take, single_next)          -- single_next: the one selected note glides to this (unselected) note
+local function assign_channels(take, single_next, targets)          -- single_next: the one selected note glides to this (unselected) note; targets (AutoConnect): note key -> start of the note it glides to
     local sel = glide_notes(take)
-    if #sel < 2 and not (#sel == 1 and single_next) then S.status = "Assign channels: select two or more notes"; return 0, 0 end
+    if #sel < 2 and not (#sel == 1 and single_next) and not targets then S.status = "Assign channels: select two or more notes"; return 0, 0 end
     refresh_cache(take)
     local nxt_s = {}          -- no release time in Glide: a note's channel is busy until its glide has arrived (the start of the next note in the glide order)
     for i, n in ipairs(sel) do nxt_s[n.key] = sel[i + 1] and sel[i + 1].s or nil end
-    if #sel == 1 then nxt_s[sel[1].key] = single_next.s end
+    if #sel == 1 and single_next then nxt_s[sel[1].key] = single_next.s end
+    if targets then nxt_s = targets end
     local function occ_end(n)
         return math.max(n.e, nxt_s[n.key] or 0) + 2
     end
@@ -2016,7 +2028,7 @@ local function glide_guard(take, G)
     local bad = glide_conflicts(take, G)
     if #bad == 0 then return true end
     local single = #glide_notes(take) == 1 and G.items[1] and G.items[1].B or nil
-    local moved = assign_channels(take, single)
+    local moved = assign_channels(take, single, G.targets)
     local again = glide_conflicts(take, G)
     if #again > 0 then
         S.status = string.format("Connect: no free channel for the glide (%d notes in the way): nothing written", #again)
@@ -2870,6 +2882,51 @@ local function frame()
             end
         end
     end
+    if S.ac_req then
+        S.ac_req = false
+        if not stroke then
+            local gnotes = glide_notes(st.take)
+            if #gnotes < 2 then S.status = "AutoConnect: select two or more notes"
+            else
+                -- a waiting AutoConnect or Connect is taken back first, so the new plan starts from the original notes and channels (Dice = Cancel + plan again)
+                if glide and glide.snap and glide.written then restore_snapshot(st.take, glide.snap) end
+                glide = nil
+                local used, k = {}, 0
+                for _, name in ipairs({ "a", "b", "c" }) do
+                    k = k + 1
+                    local v = S["ac_seed_" .. name]
+                    used[name] = (v and v >= 1) and math.floor(v) or (math.floor(reaper.time_precise() * 1000 + k * 7919) % 9999) + 1
+                end
+                local shapes = {}
+                for _, sh in ipairs(S.ac_list) do if S.ac_shapes[sh[1]] then shapes[#shapes + 1] = sh[1] end end
+                if #shapes == 0 then S.status = "AutoConnect: tick at least one shape"
+                else
+                    local plan = C.autoconnect_plan(#gnotes, { seed_a = used.a, seed_b = used.b, seed_c = used.c, reach = S.ac_reach, skip = S.ac_skip, shapes = shapes })
+                    refresh_cache(st.take)
+                    local items, targets = {}, {}
+                    for i, e in ipairs(plan) do
+                        if e then
+                            local it = glide_item(st.take, gnotes[i], gnotes[e.to])
+                            it.touched = true
+                            it.gv = it.tv
+                            glide_set_preset(it, e.shape)
+                            items[#items + 1] = it
+                            targets[gnotes[i].key] = gnotes[e.to].s
+                        end
+                    end
+                    S.ac_used = { used.a, used.b, used.c }
+                    if #items == 0 then S.status = string.format("AutoConnect: no connection came out (seeds %d / %d / %d): try other seeds or skip fewer notes", used.a, used.b, used.c)
+                    else
+                        glide = { items = items, key = glide_sig(gnotes), hash = cache.hash, targets = targets, ac = true }
+                        local okg = glide_trial(st.take)
+                        refresh_cache(st.take)
+                        if okg then S.status = string.format("AutoConnect: %d glides, seeds %d / %d / %d (notes, shapes, unconnected), waiting: Apply to finish, Cancel to take them back", #items, used.a, used.b, used.c)
+                        else glide = nil end
+                    end
+                end
+            end
+        end
+    end
     if glide_preset_req then
         local name = glide_preset_req
         glide_preset_req = nil
@@ -3603,6 +3660,44 @@ local function gui()
                     reaper.ImGui_SameLine(ctx)
                     reaper.ImGui_TextDisabled(ctx, "(every selected note glides to the next one)")
                     reaper.ImGui_TextDisabled(ctx, "The curve presets are the buttons at the top of the roll (Shift+Win click).")
+                    reaper.ImGui_Separator(ctx)
+                    reaper.ImGui_Text(ctx, "AutoConnect: random connections between the selected notes")
+                    local function save_ac()
+                        reaper.SetExtState("MPEcreator", "ac_a", tostring(S.ac_seed_a), true); reaper.SetExtState("MPEcreator", "ac_b", tostring(S.ac_seed_b), true)
+                        reaper.SetExtState("MPEcreator", "ac_c", tostring(S.ac_seed_c), true); reaper.SetExtState("MPEcreator", "ac_reach", tostring(S.ac_reach), true)
+                        reaper.SetExtState("MPEcreator", "ac_skip", tostring(S.ac_skip), true)
+                        local t = {}
+                        for _, sh in ipairs(S.ac_list) do if S.ac_shapes[sh[1]] then t[#t + 1] = sh[1] end end
+                        reaper.SetExtState("MPEcreator", "ac_shapes", table.concat(t, ","), true)
+                    end
+                    local function seed_row(label, key, tip)
+                        reaper.ImGui_SetNextItemWidth(ctx, 90)
+                        local ch, v = reaper.ImGui_InputInt(ctx, label, S[key], 0, 0)
+                        if ch then S[key] = math.max(0, math.min(9999, v)); save_ac() end
+                        if reaper.ImGui_IsItemHovered(ctx) then reaper.ImGui_SetTooltip(ctx, tip .. "\n0 = a new random seed every time (the one used is shown below).") end
+                        reaper.ImGui_SameLine(ctx)
+                        if reaper.ImGui_Button(ctx, "Dice##" .. key) then S[key] = math.floor(reaper.time_precise() * 1000 + #key * 31) % 9999 + 1; save_ac(); S.ac_req = true end
+                    end
+                    seed_row("A: who glides to whom", "ac_seed_a", "Seed A: which note glides to which later note.")
+                    seed_row("B: the shapes", "ac_seed_b", "Seed B: the shape of each glide.")
+                    seed_row("C: who stays unconnected", "ac_seed_c", "Seed C: which notes get no glide.")
+                    reaper.ImGui_SetNextItemWidth(ctx, 150)
+                    local cr, rv = reaper.ImGui_SliderInt(ctx, "Reach (notes ahead)", S.ac_reach, 1, 8); if cr then S.ac_reach = rv; save_ac() end
+                    reaper.ImGui_SetNextItemWidth(ctx, 150)
+                    local cs, sv = reaper.ImGui_SliderInt(ctx, "Unconnected (%)", S.ac_skip, 0, 100); if cs then S.ac_skip = sv; save_ac() end
+                    for i, sh in ipairs(S.ac_list) do
+                        local chk, on = reaper.ImGui_Checkbox(ctx, sh[2], S.ac_shapes[sh[1]])
+                        if chk then S.ac_shapes[sh[1]] = on; save_ac() end
+                        if i < #S.ac_list then reaper.ImGui_SameLine(ctx) end
+                    end
+                    if reaper.ImGui_Button(ctx, "AutoConnect!") then S.ac_req = true end
+                    reaper.ImGui_SameLine(ctx)
+                    if reaper.ImGui_Button(ctx, "Dice all") then
+                        local t = math.floor(reaper.time_precise() * 1000)
+                        S.ac_seed_a, S.ac_seed_b, S.ac_seed_c = t % 9999 + 1, (t * 7 + 13) % 9999 + 1, (t * 13 + 29) % 9999 + 1
+                        save_ac(); S.ac_req = true
+                    end
+                    if S.ac_used then reaper.ImGui_TextDisabled(ctx, string.format("Last used seeds: %d / %d / %d (A / B / C)", S.ac_used[1], S.ac_used[2], S.ac_used[3])) end
                     reaper.ImGui_Text(ctx, "Order of the glides:")
                     reaper.ImGui_SameLine(ctx)
                     if reaper.ImGui_RadioButton(ctx, "by pitch (notes that start together)", S.glide_order == "pitch") then S.glide_order = "pitch"; reaper.SetExtState("MPEcreator", "glide_order", "pitch", true) end
@@ -3732,6 +3827,6 @@ local function main()
 end
 reaper.atexit(remove_overlay)
 if MPECREATOR_TEST then MPECREATOR_TEST.written = function() return written end; MPECREATOR_TEST.sel = function() return sel_cache.list end
-    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.conn = function() return conn end; MPECREATOR_TEST.links = function() local n = 0; for _ in pairs(pers_load(cache.take).link) do n = n + 1 end; return n end; MPECREATOR_TEST.sel_fix = function() return sel_fix end; MPECREATOR_TEST.reset_boxes = function() boxes = {}; isel = nil; conn = nil; last_sel = nil; detach_press = false; box_memo = { key = nil, box = nil } end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.runup = function(v) S.runup = v and true or false end; MPECREATOR_TEST.show_box = function(v) if v ~= nil then S.show_box = v end; return S.show_box end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.endpt = function() if endpt_view then return endpt_view.x, endpt_view.y end end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.preset = function(n) glide_preset_req = n end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
+    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.conn = function() return conn end; MPECREATOR_TEST.links = function() local n = 0; for _ in pairs(pers_load(cache.take).link) do n = n + 1 end; return n end; MPECREATOR_TEST.sel_fix = function() return sel_fix end; MPECREATOR_TEST.reset_boxes = function() boxes = {}; isel = nil; conn = nil; last_sel = nil; detach_press = false; box_memo = { key = nil, box = nil } end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.runup = function(v) S.runup = v and true or false end; MPECREATOR_TEST.show_box = function(v) if v ~= nil then S.show_box = v end; return S.show_box end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.endpt = function() if endpt_view then return endpt_view.x, endpt_view.y end end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.autoconnect = function(a, b, c, reach, skip) S.ac_seed_a, S.ac_seed_b, S.ac_seed_c = a, b, c; S.ac_reach, S.ac_skip = reach or 3, skip or 0; S.ac_req = true end; MPECREATOR_TEST.preset = function(n) glide_preset_req = n end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
     MPECREATOR_TEST.roundtrip = function(ctl) return dec_ctl(enc_ctl(ctl)) end; MPECREATOR_TEST.activate = function(take, note) activate(take, note) return active.ctl end end   -- for tests/mock_reaper.lua only
 main()
