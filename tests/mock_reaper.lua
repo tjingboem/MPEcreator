@@ -2393,7 +2393,22 @@ for i = 1, 6 do mouse(px(800 + i * 30), py(60), SHIFTWIN | 4); step() end
 mouse(px(980), py(60), 0); step(8)
 local i82 = MPECREATOR_TEST.box()
 check(i82 and i82.b.inner and i82.lo >= 780 and i82.hi <= 1000, "(82) a drag inside the solid box makes an inner selection (" .. tostring(i82 and (i82.lo .. "-" .. i82.hi)) .. ")")
+-- the edges of the selection can be moved: press on the right edge and drag it 60 px to the right, then the left edge 40 px to the left
+local hi_b = i82.hi
+mouse(px(hi_b), py(60), SHIFTWIN | 4); step()
+for i = 1, 4 do mouse(px(hi_b) + i * 15, py(60), SHIFTWIN | 4); step() end
+mouse(px(hi_b) + 60, py(60), 0); step(8)
+local r82 = MPECREATOR_TEST.box()
+check(r82 and r82.b.inner and r82.hi > hi_b + 20 and r82.lo == i82.lo, "(82) the right edge of the selection moves, the left stays (" .. tostring(r82 and (r82.lo .. "-" .. r82.hi)) .. " from " .. i82.lo .. "-" .. hi_b .. ")")
+local lo_b = r82.lo
+mouse(px(lo_b), py(60), SHIFTWIN | 4); step()
+for i = 1, 4 do mouse(px(lo_b) - i * 10, py(60), SHIFTWIN | 4); step() end
+mouse(px(lo_b) - 40, py(60), 0); step(8)
+local l82 = MPECREATOR_TEST.box()
+check(l82 and l82.b.inner and l82.lo < lo_b - 20 and l82.hi == r82.hi, "(82) the left edge moves too (" .. tostring(l82 and (l82.lo .. "-" .. l82.hi)) .. ")")
+i82 = l82
 reaper.SetExtState("MPEcreator", "cmd", "flat_box", false); step(8)
+check(math.abs(val82(i82.lo + 8) - 8192) <= 8 and math.abs(val82(i82.hi - 8) - 8192) <= 8, "(82) the flat part is the whole width of the selection (" .. tostring(val82(i82.lo + 8)) .. ", " .. tostring(val82(i82.hi - 8)) .. ")")
 check(math.abs(val82(900) - 8192) <= 8, "(82) Clear curve flattens inside the selection (" .. tostring(val82(900)) .. ")")
 check(math.abs(val82(600) - out_before) <= 8 and out_before and math.abs(out_before - 8192) > 100, "(82) and leaves the curve outside it alone (" .. tostring(val82(600)) .. " vs " .. tostring(out_before) .. ")")
 -- drawing inside the selection: a stroke across the whole note changes only the selected stretch

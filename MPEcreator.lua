@@ -1109,7 +1109,7 @@ local function flat_box(take, b)
         S.status = string.format("box flat: %d bends removed", removed)
         return
     end
-    local out = limited(take, n, { { ppq = b.lo, value = 8192 }, { ppq = b.hi, value = 8192 } }, { b.lo, b.hi }, true)
+    local out = limited(take, n, { { ppq = b.lo, value = 8192 }, { ppq = b.hi, value = 8192 } }, { b.lo, b.hi }, true, 0)          -- edge 0: the flat part is the whole width of the box or selection, no blending into the old curve
     local ch = out and write_curve(take, n, out, "flat box", false)
     written = nil
     S.status = ch and "box flat" or (S.lim_note or "nothing to change here")
@@ -2210,7 +2210,7 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             reaper.JS_LICE_Line(ov.bm, ox1, oy2, ox2, oy2, 0xFFFFFFFF, 0.85, "COPY", false)
             reaper.JS_LICE_Line(ov.bm, ox1, oy1, ox1, oy2, 0xFFFFFFFF, 0.85, "COPY", false)
             reaper.JS_LICE_Line(ov.bm, ox2, oy1, ox2, oy2, 0xFFFFFFFF, 0.85, "COPY", false)
-            col = 0xFF40C8FF
+            col = (math.floor(reaper.time_precise() / 0.3) % 2 == 0) and 0xFF40C8FF or 0xFFC8F4FF          -- the selection flashes: cyan and pale cyan, so it is not missed inside the white box
         end
         local function seg(x1, y1, x2, y2) reaper.JS_LICE_Line(ov.bm, math.floor(x1), math.floor(y1), math.floor(x2), math.floor(y2), col, a_, "COPY", false) end
         -- the border: dashed while the box can still change by itself (it follows and widens with the curve), solid when it is locked
@@ -2369,7 +2369,7 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
     end
     reaper.JS_Composite(st.roll, 0, 0, st.w, st.h, ov.bm, 0, 0, st.w, st.h, true)
     reaper.JS_Window_InvalidateRect(st.roll, 0, 0, st.w, st.h, false)
-    if box_view and (box_view.waiting or box_view.P) and reaper.JS_Window_Update then reaper.JS_Window_Update(st.roll) end          -- the flashing Apply button must repaint also while the mouse rests
+    if box_view and (box_view.waiting or box_view.P or box_view.b.inner) and reaper.JS_Window_Update then reaper.JS_Window_Update(st.roll) end          -- the flashing Apply button must repaint also while the mouse rests
 end
 
 -- ---------- snapping to the corners of the notes ----------
@@ -2963,6 +2963,11 @@ local function frame()
                 local o = (isel and isel.key == bkey(st.take, note) and isel.outer) or (cur_box.locked and boxes[bkey(st.take, note)]) or nil
                 local pp = mapper.ppq(rx)
                 if o and o.lo and pp >= o.lo and pp <= o.hi then stroke.inner = true; stroke.outer = { lo = o.lo, hi = o.hi, At = o.At, Ab = o.Ab, locked = o.locked } end
+                local cur = isel and isel.key == bkey(st.take, note) and boxes[isel.key] or nil          -- a press on an edge of the existing selection moves that edge only
+                if cur and stroke.inner then
+                    if math.abs(rx - mapper.x(cur.lo)) <= 8 and math.abs(rx - mapper.x(cur.lo)) <= math.abs(rx - mapper.x(cur.hi)) then stroke.edge = "l"
+                    elseif math.abs(rx - mapper.x(cur.hi)) <= 8 then stroke.edge = "r" end
+                end
             end
             S.status = string.format("note %d (pitch %d, channel %d)", note.idx, note.pitch, note.ch + 1)
         else
@@ -3104,7 +3109,15 @@ local function frame()
             -- Shift+Ctrl+Win (every tool): drag a box over a stretch of the note; nothing is written
             stroke.x1 = math.min(stroke.x1 or stroke.x0, rxx)
             stroke.x2 = math.max(stroke.x2 or stroke.x0, rxx)
-            if stroke.x2 - stroke.x1 >= 6 then
+            if stroke.edge and isel and boxes[isel.key] then          -- one edge of the selection follows the pointer; the other stays
+                local cur, o = boxes[isel.key], isel.outer
+                local here = math.floor(mapper.ppq(rxx) + 0.5)
+                local nb = { lo = cur.lo, hi = cur.hi, At = cur.At, Ab = cur.Ab, locked = true }
+                if stroke.edge == "l" then nb.lo = math.max(o.lo, math.min(here, cur.hi - 4)) else nb.hi = math.min(o.hi, math.max(here, cur.lo + 4)) end
+                boxes[isel.key] = nb
+                stroke.moved = true
+                S.status = string.format("selection: ticks %.0f-%.0f (a click ends it)", nb.lo, nb.hi)
+            elseif stroke.x2 - stroke.x1 >= 6 then
                 local n = stroke.note
                 refresh_cache(st.take)
                 local bx = { lo = math.max(lead_floor(n), math.ceil(mapper.ppq(stroke.x1))), hi = math.min(chan_limit(n), math.floor(mapper.ppq(stroke.x2))) }
@@ -3178,7 +3191,8 @@ local function frame()
         local events, lead
         if S.bypass and stroke.tool <= 3 then
             -- Shift+Ctrl+Win only makes the box: a drag set it, a click gives the default box back
-            if not (stroke.x1 and stroke.x2 - stroke.x1 >= 6) then
+            if stroke.edge then S.status = "selection edge moved (a click elsewhere ends it)"
+            elseif not (stroke.x1 and stroke.x2 - stroke.x1 >= 6) then
                 if isel then end_isel(); S.status = "selection ended"
                 else boxes[bkey(st.take, n)] = nil; S.status = "box: back to the default (the whole note and its release)" end
             end
