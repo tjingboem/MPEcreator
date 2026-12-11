@@ -829,7 +829,9 @@ local function box_for(take, note, nocustom)
     end
     local b = (not nocustom) and boxes[bkey(take, note)] or nil
     local floor = lead_floor(note)
-    local lo, hi = find_leadin(take, note, ch) or note.s, math.max(last, tail or last)        -- by default from the lead-in (if the note has one)
+    -- by default from the lead-in (if the note has one), else from the tick before the note: the bend then has its value before the note starts (no jump from
+    -- the middle line); not when the previous note on the channel still occupies that tick
+    local lo, hi = find_leadin(take, note, ch) or ((note.s > 0 and floor <= note.s - 1) and note.s - 1 or note.s), math.max(last, tail or last)
     if b and b.lo then lo, hi = math.max(floor, b.lo), math.min(lim, b.hi) end
     if hi - lo < 4 then lo, hi = note.s, math.max(last, note.s + 4) end
     local pts = { { ppq = lo, value = C.value_at(ev, lo) } }

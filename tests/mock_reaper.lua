@@ -2172,6 +2172,25 @@ check(f480 and f480 < 8192 - 100, "(73) the curve has its first value at the not
 end
 
 do
+-- (74) the box starts one tick before the note, so the bend has its value before the note starts (not when the note starts at 0 or touches the previous one)
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+local eb = MPECREATOR_TEST.box()
+check(eb and eb.lo == 479, "(74) the box starts one tick before the note (" .. tostring(eb and eb.lo) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+MPECREATOR_TEST.import({ entry = { kind = "curve", name = "low", points = { { t = 0, v = 0.1 }, { t = 0.5, v = 0.9 }, { t = 1, v = 0.1 } } } })
+step(8)
+local first
+for _, c in ipairs(ccs_on(1)) do if not first or c.ppq < first.ppq then first = { ppq = c.ppq, v = c.m2 | (c.m3 << 7) } end end
+check(first and first.ppq == 479 and first.v < 8192 - 100, "(74) the first bend sits one tick before the note and has the first value of the curve (" .. tostring(first and (first.ppq .. ":" .. first.v)) .. ")")
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }; MPECREATOR_TEST.reset_boxes(); step(8)
+check(MPECREATOR_TEST.box().lo == 0, "(74) a note that starts at tick 0 has its box from 0")
+end
+
+do
 -- (44) the F-key gesture: hold F5 and press the left button (no Win or Shift); without the key nothing happens
 W.ccs = {}
 MPECREATOR_TEST.reset_boxes(); W.notes = { { s = 0, e = 1500, ch = 1, pitch = 60, sel = false } }
