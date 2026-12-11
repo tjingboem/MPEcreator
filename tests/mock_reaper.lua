@@ -2531,6 +2531,32 @@ MPECREATOR_TEST.reset_boxes()
 end
 
 do
+-- (86) a box dragged (Ctrl) behind the note: Apply erases the bend over the note; the curve inside the box stays
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 60, sel = true } }
+W.ccs = {}
+local function cc86(ppq, v) W.ccs[#W.ccs + 1] = { ppq = ppq, msg = 0xE0, ch = 1, m2 = v & 127, m3 = v >> 7 } end
+cc86(479, 9000); cc86(700, 10500); cc86(1000, 9500); cc86(1440, 9500); cc86(1550, 11000); cc86(1680, 7000)
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+local b86 = MPECREATOR_TEST.box()
+local function v86(t) local v; for _, c in ipairs(ccs_on(1)) do if c.ppq <= t then v = c.m2 | (c.m3 << 7) end end return v end
+local CTRLW = SHIFTWIN | 4
+mouse(px(b86.lo) - 14, py(60), CTRLW); step()
+mouse(px(1000), py(60), CTRLW); step()
+mouse(px(1500), py(60), CTRLW); step()
+mouse(px(1500), py(60), 0); step(8)
+check(v86(700) and math.abs(v86(700) - 10500) < 60, "(86) nothing is erased while the box is only dragged (" .. tostring(v86(700)) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+do local bent = 0 for _, c in ipairs(ccs_on(1)) do if c.ppq < 1499 and math.abs((c.m2 | (c.m3 << 7)) - 8192) > 8 then bent = bent + 1 end end
+   local steps = 0 for _, c in ipairs(ccs_on(1)) do if c.ppq < 1499 and c.shape ~= 0 and (c.ppq ~= 479 and c.ppq ~= 1499) then steps = steps + 1 end end
+   check(bent == 0 and steps == 0, "(86) no bent event and no leftover point before the box (" .. bent .. ", " .. steps .. ")") end
+check(math.abs((v86(700) or 8192) - 8192) <= 8, "(86) Apply erases the bend over the note (" .. tostring(v86(700)) .. ")")
+check(v86(1600) and math.abs(v86(1600) - 11000) < 60, "(86) the curve inside the box stays (" .. tostring(v86(1600)) .. ")")
+MPECREATOR_TEST.reset_boxes()
+end
+
+do
 -- (44) the F-key gesture: hold F5 and press the left button (no Win or Shift); without the key nothing happens
 W.ccs = {}
 MPECREATOR_TEST.reset_boxes(); W.notes = { { s = 0, e = 1500, ch = 1, pitch = 60, sel = false } }

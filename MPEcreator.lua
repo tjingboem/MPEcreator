@@ -1483,6 +1483,27 @@ local function pstroke_trial(take)
     return true
 end
 -- Apply fixes the box: the canvas you sized (a box of your own) or else the default box that fits the written curve becomes solid (`locked`)
+-- Apply of a box that was moved (Ctrl on an edge) erases every bend of the note's curve that lies outside the box (his rule): the note starts neutral, what is
+-- inside the box stays. Returns true when something was erased.
+local function erase_outside(take, n, nb)
+    refresh_cache(take)
+    local ev = cache.ev[n.ch] or {}
+    local d = box_for(take, n, true)          -- the curve as written
+    local lo, hi = math.floor(nb.lo), math.floor(math.min(nb.hi, chan_limit(n)))
+    local outside = false
+    for _, e in ipairs(ev) do
+        if e.ppq >= d.lo and e.ppq <= d.hi and (e.ppq < lo or e.ppq > hi) and math.abs(e.value - 8192) > 8 then outside = true break end
+    end
+    if not outside then return false end
+    local evs = {}
+    if n.s > 0 and lo > n.s - 1 then evs[1] = { ppq = math.max(lead_floor(n), n.s - 1), value = 8192 } end          -- the note starts neutral
+    local v_lo = math.floor(C.value_at(ev, lo) + 0.5)
+    if evs[1] and math.abs(v_lo - 8192) > 8 and lo - 1 > evs[1].ppq then evs[#evs + 1] = { ppq = lo - 1, value = 8192 } end          -- neutral right up to the box, then the jump (no slanted line over the empty stretch)
+    evs[#evs + 1] = { ppq = lo, value = v_lo }
+    for _, e in ipairs(ev) do if e.ppq > lo and e.ppq < hi then evs[#evs + 1] = { ppq = e.ppq, value = e.value } end end
+    evs[#evs + 1] = { ppq = hi, value = math.floor(C.value_at(ev, hi) + 0.5) }
+    return write_curve(take, n, evs, "erase outside the box", false) ~= nil
+end
 local function fix_box(take, note)
     local key = bkey(take, note)
     local c = boxes[key]
@@ -2946,9 +2967,15 @@ local function frame()
             elseif cur_box and S.tool ~= 6 and not stroke and not cur_box.locked then
                 local key = bkey(st.take, cur_box.note)          -- nothing waits: Apply fixes the box as it is (solid)
                 local c = boxes[key]
+                local erased = false
+                if c and c.lo and not cur_box.inner then          -- a box of your own: what lies outside it goes
+                    local nn = find_note(st.take, cur_box.note)
+                    if nn then erased = erase_outside(st.take, nn, cur_box) end
+                end
                 boxes[key] = { lo = cur_box.lo, hi = cur_box.hi, At = cur_box.At, Ab = cur_box.Ab, locked = true }
                 box_memo = { key = nil, box = nil }
-                S.status = "box fixed: it keeps this size; drag a handle to change it again"
+                written = nil
+                S.status = erased and "box fixed: the curve outside it is erased (Undo brings it back)" or "box fixed: it keeps this size; drag a handle to change it again"
             else S.status = "Apply arrived, but nothing is waiting" end
         elseif cmd == "delete_box" then
             if S.tool == 6 or stroke or not cur_box then S.status = "Delete: select exactly one note (not in Connect notes)"
@@ -3264,8 +3291,8 @@ local function frame()
         stroke = nil
     elseif stroke and not gesture and stroke.tool == 5 and stroke.kind == "boxedge" then
         stroke = nil
-        S.status = "box set: tools now work inside it"
-    elseif stroke and not gesture and stroke.tool == 5 then
+        S.status = "box set: tools now work inside it (Apply erases the curve outside it)"
+        elseif stroke and not gesture and stroke.tool == 5 then
         local b, p = stroke.box, stroke.p
         if pend and pend.b.flat and #pend.dots == 0 then
             apply_pend(st.take, true)               -- a box without a curve has nothing to write: the canvas is simply set (dashed until Apply)
