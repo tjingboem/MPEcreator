@@ -1054,10 +1054,18 @@ local function button_at(mapper, b, P, roll_w, x, y, waiting)
     end
 end
 -- Flat: the content of the box becomes neutral (the whole box = what Reset to Flat does, with the release tail)
+-- a box of your own that is smaller than the written curve (it covers only a stretch); a canvas that covers the whole curve counts as no box here
+local function partial_box(take, n)
+    local c = boxes[bkey(take, n)]
+    if not (c and c.lo) then return nil end
+    local d = box_for(take, n, true)
+    if c.lo <= d.lo + 1 and c.hi >= d.hi - 1 then return nil end
+    return c
+end
 local function flat_box(take, b)
     local n = find_note(take, b.note)
     if not n then return end
-    local custom = boxes[bkey(take, b.note)]
+    local custom = partial_box(take, n)
     if not (custom and custom.lo) then
         local removed = reset_note(take, n)
         written = nil
@@ -1417,12 +1425,21 @@ local function pstroke_trial(take)
     S.t_trial = (reaper.time_precise() - t0) * 1000
     return true
 end
+-- Apply fixes the box: the canvas you sized (a box of your own) or else the default box that fits the written curve becomes solid (`locked`)
+local function fix_box(take, note)
+    local key = bkey(take, note)
+    local c = boxes[key]
+    if c and c.locked then return end
+    refresh_cache(take)
+    local b = (c and c.lo) and box_for(take, note) or box_for(take, note, true)
+    boxes[key] = { lo = b.lo, hi = b.hi, At = b.At, Ab = b.Ab, locked = true }
+    box_memo = { key = nil, box = nil }
+end
 local function apply_stroke(take)
     local n = find_note(take, pstroke.note)
     if not (n and pstroke.written) and not pstroke_trial(take) then pstroke = nil; return end
     n = find_note(take, pstroke.note)
-    local canvas = boxes[bkey(take, n)] and boxes[bkey(take, n)].lo
-    if canvas and not boxes[bkey(take, n)].locked then boxes[bkey(take, n)] = nil end          -- the box now fits the written curve (a locked box stays)
+    fix_box(take, n)          -- Apply: a fixed box (solid) and a fixed curve (yellow); a canvas that was already fixed stays as it is
     written = nil
     pstroke = nil
     S.status = "applied: the line is final, the box fits it"
@@ -1663,7 +1680,7 @@ local function clear_curve(take, cb)
     if not cb then S.status = "Clear curve: select exactly one note"; return end
     local n = find_note(take, cb.note)
     if not n then return end
-    local custom = boxes[bkey(take, cb.note)]
+    local custom = partial_box(take, n)
     if not (custom and custom.lo) then
         local rlo = time_range(take, n)
         if rlo == false then S.status = "Clear curve: the time selection does not touch this note"; return end
@@ -1706,14 +1723,16 @@ local function paste_box(take)
         local n = find_note(take, nn)
         if n then
             local evs = {}
-            for _, c in ipairs(clip.ev) do evs[#evs + 1] = { ppq = math.floor(n.s + c.d + 0.5), value = c.v } end
-            local out = limited(take, n, evs, { n.s, n.s + clip.w }, true)
+            -- the copied box began one tick before its note (the tick in front), so the pasted one does too
+            local base = (n.s > 0 and lead_floor(n) <= n.s - 1) and n.s - 1 or n.s
+            for _, c in ipairs(clip.ev) do evs[#evs + 1] = { ppq = math.floor(base + c.d + 0.5), value = c.v } end
+            local out = limited(take, n, evs, { base, base + clip.w }, true, nil, true, base + clip.w)          -- the pasted line keeps its own start and end (no blend into flat)
             local ch = out and write_curve(take, n, out, "paste box", false)
             if ch then
                 done = done + 1
                 local nn2 = find_note(take, nn)
                 local key = bkey(take, nn2 or n)
-                boxes[key] = { lo = n.s, hi = n.s + clip.w }
+                boxes[key] = { lo = base, hi = base + clip.w }
                 keys[#keys + 1] = key
             end
         end
@@ -2746,7 +2765,7 @@ local function frame()
             elseif cur_box then drop_pend(st.take); if pstroke then cancel_stroke(st.take) end; cur_box = get_box(st.take); clear_curve(st.take, cur_box); active = nil
             else S.status = "Clear curve: select exactly one note" end
         elseif cmd == "apply_box" then
-            if paste and not stroke then paste = nil; S.status = "paste applied"
+            if paste and not stroke then for _, k in ipairs(paste.keys) do if boxes[k] then boxes[k].locked = true end end; paste = nil; S.status = "paste applied"
             elseif glide and glide.written and not stroke then glide = nil; S.status = "glide applied"
             elseif pstroke and not stroke then apply_stroke(st.take)
             elseif pend and not stroke then apply_pend(st.take)

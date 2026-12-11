@@ -1797,7 +1797,7 @@ for _, case in ipairs({ "applied", "waiting" }) do
     if case == "applied" then reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8) end
     local had = false
     for _, c in ipairs(W.ccs) do if c.msg == 0xE0 and math.abs((c.m2 | (c.m3 << 7)) - 8192) > 100 then had = true end end
-    local dx = (case == "waiting") and 400 or 332          -- (Apply and Cancel push the other buttons to the right while something waits)
+    local dx = (case == "waiting") and 400 or 280          -- (after Apply the box is solid: no Apply button)          -- (Apply and Cancel push the other buttons to the right while something waits)
     mouse(LEFT + dx, TOP + 14, SHIFTWIN); step(); mouse(LEFT + dx, TOP + 14, 0); step(8)
     MPECREATOR_TEST.show_box(true); step(4)
     local still = false
@@ -2247,6 +2247,52 @@ check(W.notes[1].s == 1, "(76) not repeated")
 local bx = MPECREATOR_TEST.box()
 check(bx and bx.lo == 0, "(76) the box now starts one tick before the note, at item tick 0 (" .. tostring(bx and bx.lo) .. ")")
 MPECREATOR_TEST.runup(false); MOCK_ITEMV.C_LOCK = 1; MOCK_ITEMV.D_POSITION = 10.0; MOCK_ITEMV.D_LENGTH = 20.0; W.runup_shift = nil
+end
+
+do
+-- (77) step 4: Apply of a stroke makes the box solid (fixed) at the size it had, and a later stroke cannot grow it
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(false)
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(700), py(60) - 25, SHIFTWIN); step()
+for i = 1, 10 do mouse(px(700 + i * 40), py(60) - 25 - i * 2, SHIFTWIN); step() end
+mouse(px(1100), py(60) - 45, 0); step(8)
+local before = MPECREATOR_TEST.box()
+check(before and not before.b.locked, "(77) while the stroke waits the box is dashed")
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local after = MPECREATOR_TEST.box()
+check(after and after.b.locked and after.lo == before.lo and after.hi == before.hi, "(77) after Apply the box is solid and has the size it had (" .. tostring(after and (after.lo .. "-" .. after.hi)) .. " vs " .. before.lo .. "-" .. before.hi .. ")")
+mouse(px(700), py(60) - 25, SHIFTWIN); step()
+for i = 1, 14 do mouse(px(700 + i * 60), py(60) - 25, SHIFTWIN); step() end
+mouse(px(1600), py(60) - 25, 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local again = MPECREATOR_TEST.box()
+check(again and again.lo == after.lo and again.hi == after.hi, "(77) a second stroke past the edge does not grow the fixed box (" .. tostring(again and (again.lo .. "-" .. again.hi)) .. ")")
+MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (78) copy and paste of a box whose curve starts and ends far from the middle: the pasted curve has the same start and end (no blend into flat)
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 60, sel = true }, { s = 3000, e = 3960, ch = 2, pitch = 62, sel = false } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+MPECREATOR_TEST.import({ entry = { kind = "curve", name = "low", points = { { t = 0, v = 0.1 }, { t = 0.5, v = 0.9 }, { t = 1, v = 0.1 } } } })
+step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "copy_box", false); step(8)
+W.notes[1].sel = false; W.notes[2].sel = true; step(8)
+reaper.SetExtState("MPEcreator", "cmd", "paste_box", false); step(8)
+local function at(ch, ppq) for _, c in ipairs(ccs_on(ch)) do if c.ppq == ppq then return c.m2 | (c.m3 << 7) end end end
+local v1 = at(1, 479)
+local v2 = at(2, 2999)
+check(v1 and v2 and math.abs(v1 - v2) < 40 and v2 < 8192 - 100, "(78) the pasted curve starts one tick before its note with the same first value (" .. tostring(v1) .. " vs " .. tostring(v2) .. ")")
+local ve1, ve2 = at(1, 1440), at(2, 3960)
+check(ve1 and ve2 and math.abs(ve1 - ve2) < 40 and ve2 < 8192 - 100, "(78) and the same last value at the end (" .. tostring(ve1) .. " vs " .. tostring(ve2) .. ")")
 end
 
 do
