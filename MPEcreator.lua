@@ -48,10 +48,11 @@ do
     local okf, f = pcall(reaper.ImGui_CreateFont, "sans-serif")
     if okf and f and pcall(reaper.ImGui_Attach, ctx, f) then status_font = f end
 end
-local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false, smooth_amt = 0, keep_channels = false, hold_on = true, hold_s = 2.0, show_box = true, write_now = false, reduce = 0, glide_order = "pitch", lift_preset = 1, smooth_btn = 30, show_sel = true, snap = true, snap_r = 10,
+local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false, smooth_amt = 0, keep_channels = false, hold_on = true, hold_s = 2.0, show_box = true, runup = false, write_now = false, reduce = 0, glide_order = "pitch", lift_preset = 1, smooth_btn = 30, show_sel = true, snap = true, snap_r = 10,
            }   -- tool 1 Freehand, 2 Flat, 4 Points, 6 Glide   -- mod 1 = Ctrl+Alt, 2 = Win, 3 = Shift+Win, 4 = an F-key (S.fkey)
 local saved_range = tonumber(reaper.GetExtState("MPEcreator", "range")) or tonumber(reaper.GetExtState("ReaMPE", "range"))   -- (the old name as fallback)
 S.lift_preset = tonumber(reaper.GetExtState("MPEcreator", "lift_preset")) or 1
+S.runup = reaper.GetExtState("MPEcreator", "runup") == "1"          -- Tick in front: off unless he switched it on (remembered)
 do          -- the gesture keys are remembered: 1..4 (see S above) and the number of the F-key (1 = F1 ... 19 = F19)
     local m, fk = tonumber(reaper.GetExtState("MPEcreator", "mod")), tonumber(reaper.GetExtState("MPEcreator", "fkey"))
     if m and m >= 1 and m <= 4 then S.mod = math.floor(m) end
@@ -212,7 +213,9 @@ local function lead_floor(note)
     for _, n in ipairs(cache.notes) do
         if n.ch == note.ch and n.e <= note.s and n.e + 1 > lower then lower = n.e + 1 end
     end
-    return math.min(lower, note.s)          -- a note that starts exactly where the previous one on its channel ends can still start its curve at its own start
+    -- The tick before a note belongs to that note (its own reset tick, also when the previous note on the channel ends exactly at its start: that
+    -- note's own curve stops two ticks before), so the curve may always start one tick before the note.
+    return math.min(lower, math.max(0, note.s - 1))
 end
 -- Only inside the project's time selection (the range dragged in the ruler), when the checkbox is on:
 -- nil = no limit (box off, or no time selection); false = a time selection exists but does not touch this note; else lo, hi in ticks.
@@ -546,7 +549,7 @@ local function write_curve(take, note, events, label, lead)
     for _, n in ipairs(cache.notes) do
         if n.ch == ch and n.e <= note.s and n.e + 1 > lower then lower = n.e + 1 end
     end
-    lower = math.min(lower, note.s)          -- touching notes: the curve may still start at the note start
+    lower = math.min(lower, math.max(0, note.s - 1))          -- touching notes: the tick before the note is still the note's own
     if events[1] and events[1].ppq < lower then
         local cut = {}
         if events[#events].ppq >= lower then cut[1] = { ppq = lower, value = math.floor(C.value_at(events, lower) + 0.5) } end
@@ -818,7 +821,7 @@ local function box_for(take, note, nocustom)
     local ch = note.ch
     local ev = cache.ev[ch] or {}
     local lim = chan_limit(note)
-    local last = math.max(note.s, math.ceil(note.e) - 1)
+    local last = math.max(note.s, math.ceil(note.e))          -- the box reaches the note-off itself: a glide can arrive exactly where the next note starts
     local tail = C.tail_chain(ev, note.e, lim, gap_ppq(take, note.e))
     if tail then          -- the box ends at the last bent event: the neutral jump after the release time is not part of it
         local keep
@@ -832,6 +835,7 @@ local function box_for(take, note, nocustom)
     -- by default from the lead-in (if the note has one), else from the tick before the note: the bend then has its value before the note starts (no jump from
     -- the middle line); not when the previous note on the channel still occupies that tick
     local lo, hi = find_leadin(take, note, ch) or ((note.s > 0 and floor <= note.s - 1) and note.s - 1 or note.s), math.max(last, tail or last)
+    hi = math.min(hi, lim)          -- (two ticks before the next note on the channel)
     if b and b.lo then lo, hi = math.max(floor, b.lo), math.min(lim, b.hi) end
     if hi - lo < 4 then lo, hi = note.s, math.max(last, note.s + 4) end
     local pts = { { ppq = lo, value = C.value_at(ev, lo) } }
@@ -862,7 +866,7 @@ local function is_correction(take, note, first, last)
     if (b - a) >= 0.9 * len then return false end
     refresh_cache(take)
     for _, e in ipairs(cache.ev[note.ch] or {}) do
-        if e.ppq >= lo and e.ppq <= hi then return true end
+        if e.ppq >= lo and e.ppq <= hi and math.abs(e.value - 8192) > 8 then return true end          -- a neutral bend is no curve
     end
     return false
 end
@@ -2513,6 +2517,43 @@ end
 -- ---------- the loop ----------
 local toggle_was = false
 local cross_cursor = nil          -- the crosshair cursor (loaded once; false when it cannot be loaded)
+-- ---------- the run-up of the first note of an item ----------
+-- A bend that gets its value one tick before the note cannot do that for a note at the very start of its MIDI item (nothing exists before tick 0). While
+-- MPEcreator is on and such a note is selected, the item is made one tick longer on the left and every event moves one tick later inside it, so the notes
+-- stay where they were in the project and the note gets its tick of run-up. Once per item and session (Undo takes it back and it is not repeated).
+local runup_done = {}
+local function maybe_runup(take)
+    local item = reaper.GetMediaItemTake_Item and reaper.GetMediaItemTake_Item(take)
+    if not S.runup or not item or runup_done[item] then return end
+    local sn = sel_note(take)
+    if not sn or sn.s >= 1 then return end
+    local function iv(k) return reaper.GetMediaItemInfo_Value(item, k) end
+    if (math.floor(iv("C_LOCK")) & 1) == 1 or iv("B_LOOPSRC") ~= 0 then return end          -- locked or looped: left alone
+    if reaper.GetMediaItemTakeInfo_Value and (reaper.GetMediaItemTakeInfo_Value(take, "D_STARTOFFS") ~= 0 or reaper.GetMediaItemTakeInfo_Value(take, "D_PLAYRATE") ~= 1) then return end
+    runup_done[item] = true          -- tried: not again, whatever the result
+    local pos, len = iv("D_POSITION"), iv("D_LENGTH")
+    local dt = reaper.MIDI_GetProjTimeFromPPQPos(take, 1) - reaper.MIDI_GetProjTimeFromPPQPos(take, 0)
+    if not (dt > 0 and dt < 0.1) then return end
+    local ok, buf = reaper.MIDI_GetAllEvts(take, "")
+    if not ok or not buf or #buf < 12 then return end
+    local off0 = string.unpack("<i4", buf, 1)
+    reaper.Undo_BeginBlock2(0)
+    reaper.MIDI_SetAllEvts(take, string.pack("<i4", off0 + 1) .. buf:sub(5))
+    reaper.SetMediaItemInfo_Value(item, "D_POSITION", pos - dt)
+    reaper.SetMediaItemInfo_Value(item, "D_LENGTH", len + dt)
+    reaper.MIDI_Sort(take)
+    local n2 = sel_note(take)
+    if n2 and n2.s == sn.s + 1 then
+        reaper.UpdateItemInProject(item)
+        reaper.Undo_EndBlock2(0, "MPEcreator: item one tick longer on the left (run-up of the first note)", -1)
+        S.status = "first note at the item start: the item now starts one tick earlier, so its bend has a tick of run-up"
+    else
+        reaper.MIDI_SetAllEvts(take, buf)          -- not as expected: put it back
+        reaper.SetMediaItemInfo_Value(item, "D_POSITION", pos); reaper.SetMediaItemInfo_Value(item, "D_LENGTH", len)
+        reaper.Undo_EndBlock2(0, "MPEcreator: nothing written", -1)
+        S.status = "first note at the item start: extending the item did not work, put back"
+    end
+end
 local function frame()
     local st = editor_state()
     if st and not stroke and (reaper.JS_Mouse_GetState(1) & 1) == 0 then reconcile_resets(st.take) end
@@ -2560,6 +2601,7 @@ local function frame()
     local tg = (S.mod == 3 and (state & (1 | 4 | 8 | 16 | 32)) == (1 | 16 | 32)) or (S.mod == 4 and fdown and (state & (1 | 4 | 8 | 16 | 32)) == (1 | 8))
     S.show_box = true
     toggle_was = tg
+    if S.enabled and not stroke and not pend and not pstroke and not paste then maybe_runup(st.take) end
     local cur_box = S.show_box and get_box(st.take) or nil
     if S.tool == 6 and S.enabled then          -- Glide: no white box, but the Apply / Cancel buttons need a place: the first selected note
         local gn = glide_notes(st.take)
@@ -3335,6 +3377,9 @@ local function gui()
                 reaper.ImGui_Separator(ctx)
                 reaper.ImGui_Text(ctx, "Behaviour")
                 local _, sn = reaper.ImGui_Checkbox(ctx, "Snap to the corners of the notes", S.snap); S.snap = sn
+                local _, ru = reaper.ImGui_Checkbox(ctx, "Tick in front", S.runup)
+                if ru ~= S.runup then S.runup = ru; reaper.SetExtState("MPEcreator", "runup", ru and "1" or "0", true) end
+                if reaper.ImGui_IsItemHovered(ctx) then reaper.ImGui_SetTooltip(ctx, "A first note at the very start of its item gets one tick of room before it for its bend:\nthe item is made one tick longer on the left and everything inside moves one tick later.") end
                 if S.snap then
                     local _, sr = reaper.ImGui_SliderInt(ctx, "Snap distance (px)", S.snap_r, 1, 30); S.snap_r = sr
                 end
@@ -3408,6 +3453,6 @@ local function main()
 end
 reaper.atexit(remove_overlay)
 if MPECREATOR_TEST then MPECREATOR_TEST.written = function() return written end; MPECREATOR_TEST.sel = function() return sel_cache.list end
-    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.reset_boxes = function() boxes = {}; box_memo = { key = nil, box = nil } end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.show_box = function(v) if v ~= nil then S.show_box = v end; return S.show_box end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.endpt = function() if endpt_view then return endpt_view.x, endpt_view.y end end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.preset = function(n) glide_preset_req = n end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
+    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.reset_boxes = function() boxes = {}; box_memo = { key = nil, box = nil } end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.runup = function(v) S.runup = v and true or false end; MPECREATOR_TEST.show_box = function(v) if v ~= nil then S.show_box = v end; return S.show_box end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.endpt = function() if endpt_view then return endpt_view.x, endpt_view.y end end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.preset = function(n) glide_preset_req = n end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
     MPECREATOR_TEST.roundtrip = function(ctl) return dec_ctl(enc_ctl(ctl)) end; MPECREATOR_TEST.activate = function(take, note) activate(take, note) return active.ctl end end   -- for tests/mock_reaper.lua only
 main()

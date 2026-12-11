@@ -19,6 +19,12 @@ R.MB = function() end
 R.CountTakes = function() return 1 end
 R.GetTake = function() return TAKE end
 R.GetMediaItemTake_Item = function() return ITEM end
+local ITEMV = { C_LOCK = 1, B_LOOPSRC = 0, D_POSITION = 10.0, D_LENGTH = 20.0 }          -- locked: the run-up of a first note is left out of the other tests
+R.GetMediaItemInfo_Value = function(_, k) return ITEMV[k] or 0 end
+R.SetMediaItemInfo_Value = function(_, k, v) ITEMV[k] = v; return true end
+R.GetMediaItemTakeInfo_Value = function(_, k) if k == "D_PLAYRATE" then return 1 end return 0 end
+R.UpdateItemInProject = function() end
+MOCK_ITEMV = ITEMV
 R.GetItemStateChunk = function() return true, CHUNK end
 R.MIDIEditor_GetActive = function() return EDITOR end
 R.Main_OnCommand = function(id) W.log[#W.log + 1] = "main " .. id end
@@ -61,6 +67,17 @@ R.MIDI_GetAllEvts = function()
     return true, table.concat(out)
 end
 R.MIDI_SetAllEvts = function(_, buf)
+    do          -- the first offset of the buffer is the position of the first event: a change moves the notes with it (the mock keeps notes apart from the buffer)
+        local first = math.huge
+        for _, c in ipairs(W.ccs) do first = math.min(first, c.ppq) end
+        for _, n in ipairs(W.notes) do first = math.min(first, n.s) end
+        local off0 = string.unpack("<i4", buf, 1)
+        if first ~= math.huge and #buf >= 8 and off0 ~= first and W.runup_shift then
+            local d = off0 - first
+            for _, n in ipairs(W.notes) do n.s = n.s + d; n.e = n.e + d end
+            W.runup_shift = nil
+        end
+    end
     local pos, ppq, ccs = 1, 0, {}
     while pos <= #buf - 8 do
         local off, flags, msg
@@ -2162,17 +2179,17 @@ W.ccs = {}
 W.notes = { { s = 0, e = 480, ch = 1, pitch = 58, sel = false }, { s = 480, e = 1440, ch = 1, pitch = 60, sel = true } }
 want_tool = 1; want_limit = false; want_smooth = 0; step(8)
 local tb = MPECREATOR_TEST.box()
-check(tb and tb.lo == 480, "(73) the box of a note that touches the previous one starts at the note start (" .. tostring(tb and tb.lo) .. ")")
+check(tb and tb.lo == 479, "(73) the box of a note that touches the previous one also starts one tick before it (" .. tostring(tb and tb.lo) .. ")")
 reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 MPECREATOR_TEST.import({ entry = { kind = "curve", name = "low", points = { { t = 0, v = 0.1 }, { t = 0.5, v = 0.9 }, { t = 1, v = 0.1 } } } })
 step(8)
 local f480
-for _, c in ipairs(ccs_on(1)) do if c.ppq == 480 then f480 = c.m2 | (c.m3 << 7) end end
-check(f480 and f480 < 8192 - 100, "(73) the curve has its first value at the note start (" .. tostring(f480) .. ")")
+for _, c in ipairs(ccs_on(1)) do if c.ppq == 479 then f480 = c.m2 | (c.m3 << 7) end end
+check(f480 and f480 < 8192 - 100, "(73) the curve has its first value one tick before the note start (" .. tostring(f480) .. ")")
 end
 
 do
--- (74) the box starts one tick before the note, so the bend has its value before the note starts (not when the note starts at 0 or touches the previous one)
+-- (74) the box starts one tick before the note, so the bend has its value before the note starts (not when the note starts at 0)
 MPECREATOR_TEST.reset_boxes()
 MPECREATOR_TEST.write_now(true)
 W.ccs = {}
@@ -2188,6 +2205,48 @@ for _, c in ipairs(ccs_on(1)) do if not first or c.ppq < first.ppq then first = 
 check(first and first.ppq == 479 and first.v < 8192 - 100, "(74) the first bend sits one tick before the note and has the first value of the curve (" .. tostring(first and (first.ppq .. ":" .. first.v)) .. ")")
 W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }; MPECREATOR_TEST.reset_boxes(); step(8)
 check(MPECREATOR_TEST.box().lo == 0, "(74) a note that starts at tick 0 has its box from 0")
+end
+
+do
+-- (75) the box ends exactly at the note end; an import into a fixed canvas keeps its low end there, no jump to the middle
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 60, sel = true }, { s = 1440, e = 1900, ch = 2, pitch = 55, sel = false } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+local nb = MPECREATOR_TEST.box()
+check(nb and nb.hi == 1440 and nb.lo == 479, "(75) the box runs from one tick before the note to the note end (" .. tostring(nb and (nb.lo .. "-" .. nb.hi)) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+MPECREATOR_TEST.import({ entry = { kind = "curve", name = "low", points = { { t = 0, v = 0.1 }, { t = 0.5, v = 0.9 }, { t = 1, v = 0.1 } } } })
+step(8)
+local evs = ccs_on(1)
+local fe, le
+for _, c in ipairs(evs) do local v = c.m2 | (c.m3 << 7); if c.ppq <= 1440 then if not fe or c.ppq < fe.ppq then fe = { ppq = c.ppq, v = v } end; if not le or c.ppq > le.ppq then le = { ppq = c.ppq, v = v } end end end
+check(fe and fe.ppq == 479 and fe.v < 8192 - 100, "(75) first bend one tick before the note, low (" .. tostring(fe and (fe.ppq .. ":" .. fe.v)) .. ")")
+check(le and le.ppq == 1440 and le.v < 8192 - 100, "(75) last bend exactly at the note end, low (" .. tostring(le and (le.ppq .. ":" .. le.v)) .. ")")
+local ex_ = val_at_tick(1439)
+check(ex_ < 8192 - 100, "(75) just before the note end the curve is still low (" .. tostring(ex_) .. ")")
+end
+
+do
+-- (76) a selected note at the very start of its item: the item grows one tick on the left and everything moves one tick later; once only; a locked item is left alone
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0
+MOCK_ITEMV.C_LOCK = 1; step(8)
+check(W.notes[1].s == 0 and MOCK_ITEMV.D_POSITION == 10.0, "(76) a locked item is left alone")
+MOCK_ITEMV.C_LOCK = 0; W.runup_shift = true; MPECREATOR_TEST.runup(true)
+local lenb = MOCK_ITEMV.D_LENGTH
+step(8)
+check(W.notes[1].s == 1 and W.notes[1].e == 961, "(76) the note moved one tick later inside the item (" .. W.notes[1].s .. "-" .. W.notes[1].e .. ")")
+check(math.abs(MOCK_ITEMV.D_POSITION - (10.0 - 1 / 1920)) < 1e-9 and math.abs(MOCK_ITEMV.D_LENGTH - (lenb + 1 / 1920)) < 1e-9, "(76) the item starts one tick earlier and is one tick longer (" .. MOCK_ITEMV.D_POSITION .. ", " .. MOCK_ITEMV.D_LENGTH .. ")")
+step(8)
+check(W.notes[1].s == 1, "(76) not repeated")
+local bx = MPECREATOR_TEST.box()
+check(bx and bx.lo == 0, "(76) the box now starts one tick before the note, at item tick 0 (" .. tostring(bx and bx.lo) .. ")")
+MPECREATOR_TEST.runup(false); MOCK_ITEMV.C_LOCK = 1; MOCK_ITEMV.D_POSITION = 10.0; MOCK_ITEMV.D_LENGTH = 20.0; W.runup_shift = nil
 end
 
 do
