@@ -64,6 +64,7 @@ if saved_range and saved_range >= 1 and saved_range <= 96 then S.range = math.fl
 local ov = { bm = nil, roll = nil, w = 0, h = 0 }
 local stroke = nil          -- { pts = {}, note = {...}, view = ..., rect = {...} }
 local last_draw = 0
+local mouse_roll = nil          -- the pointer on the roll this frame ({ x, y }) or nil, for things that grow when hovered
 local written = nil      -- { note, events, t }: the last written curve, shown for a few seconds
 
 -- ---------- helpers ----------
@@ -2291,9 +2292,13 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
         square(g.px(0.5), g.top(0.5) - 14, hcol); square(g.px(0.5), g.bot(0.5) + 14, hcol)
         if not bv.b.flat and reaper.JS_LICE_FillCircle then          -- the round shift handle in the middle
             local hx, hy = math.floor(g.px(0.5)), math.floor(g.cm)
-            reaper.JS_LICE_FillCircle(ov.bm, hx, hy, 8, 0xFF000000, 1, "COPY", true)
-            reaper.JS_LICE_FillCircle(ov.bm, hx, hy, 7, 0xFFFFFFFF, 1, "COPY", true)
-            reaper.JS_LICE_FillCircle(ov.bm, hx, hy, 3, 0xFF000000, 1, "COPY", true)
+            -- small until the pointer is on it (like the red end point), then its full size; full size also while it is dragged
+            local big = bv.round_drag or bv.P or (mouse_roll and (mouse_roll.x - hx) ^ 2 + (mouse_roll.y - hy) ^ 2 <= 15 * 15)
+            local r1, r2, r3 = 8, 7, 3
+            if not big then r1, r2, r3 = 4, 3, 1.5 end
+            reaper.JS_LICE_FillCircle(ov.bm, hx, hy, r1, 0xFF000000, 1, "COPY", true)
+            reaper.JS_LICE_FillCircle(ov.bm, hx, hy, r2, 0xFFFFFFFF, 1, "COPY", true)
+            reaper.JS_LICE_FillCircle(ov.bm, hx, hy, r3, 0xFF000000, 1, "COPY", true)
         end
         if bv.P then
             for _, d in ipairs(bv.P.dots) do          -- the dots sit 14 px outside their line, like the other handles
@@ -3415,7 +3420,9 @@ local function frame()
         if stroke then written = nil end
         box_view = nil
         if cur_box then
-            box_view = { note = cur_box.note, lo = cur_box.lo, hi = cur_box.hi, A = cur_box.A, At = cur_box.At, Ab = cur_box.Ab, b = cur_box, P = pend, hidden = S.tool == 6, waiting = pstroke ~= nil or paste ~= nil or (active and active.reduced and S.tool == 4) or (glide and glide.written) or false }
+            box_view = { note = cur_box.note, lo = cur_box.lo, hi = cur_box.hi, A = cur_box.A, At = cur_box.At, Ab = cur_box.Ab, b = cur_box, P = pend, hidden = S.tool == 6, waiting = pstroke ~= nil or paste ~= nil or (active and active.reduced and S.tool == 4) or (glide and glide.written) or false,
+                         round_drag = (stroke and stroke.tool == 5 and stroke.kind == "move") or false }
+            mouse_roll = inside and { x = rx, y = ry } or nil
             if stroke and stroke.tool == 5 and stroke.p and not pend then
                 local pp = stroke.p
                 box_view.P = { b = cur_box, lo2 = pp.lo2, hi2 = pp.hi2, kt = pp.ky, kb = pp.ky, dots = {} }
