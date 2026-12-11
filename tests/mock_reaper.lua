@@ -2494,6 +2494,43 @@ MPECREATOR_TEST.reset_boxes()
 end
 
 do
+-- (85) a connection stays: after the box of the source note is stretched, the end goes back onto the destination; a Shift+Win+Alt click on the destination detaches it
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 60, sel = true }, { s = 1500, e = 1800, ch = 2, pitch = 64, sel = false } }
+W.ccs = {}
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(500), py(60) - 25, SHIFTWIN); step()
+for i = 1, 10 do mouse(px(500 + i * 80), py(60) - 25 - i, SHIFTWIN); step() end
+mouse(px(1300), py(60) - 35, 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local ex, ey = MPECREATOR_TEST.endpt()
+local ALT = SHIFTWIN | 16
+mouse(ex + 100, ey + 200, ALT); step(); mouse(ex + 100, ey + 200, 0); step(4)
+W.notes[1].sel = false; W.notes[2].sel = true; mouse(px(1560), py(64), ALT); step(); mouse(px(1560), py(64), 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+check(MPECREATOR_TEST.links() == 1, "(85) Apply stores the connection with the take (" .. tostring(MPECREATOR_TEST.links()) .. ")")
+local function v85(t) local v; for _, c in ipairs(ccs_on(1)) do if c.ppq <= t then v = c.m2 | (c.m3 << 7) end end return v end
+local want85 = 8192 + 4 * 8192 / 48
+-- stretch the box: drag its right edge handle 60 px to the left (a box edit), then Apply
+local b85 = MPECREATOR_TEST.box()
+mouse(px(b85.hi) + 14, py(60), SHIFTWIN); step()
+mouse(px(b85.hi) - 30, py(60), SHIFTWIN); step()
+mouse(px(b85.hi) - 60, py(60), SHIFTWIN); step()
+mouse(px(b85.hi) - 60, py(60), 0); step(6)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local a85 = MPECREATOR_TEST.box()
+check(a85 and a85.hi == 1500, "(85) after the box edit the box edge is on the destination again (" .. tostring(a85 and a85.hi) .. ")")
+check(v85(1500) and math.abs(v85(1500) - want85) < 40, "(85) and the curve ends on its pitch (" .. tostring(v85(1500)) .. " vs " .. string.format("%.0f", want85) .. ")")
+-- detach
+W.notes[1].sel = false; W.notes[2].sel = true; mouse(px(1560), py(64), ALT); step(); mouse(px(1560), py(64), 0); step(8)
+check(MPECREATOR_TEST.links() == 0, "(85) a Shift+Win+Alt click on the destination detaches the connection")
+check(W.notes[1].sel and not W.notes[2].sel, "(85) and the source note is the selected one")
+check(MPECREATOR_TEST.pstroke() == nil, "(85) and no stroke started on the destination")
+MPECREATOR_TEST.reset_boxes()
+end
+
+do
 -- (44) the F-key gesture: hold F5 and press the left button (no Win or Shift); without the key nothing happens
 W.ccs = {}
 MPECREATOR_TEST.reset_boxes(); W.notes = { { s = 0, e = 1500, ch = 1, pitch = 60, sel = false } }

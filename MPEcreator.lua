@@ -814,6 +814,8 @@ local function bkey(take, note) return tostring(take) .. ":" .. note.s .. ":" ..
 -- Step 7: an inner selection box inside a solid box (Shift+Ctrl+Win drag inside it). While it exists it takes the place of the box of that note
 -- (boxes[key] = the inner box, locked), so Clear curve, Import and Draw act only inside it; `outer` is the solid box that comes back when it ends.
 local isel = nil          -- { key, outer = { lo, hi, At, Ab, locked } }
+local last_sel = nil          -- the note that was selected until now (to see that a connection's destination was clicked)
+local detach_press = false
 local sel_fix = nil          -- after a connection: REAPER selects the destination note by itself when it is clicked; for a moment the source note is made the only selected one again
 local conn = nil          -- step 8: a connection from the red end point waits for its destination note: { key, note }
 -- how far a curve of this note may reach: two ticks before the next note on its channel
@@ -1151,6 +1153,7 @@ local function pend_trial(take)
         S.status = S.lim_note or "nothing to change here"
     end
 end
+local relink_hook = nil          -- set after connect_notes: after a box edit the end of a connected curve goes back onto its destination
 local function drop_pend(take)
     if pend and pend.snap and pend.written then restore_snapshot(take, pend.snap) end
     pend = nil
@@ -1168,6 +1171,7 @@ local function apply_pend(take, keep_open)          -- keep_open: a canvas witho
         setbox(P.key, { lo = math.max(P.b.floor or P.b.note.s, P.lo2 + (P.dt or 0)), hi = P.hi2 + (P.dt or 0), locked = true })
         written = nil
         S.status = "box applied"
+        if relink_hook then relink_hook(take, P.b.note) end
         return
     end
     local n = find_note(take, P.b.note)
@@ -1178,6 +1182,7 @@ local function apply_pend(take, keep_open)          -- keep_open: a canvas witho
         setbox(P.key, { lo = math.max(P.b.floor or P.b.note.s, P.lo2 + (P.dt or 0)), hi = P.hi2 + (P.dt or 0), locked = true })
         written = nil
         S.status = "box applied"
+        if relink_hook then relink_hook(take, P.b.note) end
     else
         S.status = S.lim_note or "nothing to change here"
     end
@@ -1268,7 +1273,7 @@ end
 local function pers_load(take)
     local d = PERS[take]
     if d then return d end
-    d = { ctl = {}, vib = {}, raw = {} }
+    d = { ctl = {}, vib = {}, raw = {}, link = {} }
     local _, str = reaper.GetSetMediaItemTakeInfo_String(take, PEXT, "", false)
     if str == "" then _, str = reaper.GetSetMediaItemTakeInfo_String(take, OLD_PEXT, "", false) end
     for rec in (str or ""):gmatch("[^%^]+") do
@@ -1277,6 +1282,9 @@ local function pers_load(take)
             local ctl = dec_ctl(payload)
             if ctl then d.ctl[key] = { hash = hash, ctl = ctl } end
         elseif kind == "vib" then d.vib[key] = { hash = hash, base = dec_base(payload) }
+        elseif kind == "lnk" then
+            local ls, lp = payload:match("^(%-?%d+):(%d+)$")
+            if ls then d.link[key] = { s = tonumber(ls), p = tonumber(lp) } end          -- a connection to a note: its start and pitch
         elseif kind == "raw" then
             local raw = dec_raw(payload)
             if raw then d.raw[key] = { hash = hash, raw = raw } end
@@ -1292,6 +1300,7 @@ local function pers_save(take)
     local recs = {}
     for key, e in pairs(d.ctl) do if not alive or alive[key] then recs[#recs + 1] = "ctl~" .. key .. "~" .. e.hash .. "~" .. enc_ctl(e.ctl) end end
     for key, e in pairs(d.vib) do if not alive or alive[key] then recs[#recs + 1] = "vib~" .. key .. "~" .. e.hash .. "~" .. enc_base(e.base) end end
+    for key, e in pairs(d.link) do if not alive or alive[key] then recs[#recs + 1] = "lnk~" .. key .. "~0~" .. e.s .. ":" .. e.p end end
     for key, e in pairs(d.raw) do if not alive or alive[key] then recs[#recs + 1] = "raw~" .. key .. "~" .. e.hash .. "~" .. enc_raw(e.raw) end end
     table.sort(recs)
     reaper.GetSetMediaItemTakeInfo_String(take, PEXT, table.concat(recs, "^"), true)
@@ -1488,6 +1497,7 @@ local function apply_stroke(take)
     if not (n and pstroke.written) and not pstroke_trial(take) then pstroke = nil; return end
     n = find_note(take, pstroke.note)
     fix_box(take, n)          -- Apply: a fixed box (solid) and a fixed curve (yellow); a canvas that was already fixed stays as it is
+    if pstroke.link then pers_set(take, "link", n.s .. ":" .. n.pitch, pstroke.link) end          -- a connection to a note stays until it is detached
     written = nil
     pstroke = nil
     S.status = "applied: the line is final, the box fits it"
@@ -1594,9 +1604,23 @@ local function connect_notes(take, st, cb, dest)
     boxes[key] = { lo = cb.lo, hi = tx, At = c and c.At, Ab = c and c.Ab, locked = c and c.locked or nil }
     box_memo = { key = nil, box = nil }
     endpt_release(take, st, { box = { lo = cb.lo, hi = tx, note = cb.note }, v = val, snap_hit = true, base_hi = cb.hi })
+    if pstroke then pstroke.link = { s = dest.s, p = dest.pitch } end          -- stored with the take when Apply is pressed
     if pstroke then sel_fix = { take = take, s = n.s, pitch = n.pitch, t_end = reaper.time_precise() + 1.0 } end
     if pstroke then S.status = string.format("connected to the note at tick %d (pitch %d): Apply to finish, Cancel to take it back", tx, dest.pitch)
     else boxes[key] = c end
+end
+
+-- A connection stays: when the box of the source note was moved or stretched (and applied), the end of the curve goes back onto the destination.
+relink_hook = function(take, note)
+    local lk = pers_load(take).link[note.s .. ":" .. note.pitch]
+    if not lk then return end
+    local n = find_note(take, note)
+    local dest = find_note(take, { s = lk.s, pitch = lk.p })
+    if not (n and dest) then S.status = "the connection's destination note is gone (detach it with Shift+Win+Alt on the note)"; return end
+    local cb = box_for(take, n)
+    if cb.hi == math.floor(math.min(dest.s, chan_limit(n))) then return end          -- the end is still there
+    connect_notes(take, nil, cb, dest)
+    if pstroke then apply_stroke(take); S.status = "connected: the end of the curve stays on the destination note" end
 end
 
 -- A dragged box edge senses the starts and ends of the notes: within the snap distance it jumps onto one, so a line can be drawn right up to the start of the
@@ -2389,6 +2413,7 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             for dy = 0, 1 do reaper.JS_LICE_Line(ov.bm, 0, ly + dy, st.w, ly + dy, 0xFFFF2020, 1, "COPY", true) end
         end
         if reaper.JS_LICE_FillCircle then
+            if endpt_view.linked then reaper.JS_LICE_FillCircle(ov.bm, ex, ey, endpt_view.big and 10 or 7, 0xFF40C8FF, 1, "COPY", true) end          -- a cyan ring: this end is connected to a note
             reaper.JS_LICE_FillCircle(ov.bm, ex, ey, endpt_view.big and 6.5 or 3.5, 0xFFFFFFFF, 1, "COPY", true)
             reaper.JS_LICE_FillCircle(ov.bm, ex, ey, endpt_view.big and 5 or 2.5, (conn and math.floor(reaper.time_precise() / 0.3) % 2 == 1) and 0xFFFFFFFF or 0xFFE03030, 1, "COPY", true)          -- flashing while a connection waits for its note
         else
@@ -2728,6 +2753,24 @@ local function frame()
     S.show_box = true
     toggle_was = tg
     if S.enabled and not stroke and not pend and not pstroke and not paste then maybe_runup(st.take) end
+    do          -- a Shift+Win+Alt click on the destination of the selected note's connection detaches it (REAPER selects the clicked note first)
+        local cs = S.enabled and sel_note(st.take)
+        if cs then
+            if last_sel and last_sel.take == st.take and (last_sel.note.s ~= cs.s or last_sel.note.pitch ~= cs.pitch) and (state & 16) ~= 0 and S.tool == 1 and not conn then
+                local pl = pers_load(st.take)
+                local lk = pl.link[last_sel.note.s .. ":" .. last_sel.note.pitch]
+                if lk and lk.s == cs.s and lk.p == cs.pitch then
+                    pers_set(st.take, "link", last_sel.note.s .. ":" .. last_sel.note.pitch, nil)
+                    select_only(st.take, last_sel.note.s, last_sel.note.pitch)
+                    sel_fix = { take = st.take, s = last_sel.note.s, pitch = last_sel.note.pitch, t_end = reaper.time_precise() + 1.0 }
+                    detach_press = true
+                    S.status = "connection detached: the curve stays as it is"
+                    cs = last_sel.note
+                end
+            end
+            last_sel = { take = st.take, note = cs }
+        end
+    end
     if sel_fix then
         if sel_fix.take ~= st.take or reaper.time_precise() > sel_fix.t_end then sel_fix = nil
         else
@@ -2967,6 +3010,10 @@ local function frame()
         conn = nil
         connect_notes(st.take, st, cur_box, d)
         if gesture then stroke = { tool = 5, kind = "none", note = cur_box.note, pts = {}, x0 = rx, y0 = ry } end          -- the button is still down: this press is used up (no stroke on the destination note)
+    end
+    if detach_press then
+        detach_press = false
+        if gesture and not stroke and cur_box then stroke = { tool = 5, kind = "none", note = cur_box.note, pts = {}, x0 = rx, y0 = ry } end          -- the press that detached is used up
     end
     local conn_hit = conn and gesture and not stroke and inside and not btn and not lbtn
     if conn_hit then          -- the second click of a connection: on the destination note (with Alt); anywhere else it is cancelled
@@ -3436,7 +3483,7 @@ local function frame()
             if stroke and stroke.tool == 8 then ey = C.y_from_value(stroke.v, mapper.y(cur_box.note.pitch), mapper.view.rowHeight) end
             local over = conn ~= nil or (stroke and stroke.tool == 8) or (S.tool == 4 and stroke and stroke.kind == "handle" and active and stroke.i == #active.ctl)
             if not stroke and inside and (rx - ex) ^ 2 + (ry - ey) ^ 2 <= 100 then over = true end          -- the pointer is on it, or it is being dragged
-            endpt_view = { x = ex, y = ey, big = over and true or false }
+            endpt_view = { x = ex, y = ey, big = over and true or false, linked = pers_load(st.take).link[cur_box.note.s .. ":" .. cur_box.note.pitch] ~= nil }
             local dragging = (stroke and stroke.tool == 8) and stroke.snap_y or nil
             if (stroke and stroke.tool == 8) or (S.tool == 4 and stroke and stroke.kind == "handle" and active and stroke.i == #active.ctl) then
                 local sy_ = dragging or (stroke.kind == "handle" and stroke.snap_y) or nil
@@ -3658,6 +3705,6 @@ local function main()
 end
 reaper.atexit(remove_overlay)
 if MPECREATOR_TEST then MPECREATOR_TEST.written = function() return written end; MPECREATOR_TEST.sel = function() return sel_cache.list end
-    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.conn = function() return conn end; MPECREATOR_TEST.sel_fix = function() return sel_fix end; MPECREATOR_TEST.reset_boxes = function() boxes = {}; isel = nil; conn = nil; box_memo = { key = nil, box = nil } end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.runup = function(v) S.runup = v and true or false end; MPECREATOR_TEST.show_box = function(v) if v ~= nil then S.show_box = v end; return S.show_box end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.endpt = function() if endpt_view then return endpt_view.x, endpt_view.y end end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.preset = function(n) glide_preset_req = n end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
+    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.conn = function() return conn end; MPECREATOR_TEST.links = function() local n = 0; for _ in pairs(pers_load(cache.take).link) do n = n + 1 end; return n end; MPECREATOR_TEST.sel_fix = function() return sel_fix end; MPECREATOR_TEST.reset_boxes = function() boxes = {}; isel = nil; conn = nil; last_sel = nil; detach_press = false; box_memo = { key = nil, box = nil } end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.runup = function(v) S.runup = v and true or false end; MPECREATOR_TEST.show_box = function(v) if v ~= nil then S.show_box = v end; return S.show_box end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.endpt = function() if endpt_view then return endpt_view.x, endpt_view.y end end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.preset = function(n) glide_preset_req = n end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
     MPECREATOR_TEST.roundtrip = function(ctl) return dec_ctl(enc_ctl(ctl)) end; MPECREATOR_TEST.activate = function(take, note) activate(take, note) return active.ctl end end   -- for tests/mock_reaper.lua only
 main()
