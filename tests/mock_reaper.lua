@@ -511,7 +511,7 @@ mouse(px(900), py(60), SHIFTWIN); step()
 for i = 1, 6 do mouse(px(900 + i * 20), py(60) - 10, SHIFTWIN); step() end
 mouse(px(1020), py(60) - 10, 0); step()
 local w2 = MPECREATOR_TEST.written()
-mouse(px(950), py(60), SHIFTWIN | 4); step(); mouse(px(950), py(60), 0); step()          -- a Ctrl click: the default box again
+mouse(px(950), py(60), SHIFTWIN | 4); step(); mouse(px(950), py(60), 0); step(); MPECREATOR_TEST.reset_boxes()          -- a Ctrl click ends a selection in a fixed box; the default box again for what follows
 check(w2 and w2.events[1].ppq <= 520, "after a correction inside a box the yellow line still starts at the lead-in (" .. tostring(w2 and w2.events[1].ppq) .. ")")
 -- and a note without a lead-in does not get one
 W.ccs = {}
@@ -538,7 +538,7 @@ mouse(px(396), py(60), 0); step()
 clear_click(1)                   -- Clear curve now flattens only the box
 check(math.abs(value_of(350) - 8192) < 40, "Clear curve with a box flattens the box (" .. value_of(350) .. ")")
 check(math.abs(value_of(700) - v700) < 30, "the rest of the curve stays (" .. v700 .. " -> " .. value_of(700) .. ")")
-mouse(px(500), py(60), SHIFTWIN | 4); step(); mouse(px(500), py(60), 0); step()                -- a Ctrl click: the default box again
+mouse(px(500), py(60), SHIFTWIN | 4); step(); mouse(px(500), py(60), 0); step(); MPECREATOR_TEST.reset_boxes()
 clear_click(1)                   -- now Clear curve resets the whole note
 local bent = false
 for _, c in ipairs(ccs_on(1)) do if math.abs((c.m2 | (c.m3 << 7)) - 8192) > 8 then bent = true end end
@@ -1262,6 +1262,7 @@ want_tool = 4; step(8)
 local sa = MPECREATOR_TEST.active()
 check(sa and sa.lo == sb.lo and sa.hi == sb.hi and sb.hi - sb.lo < 500, "Smooth mode: the handles cover the box only (" .. tostring(sa and sa.lo) .. ".." .. tostring(sa and sa.hi) .. ")")
 want_tool = 1; step(8)
+MPECREATOR_TEST.reset_boxes()
 end
 
 
@@ -1627,6 +1628,7 @@ end
 do
 -- (50) Points: after thinning, moving one handle keeps the thinned handles (and the slider)
 W.ccs = {}
+MPECREATOR_TEST.reset_boxes()
 W.notes = { { s = 500, e = 1400, ch = 1, pitch = 60, sel = true } }
 want_tool = 4; step(8)
 local pts50 = {}
@@ -2368,6 +2370,42 @@ for _, c in ipairs(ccs_on(1)) do if math.abs((c.m2 | (c.m3 << 7)) - 8192) > 8 th
 check(MPECREATOR_TEST.pend() == nil, "(81) a box edit that waited is dropped by Clear curve (it would draw the old curve again)")
 check(bent81 == 0, "(81) Clear curve after a stretch leaves no bent event (" .. bent81 .. "; box " .. tostring(s82 and (s82.lo .. "-" .. s82.hi)) .. ")")
 MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (82) step 7: a Shift+Ctrl+Win drag inside a solid box makes an inner selection; Clear curve acts only inside it; a click ends it and the solid box is back
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 60, sel = true } }
+W.ccs = {}
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(500), py(60) - 25, SHIFTWIN); step()
+for i = 1, 12 do mouse(px(500 + i * 70), py(60) - 25, SHIFTWIN); step() end
+mouse(px(1340), py(60) - 25, 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local o82 = MPECREATOR_TEST.box()
+check(o82 and o82.b.locked and not o82.b.inner, "(82) the box is solid before the selection")
+local function val82(t) local v; for _, c in ipairs(ccs_on(1)) do if c.ppq <= t then v = c.m2 | (c.m3 << 7) end end return v end
+local out_before = val82(600)
+local in_before = val82(900)
+mouse(px(800), py(60), SHIFTWIN | 4); step()
+for i = 1, 6 do mouse(px(800 + i * 30), py(60), SHIFTWIN | 4); step() end
+mouse(px(980), py(60), 0); step(8)
+local i82 = MPECREATOR_TEST.box()
+check(i82 and i82.b.inner and i82.lo >= 780 and i82.hi <= 1000, "(82) a drag inside the solid box makes an inner selection (" .. tostring(i82 and (i82.lo .. "-" .. i82.hi)) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "flat_box", false); step(8)
+check(math.abs(val82(900) - 8192) <= 8, "(82) Clear curve flattens inside the selection (" .. tostring(val82(900)) .. ")")
+check(math.abs(val82(600) - out_before) <= 8 and out_before and math.abs(out_before - 8192) > 100, "(82) and leaves the curve outside it alone (" .. tostring(val82(600)) .. " vs " .. tostring(out_before) .. ")")
+-- drawing inside the selection: a stroke across the whole note changes only the selected stretch
+mouse(px(500), py(60) - 40, SHIFTWIN); step()
+for i = 1, 12 do mouse(px(500 + i * 70), py(60) - 40, SHIFTWIN); step() end
+mouse(px(1340), py(60) - 40, 0); step(8)
+check(out_before and math.abs(val82(600) - out_before) <= 8, "(82) a stroke over the whole note leaves the curve outside the selection alone (" .. tostring(val82(600)) .. " vs " .. tostring(out_before) .. ")")
+check(math.abs(val82(900) - 8192) > 100, "(82) and draws inside it (" .. tostring(val82(900)) .. ")")
+mouse(px(900), py(60), SHIFTWIN | 4); step(); mouse(px(900), py(60), 0); step(8)
+local e82 = MPECREATOR_TEST.box()
+check(e82 and not e82.b.inner and e82.b.locked and e82.lo == o82.lo and e82.hi == o82.hi, "(82) a click ends the selection: the solid box is back (" .. tostring(e82 and (e82.lo .. "-" .. e82.hi)) .. " vs " .. o82.lo .. "-" .. o82.hi .. ")")
+MPECREATOR_TEST.reset_boxes()
 end
 
 do

@@ -810,6 +810,9 @@ end
 local boxes = {}          -- per note: the box the user made: { lo, hi, A, locked }
 local function setbox(key, t) local old = boxes[key]; if old and old.locked then t.locked = true end; boxes[key] = t end
 local function bkey(take, note) return tostring(take) .. ":" .. note.s .. ":" .. note.pitch end
+-- Step 7: an inner selection box inside a solid box (Shift+Ctrl+Win drag inside it). While it exists it takes the place of the box of that note
+-- (boxes[key] = the inner box, locked), so Clear curve, Import and Draw act only inside it; `outer` is the solid box that comes back when it ends.
+local isel = nil          -- { key, outer = { lo, hi, At, Ab, locked } }
 -- how far a curve of this note may reach: two ticks before the next note on its channel
 local function chan_limit(note)
     local lim = math.huge
@@ -847,6 +850,8 @@ local function box_for(take, note, nocustom)
     end
     local b = (not nocustom) and boxes[bkey(take, note)] or nil
     local floor = lead_floor(note)
+    local isl = isel and isel.key == bkey(take, note) and isel.outer or nil          -- the inner selection stays inside the box it was made in
+    if isl and isl.lo then floor = math.max(floor, isl.lo); lim = math.min(lim, isl.hi) end
     -- by default from the lead-in (if the note has one), else from the tick before the note: the bend then has its value before the note starts (no jump from
     -- the middle line); not when the previous note on the channel still occupies that tick
     local lo, hi = find_leadin(take, note, ch) or ((note.s > 0 and floor <= note.s - 1) and note.s - 1 or note.s), math.max(last, tail or last)
@@ -868,7 +873,18 @@ local function box_for(take, note, nocustom)
     if flat then At, Ab = (b and (b.At or b.A)) or Amin, (b and (b.Ab or b.A)) or Amin
     elseif b then At, Ab = math.max(At, b.At or 0), math.max(Ab, b.Ab or 0) end          -- room above / below the curve, set by hand (Ctrl on a handle)
     At, Ab = math.max(At, Amin), math.max(Ab, Amin)
-    return { note = note, ch = ch, lo = lo, hi = hi, locked = (b and b.locked) or nil, A = math.max(At, Ab), At = At, Ab = Ab, pts = pts, flat = flat, lim = lim, floor = floor }
+    local oAt, oAb          -- the solid box around an inner selection: as high as the whole curve inside it (so it follows a shifted selection)
+    if isl and isl.lo then
+        oAt, oAb = math.max(isl.At or 0, Amin), math.max(isl.Ab or 0, Amin)
+        for _, e in ipairs(ev) do
+            if e.ppq >= isl.lo and e.ppq <= isl.hi then
+                local d = e.value - 8192
+                if d > oAt then oAt = d end
+                if -d > oAb then oAb = -d end
+            end
+        end
+    end
+    return { note = note, ch = ch, lo = lo, hi = hi, locked = (b and b.locked) or nil, inner = isl and true or nil, oAt = oAt, oAb = oAb, A = math.max(At, Ab), At = At, Ab = Ab, pts = pts, flat = flat, lim = lim, floor = floor }
 end
 -- Freehand corrects: when the note already has a curve and the stroke covers less than 90% of that curve (its whole span: lead-in, note, release tail,
 -- up to the end point), only the stretch drawn over is replaced and the rest stays. A stroke across all of the curve, or on a note without a curve,
@@ -887,12 +903,18 @@ local function is_correction(take, note, first, last)
 end
 curve_end_of = function(take, note) local b = box_for(take, note, true); return b and b.hi end
 local box_memo = { key = nil, box = nil }
+local function end_isel()          -- the inner selection ends: the solid box it was made in is back
+    if not isel then return end
+    boxes[isel.key] = isel.outer or nil
+    isel = nil
+    box_memo = { key = nil, box = nil }
+end
 local function get_box(take)
     local note = sel_note(take)
     if not note then return nil end
     refresh_cache(take)
     local b = boxes[bkey(take, note)]
-    local key = table.concat({ tostring(cache.hash), note.s, note.pitch, note.ch, b and b.lo or "", b and b.hi or "", b and b.A or "", b and b.At or "", b and b.Ab or "", S.range }, "|")
+    local key = table.concat({ tostring(cache.hash), note.s, note.pitch, note.ch, b and b.lo or "", b and b.hi or "", b and b.A or "", b and b.At or "", b and b.Ab or "", S.range, isel and "i" or "" }, "|")
     if box_memo.key ~= key then box_memo = { key = key, box = box_for(take, note) } end
     return box_memo.box
 end
@@ -2180,9 +2202,19 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             reaper.JS_LICE_FillRect(ov.bm, math.floor(g.x1), fy1, math.max(1, math.floor(g.x2 - g.x1)), math.max(1, fy2 - fy1), 0xFFFFFFFF, 0.5, "COPY")
         end
         local col, a_ = 0xFFFFFFFF, (bv.dragging or bv.P) and 1 or 0.85
+        if bv.b.inner and isel and isel.outer and isel.outer.lo then          -- the solid box the selection was made in (white), the selection itself is cyan and dashed
+            local ox1, ox2 = math.floor(mapper.x(isel.outer.lo)), math.floor(mapper.x(isel.outer.hi))
+            local rhpx = mapper.view.rowHeight * S.range / 8192
+            local oy1, oy2 = math.floor(g.cm - (bv.b.oAt or bv.b.At) * rhpx), math.floor(g.cm + (bv.b.oAb or bv.b.Ab) * rhpx)
+            reaper.JS_LICE_Line(ov.bm, ox1, oy1, ox2, oy1, 0xFFFFFFFF, 0.85, "COPY", false)
+            reaper.JS_LICE_Line(ov.bm, ox1, oy2, ox2, oy2, 0xFFFFFFFF, 0.85, "COPY", false)
+            reaper.JS_LICE_Line(ov.bm, ox1, oy1, ox1, oy2, 0xFFFFFFFF, 0.85, "COPY", false)
+            reaper.JS_LICE_Line(ov.bm, ox2, oy1, ox2, oy2, 0xFFFFFFFF, 0.85, "COPY", false)
+            col = 0xFF40C8FF
+        end
         local function seg(x1, y1, x2, y2) reaper.JS_LICE_Line(ov.bm, math.floor(x1), math.floor(y1), math.floor(x2), math.floor(y2), col, a_, "COPY", false) end
         -- the border: dashed while the box can still change by itself (it follows and widens with the curve), solid when it is locked
-        local locked = bv.b.locked and not bv.P and not bv.dragging
+        local locked = bv.b.locked and not bv.b.inner and not bv.P and not bv.dragging
         local function bseg(x1, y1, x2, y2)
             if locked then return seg(x1, y1, x2, y2) end
             local dx, dy = x2 - x1, y2 - y1
@@ -2657,6 +2689,10 @@ local function frame()
     S.show_box = true
     toggle_was = tg
     if S.enabled and not stroke and not pend and not pstroke and not paste then maybe_runup(st.take) end
+    if isel then          -- the selection ends when another note (or none) is selected, or the tool is off
+        local sn = S.enabled and sel_note(st.take)
+        if not sn or bkey(st.take, sn) ~= isel.key then end_isel() end
+    end
     local cur_box = S.show_box and get_box(st.take) or nil
     if S.tool == 6 and S.enabled then          -- Glide: no white box, but the Apply / Cancel buttons need a place: the first selected note
         local gn = glide_notes(st.take)
@@ -2923,6 +2959,11 @@ local function frame()
         if note then
             local sx, sy = snap_point(mapper, rx, ry)
             stroke = { pts = { { x = sx, y = sy, alt = (state & 16) ~= 0 } }, note = note, st = st, tool = S.tool, x0 = rx, y0 = ry }
+            if S.bypass and cur_box and cur_box.note.s == note.s and cur_box.note.pitch == note.pitch then          -- step 7: a drag that starts inside a solid box selects a part of it
+                local o = (isel and isel.key == bkey(st.take, note) and isel.outer) or (cur_box.locked and boxes[bkey(st.take, note)]) or nil
+                local pp = mapper.ppq(rx)
+                if o and o.lo and pp >= o.lo and pp <= o.hi then stroke.inner = true; stroke.outer = { lo = o.lo, hi = o.hi, At = o.At, Ab = o.Ab, locked = o.locked } end
+            end
             S.status = string.format("note %d (pitch %d, channel %d)", note.idx, note.pitch, note.ch + 1)
         else
             S.status = "no note under the cursor and none selected"
@@ -3067,8 +3108,20 @@ local function frame()
                 local n = stroke.note
                 refresh_cache(st.take)
                 local bx = { lo = math.max(lead_floor(n), math.ceil(mapper.ppq(stroke.x1))), hi = math.min(chan_limit(n), math.floor(mapper.ppq(stroke.x2))) }
-                setbox(bkey(st.take, n), bx)
-                S.status = string.format("box: ticks %.0f-%.0f (note %.0f-%.0f)", bx.lo, bx.hi, n.s, n.e)
+                if stroke.inner then          -- the inner selection (cyan): inside the solid box, which comes back when it ends
+                    local o = stroke.outer
+                    bx.lo, bx.hi = math.max(bx.lo, o.lo), math.min(bx.hi, o.hi)
+                    bx.At, bx.Ab, bx.locked = o.At, o.Ab, true
+                    if bx.hi - bx.lo >= 4 then
+                        local key = bkey(st.take, n)
+                        if not (isel and isel.key == key) then isel = { key = key, outer = stroke.outer } end
+                        boxes[key] = bx
+                        S.status = string.format("selection: ticks %.0f-%.0f (a click ends it)", bx.lo, bx.hi)
+                    end
+                else
+                    setbox(bkey(st.take, n), bx)
+                    S.status = string.format("box: ticks %.0f-%.0f (note %.0f-%.0f)", bx.lo, bx.hi, n.s, n.e)
+                end
             end
         end
     elseif stroke and not gesture and stroke.tool == 8 then
@@ -3125,7 +3178,10 @@ local function frame()
         local events, lead
         if S.bypass and stroke.tool <= 3 then
             -- Shift+Ctrl+Win only makes the box: a drag set it, a click gives the default box back
-            if not (stroke.x1 and stroke.x2 - stroke.x1 >= 6) then boxes[bkey(st.take, n)] = nil; S.status = "box: back to the default (the whole note and its release)" end
+            if not (stroke.x1 and stroke.x2 - stroke.x1 >= 6) then
+                if isel then end_isel(); S.status = "selection ended"
+                else boxes[bkey(st.take, n)] = nil; S.status = "box: back to the default (the whole note and its release)" end
+            end
             stroke = nil
             goto done
         end
@@ -3341,7 +3397,7 @@ local function gui()
     if S.enabled then
         local waiting = (pstroke or paste or pend or (glide and glide.written) or (active and active.reduced)) and true or false
         for _, c in ipairs({ reaper.ImGui_Col_TitleBg(), reaper.ImGui_Col_TitleBgActive(), reaper.ImGui_Col_TitleBgCollapsed() }) do
-            reaper.ImGui_PushStyleColor(ctx, c, waiting and 0x3FD05AFF or 0xD9BE6AFF); pushed = pushed + 1
+            reaper.ImGui_PushStyleColor(ctx, c, waiting and 0x3FD05AFF or isel and 0x40C8FFFF or 0xD9BE6AFF); pushed = pushed + 1
         end
         reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), 0x202020FF); pushed = pushed + 1
     end
@@ -3511,6 +3567,6 @@ local function main()
 end
 reaper.atexit(remove_overlay)
 if MPECREATOR_TEST then MPECREATOR_TEST.written = function() return written end; MPECREATOR_TEST.sel = function() return sel_cache.list end
-    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.reset_boxes = function() boxes = {}; box_memo = { key = nil, box = nil } end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.runup = function(v) S.runup = v and true or false end; MPECREATOR_TEST.show_box = function(v) if v ~= nil then S.show_box = v end; return S.show_box end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.endpt = function() if endpt_view then return endpt_view.x, endpt_view.y end end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.preset = function(n) glide_preset_req = n end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
+    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.reset_boxes = function() boxes = {}; isel = nil; box_memo = { key = nil, box = nil } end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.runup = function(v) S.runup = v and true or false end; MPECREATOR_TEST.show_box = function(v) if v ~= nil then S.show_box = v end; return S.show_box end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.endpt = function() if endpt_view then return endpt_view.x, endpt_view.y end end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.preset = function(n) glide_preset_req = n end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
     MPECREATOR_TEST.roundtrip = function(ctl) return dec_ctl(enc_ctl(ctl)) end; MPECREATOR_TEST.activate = function(take, note) activate(take, note) return active.ctl end end   -- for tests/mock_reaper.lua only
 main()
