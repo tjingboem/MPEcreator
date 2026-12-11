@@ -52,6 +52,7 @@ local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiti
            }   -- tool 1 Freehand, 2 Flat, 4 Points, 6 Glide   -- mod 1 = Ctrl+Alt, 2 = Win, 3 = Shift+Win, 4 = an F-key (S.fkey)
 local saved_range = tonumber(reaper.GetExtState("MPEcreator", "range")) or tonumber(reaper.GetExtState("ReaMPE", "range"))   -- (the old name as fallback)
 S.lift_preset = tonumber(reaper.GetExtState("MPEcreator", "lift_preset")) or 1
+S.show_release = reaper.GetExtState("MPEcreator", "show_release") == "1"          -- the flat line of the release and its drop to neutral: hidden unless he switched it on (remembered)
 S.runup = reaper.GetExtState("MPEcreator", "runup") == "1"          -- Tick in front: off unless he switched it on (remembered)
 do          -- the gesture keys are remembered: 1..4 (see S above) and the number of the F-key (1 = F1 ... 19 = F19)
     local m, fk = tonumber(reaper.GetExtState("MPEcreator", "mod")), tonumber(reaper.GetExtState("MPEcreator", "fkey"))
@@ -190,7 +191,21 @@ local function faint_curves(take, mapper, w, glide_mode)
         if l and n.gap then
             -- bends after note-off (the release tail) belong to the note: the chain of events up to the neutral jump, or the next note's reset
             local last = C.tail_chain(l, n.e, n.next_s and n.next_s - 2 or math.huge, n.gap)
-            if last then tail_end = last + 1 end
+            if last then
+                tail_end = last + 1
+                if not S.show_release then          -- the release (flat line and the drop to neutral some seconds later) is written, but not drawn
+                    for i = #l, 2, -1 do
+                        if l[i].ppq == last then
+                            local a, b = l[i - 1], l[i]
+                            if b.ppq > n.e and a.ppq >= n.s and math.abs(b.value - 8192) <= 8 and math.abs(a.value - 8192) > 8
+                               and reaper.MIDI_GetProjTimeFromPPQPos(take, b.ppq) - reaper.MIDI_GetProjTimeFromPPQPos(take, a.ppq) >= S.hold_s * 0.9 then
+                                tail_end = a.ppq
+                            end
+                            break
+                        end
+                    end
+                end
+            end
         end
         if l and mapper.x(tail_end) >= 0 and mapper.x(n.s) <= w then
             local pts = C.curve_points(l, n.s, tail_end)
@@ -2086,12 +2101,28 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             qx, qy = x, y
         end
     end
+    -- the release: the last pitch holds and drops to neutral some seconds later; that long flat line and drop are written, but not drawn (unless asked)
+    local function shown(c)
+        local ev = c.events
+        local n = #ev
+        if S.show_release or n < 3 then return ev end
+        local a, b = ev[n - 1], ev[n]
+        if math.abs(b.value - 8192) <= 8 and math.abs(a.value - 8192) > 8 and b.ppq > c.note.e then
+            local dt = reaper.MIDI_GetProjTimeFromPPQPos(st.take, b.ppq) - reaper.MIDI_GetProjTimeFromPPQPos(st.take, a.ppq)
+            if dt >= S.hold_s * 0.9 then
+                local out = {}
+                for i = 1, n - 1 do out[i] = ev[i] end
+                return out
+            end
+        end
+        return ev
+    end
     local function yellow(c, dashed, gr)
         local base = mapper.y(c.note.pitch)
         local px, py
         local run = 0                                   -- along the line, for the dashes
         local pe
-        for _, e in ipairs(c.events) do
+        for _, e in ipairs(shown(c)) do
             local x, y = mapper.x(e.ppq), C.y_from_value(e.value, base, mapper.view.rowHeight)
             if px then
                 if not dashed then
@@ -3399,6 +3430,9 @@ local function gui()
                 local _, ru = reaper.ImGui_Checkbox(ctx, "Tick in front", S.runup)
                 if ru ~= S.runup then S.runup = ru; reaper.SetExtState("MPEcreator", "runup", ru and "1" or "0", true) end
                 if reaper.ImGui_IsItemHovered(ctx) then reaper.ImGui_SetTooltip(ctx, "A first note at the very start of its item gets one tick of room before it for its bend:\nthe item is made one tick longer on the left and everything inside moves one tick later.") end
+                local _, sr_ = reaper.ImGui_Checkbox(ctx, "Show the release line", S.show_release)
+                if sr_ ~= S.show_release then S.show_release = sr_; reaper.SetExtState("MPEcreator", "show_release", sr_ and "1" or "0", true) end
+                if reaper.ImGui_IsItemHovered(ctx) then reaper.ImGui_SetTooltip(ctx, "After a note the last pitch is held for the release time and then goes back to neutral.\nThat long flat line and the drop are written in the pitch bend lane either way; this only draws them on the piano roll.") end
                 if S.snap then
                     local _, sr = reaper.ImGui_SliderInt(ctx, "Snap distance (px)", S.snap_r, 1, 30); S.snap_r = sr
                 end

@@ -2296,6 +2296,39 @@ check(ve1 and ve2 and math.abs(ve1 - ve2) < 40 and ve2 < 8192 - 100, "(78) and t
 end
 
 do
+-- (79) step 5: a handle pressed on a solid box that has a curve turns the box dashed (box and curve wait), Apply makes both fixed again at the new size; Cancel gives the old box and curve back
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(false)
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 60, sel = true }, { s = 4000, e = 4400, ch = 1, pitch = 62, sel = false } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(700), py(60) - 25, SHIFTWIN); step()
+for i = 1, 10 do mouse(px(700 + i * 40), py(60) - 25 - i * 2, SHIFTWIN); step() end
+mouse(px(1100), py(60) - 45, 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local s0 = MPECREATOR_TEST.box()
+check(s0 and s0.b.locked and not s0.P, "(79) the box with a curve is solid before the handle is pressed")
+local hi0, n0 = s0.hi, #ccs_on(1)
+mouse(px(hi0) + 14, py(60), SHIFTWIN); step()
+mouse(px(hi0) + 80, py(60), SHIFTWIN); step()
+mouse(px(hi0) + 160, py(60), SHIFTWIN); step()
+mouse(px(hi0) + 160, py(60), 0); step(6)
+local d1 = MPECREATOR_TEST.box()
+check(d1 and d1.P and MPECREATOR_TEST.pend(), "(79) pressing the handle makes the box dashed (an edit waits)")
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local s1 = MPECREATOR_TEST.box()
+check(s1 and s1.b.locked and not s1.P and s1.hi > hi0, "(79) Apply makes the stretched box solid again (" .. tostring(s1 and s1.hi) .. " vs " .. hi0 .. ")")
+-- Cancel
+mouse(px(s1.hi) + 14, py(60), SHIFTWIN); step()
+mouse(px(s1.hi) - 80, py(60), SHIFTWIN); step()
+mouse(px(s1.hi) - 80, py(60), 0); step(6)
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+local s2 = MPECREATOR_TEST.box()
+check(s2 and s2.b.locked and s2.hi == s1.hi and not MPECREATOR_TEST.pend(), "(79) Cancel gives the solid box back as it was (" .. tostring(s2 and s2.hi) .. " vs " .. s1.hi .. ")")
+MPECREATOR_TEST.write_now(true)
+end
+
+do
 -- (44) the F-key gesture: hold F5 and press the left button (no Win or Shift); without the key nothing happens
 W.ccs = {}
 MPECREATOR_TEST.reset_boxes(); W.notes = { { s = 0, e = 1500, ch = 1, pitch = 60, sel = false } }
