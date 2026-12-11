@@ -41,7 +41,7 @@ R.MIDI_GetPPQPosFromProjTime = function(_, t) return t * 1920 end
 R.MIDI_CountEvts = function() return true, #W.notes, #W.ccs, 0 end
 R.MIDI_EnumSelNotes = function(_, i) for k = i + 2, #W.notes do if W.notes[k].sel then return k - 1 end end return -1 end
 R.MIDI_GetNote = function(_, i) local n = W.notes[i + 1]; if not n then return false end return true, n.sel, false, n.s, n.e, n.ch, n.pitch, 100 end
-R.MIDI_SetNote = function(_, i, sel, mut, s, e, ch, pitch) local n = W.notes[i + 1]; if ch then n.ch = ch end end
+R.MIDI_SetNote = function(_, i, sel, mut, s, e, ch, pitch) local n = W.notes[i + 1]; if sel ~= nil then n.sel = sel end; if ch then n.ch = ch end end
 R.MIDI_GetCC = function(_, i) local c = W.ccs[i + 1]; if not c then return false end return true, false, false, c.ppq, c.msg, c.ch, c.m2, c.m3 end
 R.MIDI_DeleteCC = function(_, i) table.remove(W.ccs, i + 1) end
 R.MIDI_InsertCC = function(_, sel, mut, ppq, msg, ch, m2, m3) W.ccs[#W.ccs + 1] = { ppq = ppq, msg = msg, ch = ch, m2 = m2, m3 = m3 }; return true end
@@ -2420,6 +2420,76 @@ check(math.abs(val82(900) - 8192) > 100, "(82) and draws inside it (" .. tostrin
 mouse(px(900), py(60), SHIFTWIN | 4); step(); mouse(px(900), py(60), 0); step(8)
 local e82 = MPECREATOR_TEST.box()
 check(e82 and not e82.b.inner and e82.b.locked and e82.lo == o82.lo and e82.hi == o82.hi, "(82) a click ends the selection: the solid box is back (" .. tostring(e82 and (e82.lo .. "-" .. e82.hi)) .. " vs " .. o82.lo .. "-" .. o82.hi .. ")")
+MPECREATOR_TEST.reset_boxes()
+end
+
+do
+-- (83) step 8: Shift+Win+Alt on the red end point, then Shift+Win+Alt on another note: the box edge goes to that note's start and the curve ends on its pitch
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 60, sel = true }, { s = 1500, e = 1800, ch = 2, pitch = 64, sel = false } }
+W.ccs = {}
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(500), py(60) - 25, SHIFTWIN); step()
+for i = 1, 10 do mouse(px(500 + i * 80), py(60) - 25 - i, SHIFTWIN); step() end
+mouse(px(1300), py(60) - 35, 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local ex, ey = MPECREATOR_TEST.endpt()
+check(ex ~= nil, "(83) the red end point is there")
+local ALT = SHIFTWIN | 16
+mouse(ex + 100, ey + 200, ALT); step(); mouse(ex + 100, ey + 200, 0); step(4)          -- (the hook gives roll coordinates; the mouse has the editor offset 100, 200)
+check(MPECREATOR_TEST.conn() ~= nil, "(83) Shift+Win+Alt on the red point starts a connection (" .. tostring(MPECREATOR_TEST.status()) .. " ex=" .. tostring(ex) .. " ey=" .. tostring(ey) .. ")")
+mouse(px(1560), py(64), ALT); step(); W.notes[1].sel = false; W.notes[2].sel = true; mouse(px(1560), py(64), 0); step(8)          -- (REAPER itself selects the clicked note)
+check(MPECREATOR_TEST.conn() == nil and MPECREATOR_TEST.pstroke() ~= nil, "(83) the second click makes the connection (a stroke waits for Apply; " .. tostring(MPECREATOR_TEST.status()) .. ")")
+check(W.notes[1].sel and not W.notes[2].sel, "(83) the clicked destination is not left selected: the source note is the selection again")
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local function v83(t) local v; for _, c in ipairs(ccs_on(1)) do if c.ppq <= t then v = c.m2 | (c.m3 << 7) end end return v end
+local want83 = 8192 + 4 * 8192 / 48
+check(v83(1500) and math.abs(v83(1500) - want83) < 40, "(83) the curve ends on the pitch of the destination at its start (" .. tostring(v83(1500)) .. " vs " .. string.format("%.0f", want83) .. ")")
+local b83 = MPECREATOR_TEST.box()
+check(b83 and b83.hi == 1500, "(83) the box edge is at the start of the destination note (" .. tostring(b83 and b83.hi) .. ")")
+-- a click elsewhere cancels
+local ex2, ey2 = MPECREATOR_TEST.endpt()
+if ex2 then
+    mouse(ex2 + 100, ey2 + 200, ALT); step(); mouse(ex2 + 100, ey2 + 200, 0); step(4)
+    check(MPECREATOR_TEST.conn() ~= nil, "(83) a second connection starts on the same red point"); mouse(px(300), py(60) + 60, SHIFTWIN); step(); mouse(px(300), py(60) + 60, 0); step(4)
+    check(MPECREATOR_TEST.conn() == nil, "(83) a click that is not on a note cancels the connection")
+end
+MPECREATOR_TEST.reset_boxes()
+end
+
+do
+-- (84) step 8, the native selection comes first: Shift+Win+Alt on the red end point, then Shift+Win+Alt on another note: the box edge goes to that note's start and the curve ends on its pitch
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 60, sel = true }, { s = 1500, e = 1800, ch = 2, pitch = 64, sel = false } }
+W.ccs = {}
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(500), py(60) - 25, SHIFTWIN); step()
+for i = 1, 10 do mouse(px(500 + i * 80), py(60) - 25 - i, SHIFTWIN); step() end
+mouse(px(1300), py(60) - 35, 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local ex, ey = MPECREATOR_TEST.endpt()
+check(ex ~= nil, "(84) the red end point is there")
+local ALT = SHIFTWIN | 16
+mouse(ex + 100, ey + 200, ALT); step(); mouse(ex + 100, ey + 200, 0); step(4)          -- (the hook gives roll coordinates; the mouse has the editor offset 100, 200)
+check(MPECREATOR_TEST.conn() ~= nil, "(84) Shift+Win+Alt on the red point starts a connection (" .. tostring(MPECREATOR_TEST.status()) .. " ex=" .. tostring(ex) .. " ey=" .. tostring(ey) .. ")")
+W.notes[1].sel = false; W.notes[2].sel = true; mouse(px(1560), py(64), ALT); step(); mouse(px(1560), py(64), 0); step(8)          -- (REAPER selects the clicked note BEFORE the script sees the press)
+check(MPECREATOR_TEST.conn() == nil and MPECREATOR_TEST.pstroke() ~= nil, "(84) the second click makes the connection (a stroke waits for Apply; " .. tostring(MPECREATOR_TEST.status()) .. ")")
+check(W.notes[1].sel and not W.notes[2].sel, "(84) the clicked destination is not left selected: the source note is the selection again")
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local function v83(t) local v; for _, c in ipairs(ccs_on(1)) do if c.ppq <= t then v = c.m2 | (c.m3 << 7) end end return v end
+local want83 = 8192 + 4 * 8192 / 48
+check(v83(1500) and math.abs(v83(1500) - want83) < 40, "(84) the curve ends on the pitch of the destination at its start (" .. tostring(v83(1500)) .. " vs " .. string.format("%.0f", want83) .. ")")
+local b83 = MPECREATOR_TEST.box()
+check(b83 and b83.hi == 1500, "(84) the box edge is at the start of the destination note (" .. tostring(b83 and b83.hi) .. ")")
+-- a click elsewhere cancels
+local ex2, ey2 = MPECREATOR_TEST.endpt()
+if ex2 then
+    mouse(ex2 + 100, ey2 + 200, ALT); step(); mouse(ex2 + 100, ey2 + 200, 0); step(4)
+    check(MPECREATOR_TEST.conn() ~= nil, "(84) a second connection starts on the same red point"); mouse(px(300), py(60) + 60, SHIFTWIN); step(); mouse(px(300), py(60) + 60, 0); step(4)
+    check(MPECREATOR_TEST.conn() == nil, "(84) a click that is not on a note cancels the connection")
+end
 MPECREATOR_TEST.reset_boxes()
 end
 
