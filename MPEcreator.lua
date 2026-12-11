@@ -63,6 +63,80 @@ do
     for _, sh in ipairs(S.ac_list) do S.ac_shapes[sh[1]] = (str == "") and true or (str:find(sh[1], 1, true) ~= nil) end
 end
 S.ac_used = nil          -- the seeds the last AutoConnect really used { a, b, c }
+-- ---------- ReaSnap Integration Contract (optional: MPEcreator works completely without ReaSnap) ----------
+-- Only the AutoConnect settings (the three seeds that were used, reach, unconnected %, the allowed shapes) are part of it, not all MPEcreator settings.
+-- Piece 1 own serializer (no load(), a few key=value lines), piece 2 instance number, piece 3 the settings go on the item at the Apply of an AutoConnect
+-- (item P_EXT "MPEcreator_ItemSettings", base64, the same format as in the other tools), piece 4 pending settings at startup, piece 5 Close All.
+-- Everything lives in S.rs (the main chunk is at the limit of 200 local variables).
+S.rs = { number = nil, identity = nil, birth = reaper.time_precise(), last_check = 0 }
+do
+    local R = S.rs
+    local n = reaper.GetExtState("ReaSculpt_Registry", "pending_MPEcreator_instance_number")
+    if n ~= "" then R.number = tonumber(n); reaper.SetExtState("ReaSculpt_Registry", "pending_MPEcreator_instance_number", "", false) end
+    local id = reaper.GetExtState("ReaSculpt_Registry", "pending_MPEcreator_project_identity")
+    if id ~= "" then R.identity = id; reaper.SetExtState("ReaSculpt_Registry", "pending_MPEcreator_project_identity", "", false) end
+    local A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    function R.b64enc(str)
+        local out = {}
+        for i = 1, #str, 3 do
+            local a, b, c = str:byte(i, i + 2)
+            local v = (a << 16) | ((b or 0) << 8) | (c or 0)
+            local c1, c2, c3, c4 = (v >> 18) & 63, (v >> 12) & 63, (v >> 6) & 63, v & 63
+            out[#out + 1] = A:sub(c1 + 1, c1 + 1) .. A:sub(c2 + 1, c2 + 1) .. (b and A:sub(c3 + 1, c3 + 1) or "=") .. (c and A:sub(c4 + 1, c4 + 1) or "=")
+        end
+        return table.concat(out)
+    end
+    -- the settings of an AutoConnect as text
+    function R.encode(a, b, c, reach, skip, shapes)
+        local t = {}
+        for _, sh in ipairs(S.ac_list) do if shapes[sh[1]] then t[#t + 1] = sh[1] end end
+        return string.format("MPEcreator.AutoConnect.v1\na=%d\nb=%d\nc=%d\nreach=%d\nskip=%d\nshapes=%s\n", a, b, c, reach, skip, table.concat(t, ","))
+    end
+    -- the text back to values (checked and clamped); nil when it is not ours
+    function R.decode(str)
+        if type(str) ~= "string" or str:sub(1, 25) ~= "MPEcreator.AutoConnect.v1" then return nil end
+        local function num(k, lo, hi) local v = tonumber(str:match("\n" .. k .. "=(%d+)")); if not v then return nil end; return math.max(lo, math.min(hi, v)) end
+        local a, b, c, reach, skip = num("a", 0, 9999), num("b", 0, 9999), num("c", 0, 9999), num("reach", 1, 8), num("skip", 0, 100)
+        if not (a and b and c and reach and skip) then return nil end
+        local shapes, list = {}, str:match("\nshapes=([^\n]*)") or ""
+        for _, sh in ipairs(S.ac_list) do shapes[sh[1]] = (("," .. list .. ","):find("," .. sh[1] .. ",", 1, true) ~= nil) end
+        return { a = a, b = b, c = c, reach = reach, skip = skip, shapes = shapes }
+    end
+    -- piece 3: at the Apply of an AutoConnect the settings go on the item (the seeds that were really used)
+    function R.write_item(take)
+        if not (S.ac_used and take) then return end
+        local item = reaper.GetMediaItemTake_Item(take)
+        if not item then return end
+        reaper.GetSetMediaItemInfo_String(item, "P_EXT:MPEcreator_ItemSettings",
+            "b64:" .. R.b64enc(R.encode(S.ac_used[1], S.ac_used[2], S.ac_used[3], S.ac_reach, S.ac_skip, S.ac_shapes)), true)
+    end
+    -- piece 4: settings that ReaSnap hands over when it reopens MPEcreator for a snapshot
+    local pending = reaper.GetExtState("ReaSculpt_Registry", "pending_MPEcreator_settings")
+    if pending ~= "" then
+        reaper.SetExtState("ReaSculpt_Registry", "pending_MPEcreator_settings", "", false)
+        local d = R.decode(pending)
+        if d then
+            S.ac_seed_a, S.ac_seed_b, S.ac_seed_c, S.ac_reach, S.ac_skip, S.ac_shapes = d.a, d.b, d.c, d.reach, d.skip, d.shapes
+            local t = {}
+            for _, sh in ipairs(S.ac_list) do if d.shapes[sh[1]] then t[#t + 1] = sh[1] end end
+            for k, v in pairs({ ac_a = d.a, ac_b = d.b, ac_c = d.c, ac_reach = d.reach, ac_skip = d.skip }) do reaper.SetExtState("MPEcreator", k, tostring(v), true) end
+            reaper.SetExtState("MPEcreator", "ac_shapes", table.concat(t, ","), true)
+            S.status = string.format("AutoConnect settings restored by ReaSnap: seeds %d / %d / %d, reach %d, %d%% unconnected", d.a, d.b, d.c, d.reach, d.skip)
+        end
+    end
+    -- piece 5: Close All (only an instance that ReaSnap launched has a project identity); checked about four times a second
+    function R.close_asked()
+        if not R.identity then return false end
+        local now = reaper.time_precise()
+        if now - R.last_check < 0.25 then return false end
+        R.last_check = now
+        local raw = reaper.GetExtState("ReaSculpt_Registry", "close_MPEcreator_signal")
+        if raw == "" then return false end
+        local proj, t = raw:match("^(.-)|([%d%.]+)$")
+        t = tonumber(t)
+        return proj == R.identity and t ~= nil and t > R.birth
+    end
+end
 S.show_release = reaper.GetExtState("MPEcreator", "show_release") == "1"          -- the flat line of the release and its drop to neutral: hidden unless he switched it on (remembered)
 S.runup = reaper.GetExtState("MPEcreator", "runup") == "1"          -- Tick in front: off unless he switched it on (remembered)
 do          -- the gesture keys are remembered: 1..4 (see S above) and the number of the F-key (1 = F1 ... 19 = F19)
@@ -190,6 +264,26 @@ local function refresh_cache(take)
     S.t_cache = (reaper.time_precise() - t0) * 1000
     S.n_events = ncc
 end
+-- where a connection that runs past its note arrives: the first bend from which the curve holds its final value. The scan stops at the
+-- limit (the next note on the channel) and at the neutral jump of the release (at least 0.9 x the hold time after a bent event). nil = no bend after the note start.
+local function curve_arrival(take, ev, s, e, lim)
+    local list, prev = {}, nil
+    for _, x in ipairs(ev) do
+        if x.ppq > lim then break end
+        if x.ppq <= s then prev = x
+        else
+            if prev and x.ppq > e and math.abs(x.value - 8192) <= 8 and math.abs(prev.value - 8192) > 8
+               and reaper.MIDI_GetProjTimeFromPPQPos(take, x.ppq) - reaper.MIDI_GetProjTimeFromPPQPos(take, prev.ppq) >= S.hold_s * 0.9 then break end
+            list[#list + 1] = x; prev = x
+        end
+    end
+    if #list == 0 then return nil end
+    local final, arr = list[#list].value, nil
+    for i = #list, 1, -1 do
+        if list[i].value == final then arr = list[i].ppq else break end
+    end
+    return arr
+end
 -- the faint curves of the notes in view: list of { note, pts }
 local faint_skip          -- (set below) for the Glide tool: true for a note that has a red line, so its written bends are not drawn twice
 local function faint_curves(take, mapper, w, glide_mode)
@@ -218,6 +312,10 @@ local function faint_curves(take, mapper, w, glide_mode)
                     end
                 end
             end
+        end
+        if l then          -- a connection that runs on to a later note is part of this note's curve
+            local arr = curve_arrival(take, l, n.s, n.e, n.next_s and n.next_s - 2 or math.huge)
+            if arr and arr + 1 > tail_end then tail_end = arr + 1 end
         end
         if l and mapper.x(tail_end) >= 0 and mapper.x(n.s) <= w then
             local pts = C.curve_points(l, n.s, tail_end)
@@ -1708,11 +1806,15 @@ local function leaked_start(ev, s)
     end
     return true
 end
-local function glide_item(take, A, B)
+local function glide_item(take, A, B, to_target)
     C.RANGE = S.range
     local ev = cache.ev[A.ch] or {}
     -- the glide runs over the note: the start spot sits at the note start (anchored), the end spot at the note end (up/down only)
-    local gx = math.max(math.ceil(A.e), B.s)
+    local gx = to_target and math.max(math.ceil(A.e), B.s) or math.ceil(A.e)          -- neutral: as long as the note itself; an AutoConnect runs on to its target
+    do          -- a written connection can run on past the note end (AutoConnect to a later note): the line ends where the curve arrives
+        local arr = curve_arrival(take, ev, A.s, A.e, chan_limit(A))
+        if arr and arr > gx then gx = arr end
+    end
     local sv = leaked_start(ev, A.s) and 8192 or C.value_at(ev, A.s)          -- a note starts neutral
     local gv = C.value_at(ev, math.max(A.s, gx - 1))
     local vB = C.value_at(cache.ev[B.ch] or {}, B.s)
@@ -2038,10 +2140,14 @@ local function glide_guard(take, G)
     G.moved = true
     return true
 end
+local function ac_flatten(take)          -- AutoConnect starts from flat notes: no leftovers of earlier curves on the selected notes (Cancel brings them back)
+    for _, n in ipairs(glide_notes(take)) do reset_note(take, n) end
+    refresh_cache(take)
+end
 local function glide_trial(take)
     local G = glide
-    if G.snap and G.written then restore_snapshot(take, G.snap) end
-    G.snap = G.snap or take_snapshot(take)
+    if G.snap and G.written then restore_snapshot(take, G.snap); if G.ac then ac_flatten(take) end end
+    if not G.snap then G.snap = take_snapshot(take) end
     G.written = false
     if not glide_guard(take, G) then return false end
     local any = false
@@ -2843,7 +2949,7 @@ local function frame()
         end
     end
     if paste and ((paste.hash ~= cache.hash and not stroke) or S.tool == 6) then paste = nil end          -- the MIDI changed (or Connect notes opened): the paste stays as it is
-    if S.tool_prev == 6 and S.tool ~= 6 and glide then glide = nil; S.status = "the glide was applied (you left Connect notes)" end          -- a waiting glide stays in the take
+    if S.tool_prev == 6 and S.tool ~= 6 and glide then if glide.ac and glide.written then S.rs.write_item(st.take) end; glide = nil; S.status = "the glide was applied (you left Connect notes)" end          -- a waiting glide stays in the take
     if S.tool_prev == 1 and S.tool ~= 1 and pstroke and not stroke then apply_stroke(st.take) end          -- a waiting Freehand stroke or import: applied
     S.tool_prev = S.tool
     if S.tool == 4 and not stroke then reduce_step(st.take) end
@@ -2901,12 +3007,14 @@ local function frame()
                 for _, sh in ipairs(S.ac_list) do if S.ac_shapes[sh[1]] then shapes[#shapes + 1] = sh[1] end end
                 if #shapes == 0 then S.status = "AutoConnect: tick at least one shape"
                 else
+                    local snap0 = take_snapshot(st.take)
+                    ac_flatten(st.take)
                     local plan = C.autoconnect_plan(#gnotes, { seed_a = used.a, seed_b = used.b, seed_c = used.c, reach = S.ac_reach, skip = S.ac_skip, shapes = shapes })
                     refresh_cache(st.take)
                     local items, targets = {}, {}
                     for i, e in ipairs(plan) do
                         if e then
-                            local it = glide_item(st.take, gnotes[i], gnotes[e.to])
+                            local it = glide_item(st.take, gnotes[i], gnotes[e.to], true)
                             it.touched = true
                             it.gv = it.tv
                             glide_set_preset(it, e.shape)
@@ -2915,11 +3023,12 @@ local function frame()
                         end
                     end
                     S.ac_used = { used.a, used.b, used.c }
-                    if #items == 0 then S.status = string.format("AutoConnect: no connection came out (seeds %d / %d / %d): try other seeds or skip fewer notes", used.a, used.b, used.c)
+                    if #items == 0 then restore_snapshot(st.take, snap0); S.status = string.format("AutoConnect: no connection came out (seeds %d / %d / %d): try other seeds or skip fewer notes", used.a, used.b, used.c)
                     else
-                        glide = { items = items, key = glide_sig(gnotes), hash = cache.hash, targets = targets, ac = true }
+                        glide = { items = items, key = glide_sig(gnotes), hash = cache.hash, targets = targets, ac = true, snap = snap0 }
                         local okg = glide_trial(st.take)
                         refresh_cache(st.take)
+                        if not okg then restore_snapshot(st.take, snap0); refresh_cache(st.take) end
                         if okg then S.status = string.format("AutoConnect: %d glides, seeds %d / %d / %d (notes, shapes, unconnected), waiting: Apply to finish, Cancel to take them back", #items, used.a, used.b, used.c)
                         else glide = nil end
                     end
@@ -3017,7 +3126,9 @@ local function frame()
             else S.status = "Clear curve: select exactly one note" end
         elseif cmd == "apply_box" then
             if paste and not stroke then for _, k in ipairs(paste.keys) do if boxes[k] then boxes[k].locked = true end end; paste = nil; S.status = "paste applied"
-            elseif glide and glide.written and not stroke then glide = nil; S.status = "glide applied"
+            elseif glide and glide.written and not stroke then
+                if glide.ac then S.rs.write_item(st.take) end
+                glide = nil; S.status = "glide applied"
             elseif pstroke and not stroke then apply_stroke(st.take)
             elseif pend and not stroke then apply_pend(st.take)
             elseif active and active.reduced and not stroke then commit_ctl(st.take); S.status = "points reduced and written"
@@ -3623,7 +3734,7 @@ local function gui()
         end
         reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), 0x202020FF); pushed = pushed + 1
     end
-    local visible, open = reaper.ImGui_Begin(ctx, "MPEcreator", true)
+    local visible, open = reaper.ImGui_Begin(ctx, S.rs.number and ("MPEcreator #" .. S.rs.number .. "###MPEcreator_rs") or "MPEcreator", true)
     if pushed > 0 then reaper.ImGui_PopStyleColor(ctx, pushed) end
     if visible then
         do          -- "tjingboem productions" in grey at the right of the title bar, like the other tools
@@ -3822,11 +3933,12 @@ end
 
 local function main()
     local open = gui()
+    if open and S.rs.close_asked() then open = false end
     frame()
     if open then reaper.defer(main) else remove_overlay() end
 end
 reaper.atexit(remove_overlay)
 if MPECREATOR_TEST then MPECREATOR_TEST.written = function() return written end; MPECREATOR_TEST.sel = function() return sel_cache.list end
-    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.conn = function() return conn end; MPECREATOR_TEST.links = function() local n = 0; for _ in pairs(pers_load(cache.take).link) do n = n + 1 end; return n end; MPECREATOR_TEST.sel_fix = function() return sel_fix end; MPECREATOR_TEST.reset_boxes = function() boxes = {}; isel = nil; conn = nil; last_sel = nil; detach_press = false; box_memo = { key = nil, box = nil } end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.runup = function(v) S.runup = v and true or false end; MPECREATOR_TEST.show_box = function(v) if v ~= nil then S.show_box = v end; return S.show_box end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.endpt = function() if endpt_view then return endpt_view.x, endpt_view.y end end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.autoconnect = function(a, b, c, reach, skip) S.ac_seed_a, S.ac_seed_b, S.ac_seed_c = a, b, c; S.ac_reach, S.ac_skip = reach or 3, skip or 0; S.ac_req = true end; MPECREATOR_TEST.preset = function(n) glide_preset_req = n end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
+    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.conn = function() return conn end; MPECREATOR_TEST.rs = S.rs; MPECREATOR_TEST.S = function() return S end; MPECREATOR_TEST.links = function() local n = 0; for _ in pairs(pers_load(cache.take).link) do n = n + 1 end; return n end; MPECREATOR_TEST.sel_fix = function() return sel_fix end; MPECREATOR_TEST.reset_boxes = function() boxes = {}; isel = nil; conn = nil; last_sel = nil; detach_press = false; box_memo = { key = nil, box = nil } end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.runup = function(v) S.runup = v and true or false end; MPECREATOR_TEST.show_box = function(v) if v ~= nil then S.show_box = v end; return S.show_box end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.endpt = function() if endpt_view then return endpt_view.x, endpt_view.y end end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.autoconnect = function(a, b, c, reach, skip) S.ac_seed_a, S.ac_seed_b, S.ac_seed_c = a, b, c; S.ac_reach, S.ac_skip = reach or 3, skip or 0; S.ac_req = true end; MPECREATOR_TEST.preset = function(n) glide_preset_req = n end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
     MPECREATOR_TEST.roundtrip = function(ctl) return dec_ctl(enc_ctl(ctl)) end; MPECREATOR_TEST.activate = function(take, note) activate(take, note) return active.ctl end end   -- for tests/mock_reaper.lua only
 main()

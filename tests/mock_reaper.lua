@@ -11,6 +11,9 @@ R.atexit = function() end
 W.ts = { 0, 0 }
 R.GetSet_LoopTimeRange = function() return W.ts[1], W.ts[2] end
 local EXT = {}
+local ITEMEXT = {}
+R.GetSetMediaItemInfo_String = function(_, k, v, set) if set then ITEMEXT[k] = v; return true end return ITEMEXT[k] ~= nil, ITEMEXT[k] or "" end
+MOCK_ITEMEXT = ITEMEXT
 R.GetExtState = function(sec, k) return EXT[sec .. "/" .. k] or "" end
 R.SetExtState = function(sec, k, v) EXT[sec .. "/" .. k] = v end
 R.DeleteExtState = function(sec, k) EXT[sec .. "/" .. k] = nil end
@@ -144,6 +147,11 @@ R.ImGui_BeginTabBar = function() return true end
 R.ImGui_BeginTabItem = function() return true end
 R.ImGui_EndTabItem = function() end
 R.ImGui_EndTabBar = function() end
+if os.getenv("MOCK_RS") then          -- run 2: the script is started the way ReaSnap starts it (number, project identity, pending settings)
+    EXT["ReaSculpt_Registry/pending_MPEcreator_instance_number"] = "3"
+    EXT["ReaSculpt_Registry/pending_MPEcreator_project_identity"] = "projX"
+    EXT["ReaSculpt_Registry/pending_MPEcreator_settings"] = "MPEcreator.AutoConnect.v1\na=111\nb=222\nc=333\nreach=5\nskip=40\nshapes=straight,s_curve\n"
+end
 chunkf()
 MPECREATOR_TEST.write_now(true)
 
@@ -166,6 +174,31 @@ local function ccs_on(ch) local o = {} for _, c in ipairs(W.ccs) do if c.msg == 
 -- a note: pitch 60, 0..960 ticks, channel 1 (index 0)
 W.notes = { { s = 0, e = 960, ch = 0, pitch = 60, sel = false }, { s = 1000, e = 1500, ch = 0, pitch = 64, sel = false } }
 step(2)
+
+do
+    local R = MPECREATOR_TEST.rs
+    if os.getenv("MOCK_RS") then
+        local S = MPECREATOR_TEST.S()
+        check(S.ac_seed_a == 111 and S.ac_seed_b == 222 and S.ac_seed_c == 333 and S.ac_reach == 5 and S.ac_skip == 40, "(88) pending settings are applied at startup (" .. tostring(S.ac_seed_a) .. "/" .. tostring(S.ac_seed_b) .. "/" .. tostring(S.ac_seed_c) .. ")")
+        check(S.ac_shapes.straight and S.ac_shapes.s_curve and not S.ac_shapes.ease_in, "(88) the shapes come back too")
+        check(R.number == 3 and R.identity == "projX", "(88) the instance number and the project identity are taken over")
+        check(EXT["ReaSculpt_Registry/pending_MPEcreator_settings"] == "" and EXT["ReaSculpt_Registry/pending_MPEcreator_instance_number"] == "", "(88) the pending keys are consumed")
+        step(2)
+        check(W.deferred ~= nil, "(88) it keeps running without a close signal")
+        EXT["ReaSculpt_Registry/close_MPEcreator_signal"] = "otherProject|" .. (W.now + 5)
+        step(8)
+        check(W.deferred ~= nil, "(88) a close signal for another project is ignored")
+        EXT["ReaSculpt_Registry/close_MPEcreator_signal"] = "projX|" .. (W.now - 100)
+        step(8)
+        check(W.deferred ~= nil, "(88) an old signal does not close a newer instance")
+        EXT["ReaSculpt_Registry/close_MPEcreator_signal"] = "projX|" .. (W.now + 5)
+        W.now = W.now + 10
+        local ok = pcall(function() for _ = 1, 8 do local f = W.deferred; W.deferred = nil; if not f then break end; W.now = W.now + 0.05; f() end end)
+        check(W.deferred == nil, "(88) Close All closes it (signal for this project, after it was started)")
+        print(string.format("MOCK RESULT (run 2, ReaSnap start): %d passed, %d failed", pass, fail))
+        os.exit(fail == 0 and 0 or 1)
+    end
+end
 
 -- FREEHAND: tool 1, press on the note, draw a ramp up, release
 mouse(px(100), py(60), SHIFTWIN); step()
@@ -1350,21 +1383,21 @@ for _, second in ipairs({ 800, 400, 300 }) do
     want_tool = 6; step(8)
     local _, gl = MPECREATOR_TEST.glide()
     local gd = gl and gl[1]
-    check(gd and gd.sx == 0 and gd.gx == math.max(400, second) and gd.tx == second and gd.tv > 8192 + 600, "next note at " .. second .. ": start spot at the note start, end spot at the note end, ring at the next start")
+    check(gd and gd.sx == 0 and gd.gx == 400 and gd.tx == second and gd.tv > 8192 + 600, "next note at " .. second .. ": start spot at the note start, end spot at the note end (also with a gap), ring at the next start")
     local base = py(60)
     local function yv(v) return base - (v - 8192) / 8192 * 48 * ROWH end
     mouse(px(gd.gx), yv(gd.gv), SHIFTWIN); step(); mouse(px(gd.gx + 80), yv(gd.gv) - 8, SHIFTWIN); step(); mouse(px(gd.gx + 80), yv(gd.gv) - 16, SHIFTWIN); step()
     mouse(px(gd.gx + 80), yv(gd.gv) - 16, 0); step(8)
     local g1 = MPECREATOR_TEST.glide()
     local i1 = g1 and g1.items[1]
-    check(i1 and i1.gx == math.max(400, second) and i1.gv > 8192 + 100 and i1.gv ~= i1.tv and g1.written, "dragging moves the end spot up, not sideways (" .. tostring(i1 and i1.gv) .. ")")
+    check(i1 and i1.gx == 400 and i1.gv > 8192 + 100 and i1.gv ~= i1.tv and g1.written, "dragging moves the end spot up, not sideways (" .. tostring(i1 and i1.gv) .. ")")
     mouse(px(i1.gx), yv(i1.gv), SHIFTWIN); step(); mouse(px(i1.gx), yv(i1.gv), 0); step(8)
     local g2 = MPECREATOR_TEST.glide()
     local i2 = g2 and g2.items[1]
     check(i2 and i2.gv == i2.tv, "a click puts the end spot on the next note's pitch")
     local at_end
-    for _, c in ipairs(ccs_on(1)) do if c.ppq == math.max(400, second) then at_end = c.m2 | (c.m3 << 7) end end
-    check(at_end and math.abs(at_end - i2.tv) < 5, "channel 1 reaches the next note's pitch at the end of its line, at the next note's start when there is a gap (" .. tostring(at_end) .. " vs " .. i2.tv .. ")")
+    for _, c in ipairs(ccs_on(1)) do if c.ppq == 400 then at_end = c.m2 | (c.m3 << 7) end end
+    check(at_end and math.abs(at_end - i2.tv) < 5, "channel 1 reaches the next note's pitch at the end of its line (" .. tostring(at_end) .. " vs " .. i2.tv .. ")")
     reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
     check(MPECREATOR_TEST.glide() == nil and first_nonneutral() == nil, "Cancel takes the glide back")
 end
@@ -2583,8 +2616,34 @@ check(g2 and g2.ac and g2.written and snapshot_ccs() ~= first, "(87) another see
 MPECREATOR_TEST.autoconnect(11, 22, 33, 3, 40); step(10)
 local g3 = MPECREATOR_TEST.glide()
 check(g3 and g3.ac and #g3.items < 7, "(87) with 40 percent unconnected fewer glides are written (" .. tostring(g3 and #g3.items) .. "; " .. tostring(MPECREATOR_TEST.status()) .. ")")
+local waiting_gx = {}
+for _, it in ipairs(g3.items) do waiting_gx[it.note.s] = it.gx end
 reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 check(MPECREATOR_TEST.glide() == nil and snapshot_ccs() ~= "", "(87) Apply keeps the AutoConnect")
+do          -- every connection is drawn after Apply to the same place as before it (also the ease shapes whose last steps are tiny)
+    local _, drawn = MPECREATOR_TEST.glide()
+    local bad, n = 0, 0
+    for _, it in ipairs(drawn or {}) do
+        local w = waiting_gx[it.note.s]
+        if w then n = n + 1; if math.abs(it.gx - w) > 6 then bad = bad + 1 end end
+    end
+    check(n > 0 and bad == 0, "(87) after Apply every connection ends where it ended before (" .. bad .. " of " .. n .. " differ)")
+end
+do          -- after Apply the line still runs to where the curve arrives (beyond the note end), not only over the note
+    local _, drawn = MPECREATOR_TEST.glide()
+    local longer = 0
+    for _, it in ipairs(drawn or {}) do if it.gx > it.B.s + 2 then longer = longer + 1 end end
+    check(longer > 0, "(87) after Apply a connection that runs past the next note is shown to its end (" .. longer .. " longer than the note)")
+end
+-- leftovers: a bend of an earlier curve on a selected note is gone after an AutoConnect; Cancel brings it back
+mk()
+W.ccs[#W.ccs + 1] = { ppq = 480, ch = W.notes[8].ch, msg = 0xE0, m2 = 0, m3 = 120, sel = false, muted = false }
+local before_left = snapshot_ccs()
+MPECREATOR_TEST.autoconnect(11, 22, 33, 3, 0); step(10)
+local function has_left() for _, c in ipairs(W.ccs) do if c.ppq == 480 and c.m3 == 120 then return true end end return false end
+check(not has_left(), "(87) AutoConnect starts from flat notes: the old bend on a selected note is gone")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+check(has_left() and snapshot_ccs() == before_left, "(87) Cancel brings the old bend back")
 want_tool = 1; step(8)
 end
 
@@ -2609,6 +2668,45 @@ W.ccs = {}
 draw_line(SHIFTWIN)
 check(#ccs_on(1) == 0, "F-key mode: Shift+Win does not draw")
 want_mod = 3; step(4)
+-- ReaSnap contract (pieces 1 to 5), checked in two runs: the plain run checks the serializer and the item write, MOCK_RS=1 the start the way ReaSnap does it
+do
+    local R = MPECREATOR_TEST.rs
+    local enc = R.encode(123, 4567, 9, 4, 30, { straight = true, ease_in = false, ease_out = true, s_curve = false, s_reverse = true })
+    local d = R.decode(enc)
+    check(d and d.a == 123 and d.b == 4567 and d.c == 9 and d.reach == 4 and d.skip == 30 and d.shapes.straight and d.shapes.ease_out and d.shapes.s_reverse and not d.shapes.ease_in and not d.shapes.s_curve, "(88) the settings go through the serializer and back")
+    check(R.decode("return os.execute('x')") == nil and R.decode("MPEcreator.AutoConnect.v1\na=1\n") == nil and R.decode(nil) == nil, "(88) a foreign or broken text is refused")
+    local big = R.decode("MPEcreator.AutoConnect.v1\na=99999\nb=1\nc=1\nreach=99\nskip=500\nshapes=straight\n")
+    check(big and big.a == 9999 and big.reach == 8 and big.skip == 100, "(88) values are clamped to their range")
+    check(R.b64enc("Man") == "TWFu" and R.b64enc("Ma") == "TWE=" and R.b64enc("M") == "TQ==", "(88) the base64 is the standard one")
+    -- an AutoConnect that is applied writes its settings on the item
+    MOCK_ITEMEXT["P_EXT:MPEcreator_ItemSettings"] = nil
+    MPECREATOR_TEST.reset_boxes()
+    W.ccs = {}
+    W.notes = {}
+    for i = 1, 6 do W.notes[i] = { s = (i - 1) * 300, e = (i - 1) * 300 + 250, ch = (i - 1) % 4 + 1, pitch = 55 + (i * 5) % 12, sel = true } end
+    want_tool = 6; step(8)
+    MPECREATOR_TEST.autoconnect(5, 6, 7, 2, 10); step(10)
+    check(MOCK_ITEMEXT["P_EXT:MPEcreator_ItemSettings"] == nil, "(88) nothing is written to the item while the AutoConnect waits")
+    reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+    local v = MOCK_ITEMEXT["P_EXT:MPEcreator_ItemSettings"]
+    check(v and v:sub(1, 4) == "b64:", "(88) Apply writes the settings on the item (base64)")
+    -- decode it by hand to see the seeds
+    local A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    local rev = {} for i = 1, 64 do rev[A:byte(i)] = i - 1 end
+    local out = {}
+    local s64 = (v or "b64:"):sub(5)
+    for i = 1, #s64, 4 do
+        local a, b, c, dd = s64:byte(i, i + 3)
+        local n = ((rev[a] or 0) << 18) | ((rev[b] or 0) << 12) | ((rev[c] or 0) << 6) | (rev[dd] or 0)
+        out[#out + 1] = string.char((n >> 16) & 255)
+        if c ~= 61 then out[#out + 1] = string.char((n >> 8) & 255) end
+        if dd ~= 61 then out[#out + 1] = string.char(n & 255) end
+    end
+    local back = R.decode(table.concat(out))
+    check(back and back.a == 5 and back.b == 6 and back.c == 7 and back.reach == 2 and back.skip == 10, "(88) the item holds the seeds that were used")
+    want_tool = 1; step(8)
+end
+
 draw_line(SHIFTWIN)
 check(#ccs_on(1) > 3, "back to Shift+Win: it draws again")
 end
