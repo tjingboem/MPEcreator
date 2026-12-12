@@ -3997,7 +3997,15 @@ local function gui()
                 local sx, sw, sh = e and e.x or 8, e and e.w or 344, e and e.h or 66
                 reaper.ImGui_SetCursorPos(ctx, sx, sy)
                 reaper.ImGui_PushTextWrapPos(ctx, sx + sw)
-                reaper.ImGui_Text(ctx, msg)
+                if msg == "" then          -- a big grey X from corner to corner of the status box: this space is empty on purpose
+                    local dl = reaper.ImGui_GetWindowDrawList(ctx)
+                    local wx, wy = reaper.ImGui_GetWindowPos(ctx)
+                    local x0, y0, x1, y1 = wx + sx, wy + sy, wx + sx + sw, wy + sy + sh
+                    reaper.ImGui_DrawList_AddLine(dl, x0, y0, x1, y1, 0x6E6E6E70, 1)
+                    reaper.ImGui_DrawList_AddLine(dl, x0, y1, x1, y0, 0x6E6E6E70, 1)
+                else
+                    reaper.ImGui_Text(ctx, msg)
+                end
                 reaper.ImGui_PopTextWrapPos(ctx)
                 reaper.ImGui_SetCursorPos(ctx, 8, sy + sh - 1)
                 reaper.ImGui_Dummy(ctx, LAY.width - 16, 1)
