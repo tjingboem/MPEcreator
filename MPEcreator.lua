@@ -3721,10 +3721,6 @@ end
 local function gui()
     S.page = S.page or "main"
     local on_settings = S.page == "settings"
-    if on_settings ~= S.page_was then          -- the Settings page is much bigger than the main page: the window takes that size when you switch to it
-        S.page_was = on_settings
-        if on_settings then reaper.ImGui_SetNextWindowSize(ctx, 540, 640, reaper.ImGui_Cond_Always()) end
-    end
     -- the title bar is the yellow of the written line while MPEcreator is ON (dark text on it), and the green of the waiting line while something
     -- waits for Apply or Cancel (a stroke, a paste, a box edit, a glide, thinned points): visible in a minimized window too
     local pushed = 0
@@ -3739,7 +3735,7 @@ local function gui()
         reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), (waiting and not light) and 0xFFFFFFFF or 0x202020FF); pushed = pushed + 1
     end
     -- the main page is as small as its contents (it follows the chosen system); the Settings page keeps the size above and scrolls
-    local flags = on_settings and 0 or reaper.ImGui_WindowFlags_AlwaysAutoResize()
+    local flags = reaper.ImGui_WindowFlags_AlwaysAutoResize()
     local visible, open = reaper.ImGui_Begin(ctx, S.rs.number and ("MPEcreator #" .. S.rs.number .. "###MPEcreator_rs") or "MPEcreator", true, flags)
     if pushed > 0 then reaper.ImGui_PopStyleColor(ctx, pushed) end
     if visible then
@@ -3767,87 +3763,19 @@ local function gui()
         end
         local function slider_int(...) return rounded(reaper.ImGui_SliderInt, ...) end
         local function slider_dbl(...) return rounded(reaper.ImGui_SliderDouble, ...) end
-        local function settings_body()          -- Settings: set once
-            reaper.ImGui_Text(ctx, "Keys for the mouse gestures")
-            if reaper.ImGui_RadioButton(ctx, "Ctrl+Alt", S.mod == 1) then S.mod = 1 end
-            reaper.ImGui_SameLine(ctx)
-            if reaper.ImGui_RadioButton(ctx, "Win key", S.mod == 2) then S.mod = 2 end
-            reaper.ImGui_SameLine(ctx)
-            if reaper.ImGui_RadioButton(ctx, "Shift+Win", S.mod == 3) then S.mod = 3 end
-            reaper.ImGui_SameLine(ctx)
-            if reaper.ImGui_RadioButton(ctx, "F-key", S.mod == 4) then S.mod = 4 end
-            if S.mod ~= (tonumber(reaper.GetExtState("MPEcreator", "mod")) or 3) then reaper.SetExtState("MPEcreator", "mod", tostring(S.mod), true) end
-            if S.mod == 4 then
-                local _, fk = slider_int("F-key (1 = F1 ... 12 = F12, 13+ = F13 ...)", S.fkey, 1, 19)
-                if fk ~= S.fkey then S.fkey = fk; reaper.SetExtState("MPEcreator", "fkey", tostring(fk), true) end
-                reaper.ImGui_Text(ctx, string.format("Hold F%d and press the left mouse button. Ctrl, Alt and Shift keep their meaning.", S.fkey))
-            end
-            reaper.ImGui_TextDisabled(ctx, "F-key: meant for Windows and Mac users (there the Win key is not free). Pick an F-key that REAPER and the system do not use;\non a Mac, hold fn too unless the F-keys are set as standard function keys. Untested outside Linux.")
-            reaper.ImGui_Separator(ctx)
-            reaper.ImGui_Text(ctx, "Smooth button")
-            local _, sbv = slider_int("Smooth button (%)", S.smooth_btn, 0, 100); S.smooth_btn = sbv
-            reaper.ImGui_Text(ctx, "The Smooth button on the roll smooths the line inside the box by this value.")
-            reaper.ImGui_Separator(ctx)
-            reaper.ImGui_Text(ctx, "What is shown")
-            local _, sh = reaper.ImGui_Checkbox(ctx, "Show all curves (faint)", S.show); S.show = sh
-            local _, ss = reaper.ImGui_Checkbox(ctx, "Yellow line for the selected notes", S.show_sel); S.show_sel = ss
-            local _, lp = slider_int("Lift button: lane preset number", S.lift_preset, 1, 10)
-            if lp ~= S.lift_preset then S.lift_preset = lp; reaper.SetExtState("MPEcreator", "lift_preset", tostring(lp), true) end
-            if reaper.ImGui_Button(ctx, "Hide the last written line") then written = nil end
-            if reaper.ImGui_Button(ctx, "Back to the default box") then boxes = {} end
-            reaper.ImGui_SameLine(ctx)
-            reaper.ImGui_TextDisabled(ctx, "(forgets the boxes you made; no MIDI changes)")
-            reaper.ImGui_Separator(ctx)
-            reaper.ImGui_Text(ctx, "Behaviour")
-            local _, sn = reaper.ImGui_Checkbox(ctx, "Snap to the corners of the notes", S.snap); S.snap = sn
-            local _, ru = reaper.ImGui_Checkbox(ctx, "Tick in front", S.runup)
-            if ru ~= S.runup then S.runup = ru; reaper.SetExtState("MPEcreator", "runup", ru and "1" or "0", true) end
-            if reaper.ImGui_IsItemHovered(ctx) then reaper.ImGui_SetTooltip(ctx, "A first note at the very start of its item gets one tick of room before it for its bend:\nthe item is made one tick longer on the left and everything inside moves one tick later.") end
-            local _, sr_ = reaper.ImGui_Checkbox(ctx, "Show the release line", S.show_release)
-            if sr_ ~= S.show_release then S.show_release = sr_; reaper.SetExtState("MPEcreator", "show_release", sr_ and "1" or "0", true) end
-            if reaper.ImGui_IsItemHovered(ctx) then reaper.ImGui_SetTooltip(ctx, "After a note the last pitch is held for the release time and then goes back to neutral.\nThat long flat line and the drop are written in the pitch bend lane either way; this only draws them on the piano roll.") end
-            if S.snap then
-                local _, sr = slider_int("Snap distance (px)", S.snap_r, 1, 30); S.snap_r = sr
-            end
-            local _, wn = reaper.ImGui_Checkbox(ctx, "Write strokes at once (no Apply)", S.write_now); S.write_now = wn
-            local _, lm = reaper.ImGui_Checkbox(ctx, "Only inside the time selection", S.limit); S.limit = lm
-            local _, kc = reaper.ImGui_Checkbox(ctx, "Never move notes to another channel", S.keep_channels); S.keep_channels = kc
-            if cache.mpe_like then reaper.ImGui_TextDisabled(ctx, "This take already looks like MPE: notes keep their channels.") end
-            local _, mo = reaper.ImGui_Checkbox(ctx, "MPE member channels only (2-16)", S.members_only); S.members_only = mo
-            reaper.ImGui_Separator(ctx)
-            reaper.ImGui_Text(ctx, "Pitch bend and writing")
-            local _, rg = slider_int("Pitch bend range (semitones)", S.range, 1, 96); S.range = rg
-            if rg ~= saved_range then saved_range = rg; reaper.SetExtState("MPEcreator", "range", tostring(rg), true) end
-            local _, ho = reaper.ImGui_Checkbox(ctx, "Back to neutral after the release", S.hold_on); S.hold_on = ho
-            if S.hold_on then
-                local _, hs = slider_dbl("Release time (s)", S.hold_s, 0.2, 8, "%.1f"); S.hold_s = hs
-                reaper.ImGui_TextDisabled(ctx, "Not used by Glide: a glide stays on the pitch it arrived at.")
-            end
-            local _, mt = slider_int("Min ticks", S.min_ticks, 1, 60); S.min_ticks = mt
-            reaper.ImGui_Separator(ctx)
-            reaper.ImGui_Text(ctx, "Position of the overlay on the piano roll")
-            local _, xo = slider_int("Offset X", S.xoff, -100, 100); S.xoff = xo
-            local _, yo = slider_int("Offset Y", S.yoff, -150, 150); S.yoff = yo
-            if reaper.ImGui_CollapsingHeader(ctx, "For finding problems") then
-                reaper.ImGui_Text(ctx, string.format("mouse/key state: %d (1 left, 4 ctrl, 8 shift, 16 alt, 32 win)", S.keys or 0))
-                reaper.ImGui_Text(ctx, string.format("editor time base: %s (%s)", tostring(S.tb), S.tb and (C.beats({ timebase = S.tb }) and "beats" or "seconds") or "?"))
-                reaper.ImGui_Text(ctx, string.format("last write %.0f ms; preview refresh %.0f ms; box preview %.0f ms (%d CC events in the take)\nwrite parts: delete %.0f, find reset %.0f, insert %.0f, sort %.0f, shapes %.0f ms", S.t_write or 0, S.t_cache or 0, S.t_prev or 0, S.n_events or 0, S.t_del or 0, S.t_ins0 or 0, S.t_ins or 0, S.t_sort or 0, S.t_shape or 0))
-                reaper.ImGui_Text(ctx, string.format("Undo steps made by MPEcreator since the script started: %d (last: %s)", undo_count, undo_last))
-            reaper.ImGui_Text(ctx, (S.raw_state or "") .. "   " .. (S.lim_note or ""))
-            end
-        end
         -- ---------- the main page: every widget sits where the layout (MPEcreator_layout.lua, made from ReaLayout) puts it ----------
         local LAY = S.lay
         local part = S.tool == 6 and LAY.connect or LAY.freehand
-        local function el(id) return part[id] or LAY.common[id] end
-        local function put(id, f)          -- the widget of that id at its place (nothing when the layout does not have it)
-            local e = el(id)
+        local SET = LAY.settings
+        local function el(id, t) if t then return t[id] end return part[id] or LAY.common[id] end
+        local function put(id, f, t)          -- the widget of that id at its place (nothing when the layout does not have it); t = another layout part
+            local e = el(id, t)
             if not e then return nil end
             reaper.ImGui_SetCursorPos(ctx, e.x, e.y)
             return f(e)
         end
-        local function label(id, fallback)          -- the text of the layout; true when it was clicked (a label works like the widget)
-            local e = el(id)
+        local function label(id, fallback, t)          -- the text of the layout; true when it was clicked (a label works like the widget)
+            local e = el(id, t)
             if not e then return false end
             reaper.ImGui_SetCursorPos(ctx, e.x, e.y)
             reaper.ImGui_Text(ctx, e.text or fallback or "")
@@ -3857,6 +3785,75 @@ local function gui()
             local dl = reaper.ImGui_GetWindowDrawList(ctx)
             local wx, wy = reaper.ImGui_GetWindowPos(ctx)
             for _, l in ipairs(list or {}) do reaper.ImGui_DrawList_AddLine(dl, wx + l.x, wy + l.y + 0.5, wx + l.x + l.w, wy + l.y + 0.5, 0x6E6E8080, 1) end
+        end
+        local function settings_page()          -- the Settings page: every widget where the layout (settings part) puts it
+            local function chk(cid, lid, hid, v, tp)          -- checkbox + its label; returns the new value
+                local nv = v
+                put(cid, function() local _, c = reaper.ImGui_Checkbox(ctx, hid, v); nv = c; if tp then tip(tp) end end, SET)
+                if label(lid, nil, SET) then nv = not v end
+                return nv
+            end
+            local function sli(id, lid, hid, v, lo, hi, tp, dbl, fmt)          -- slider + its label; returns the new value
+                local nv = v
+                put(id, function(e)
+                    width(e.w)
+                    local _, x
+                    if dbl then _, x = slider_dbl(hid, v, lo, hi, fmt) else _, x = slider_int(hid, v, lo, hi) end
+                    nv = x; if tp then tip(tp) end
+                end, SET)
+                if lid then label(lid, nil, SET) end
+                return nv
+            end
+            put("btn_settings", function(e)
+                local n = push({ { reaper.ImGui_Col_Button, 0x4A6FA5FF } })
+                if reaper.ImGui_Button(ctx, "Settings", e.w, e.h) then S.page = "main" end
+                reaper.ImGui_PopStyleColor(ctx, n)
+            end, SET)
+            label("hdr_general", nil, SET); label("hdr_keys", nil, SET)
+            for i = 1, 4 do
+                put("rad_mod" .. i, function() if reaper.ImGui_RadioButton(ctx, "##mod" .. i, S.mod == i) then S.mod = i end
+                    if i == 4 then tip("Meant for Windows and Mac users (there the Win key is not free). Pick an F-key that REAPER and the system do not use;\non a Mac, hold fn too unless the F-keys are set as standard function keys. Untested outside Linux.") end end, SET)
+                if label("lbl_mod" .. i, nil, SET) then S.mod = i end
+            end
+            if S.mod ~= (tonumber(reaper.GetExtState("MPEcreator", "mod")) or 3) then reaper.SetExtState("MPEcreator", "mod", tostring(S.mod), true) end
+            if S.mod == 4 then
+                local fk = sli("sld_fkey", nil, "##fkey", S.fkey, 1, 19, string.format("F-key (F1 ... F19). Hold F%d and press the left mouse button. Ctrl, Alt and Shift keep their meaning.", S.fkey))
+                if fk ~= S.fkey then S.fkey = fk; reaper.SetExtState("MPEcreator", "fkey", tostring(fk), true) end
+            end
+            local rg = sli("sld_range", "lbl_range", "##range", S.range, 1, 96); S.range = rg
+            if rg ~= saved_range then saved_range = rg; reaper.SetExtState("MPEcreator", "range", tostring(rg), true) end
+            local ru = chk("chk_tick", "lbl_tick", "##tick", S.runup, "A first note at the very start of its item gets one tick of room before it for its bend:\nthe item is made one tick longer on the left and everything inside moves one tick later.")
+            if ru ~= S.runup then S.runup = ru; reaper.SetExtState("MPEcreator", "runup", ru and "1" or "0", true) end
+            S.keep_channels = chk("chk_keep_ch", "lbl_keep_ch", "##keepch", S.keep_channels, cache.mpe_like and "This take already looks like MPE: notes keep their channels." or nil)
+            S.members_only = chk("chk_members", "lbl_members", "##members", S.members_only)
+            local lp = sli("sld_lift", "lbl_lift", "##lift", S.lift_preset, 1, 10)
+            if lp ~= S.lift_preset then S.lift_preset = lp; reaper.SetExtState("MPEcreator", "lift_preset", tostring(lp), true) end
+            label("hdr_overlay", nil, SET)
+            S.xoff = sli("sld_xoff", "lbl_xoff", "##xoff", S.xoff, -100, 100)
+            S.yoff = sli("sld_yoff", "lbl_yoff", "##yoff", S.yoff, -150, 150)
+            put("btn_default_box", function(e) if reaper.ImGui_Button(ctx, "Back to the default box", e.w, e.h) then boxes = {} end; tip("Forgets the boxes you made; no MIDI changes.") end, SET)
+            lines(SET.seps)
+            label("hdr_freehand", nil, SET)
+            S.smooth_btn = sli("sld_smooth_btn", "lbl_smooth_btn", "##smoothbtn", S.smooth_btn, 0, 100, "The Smooth button on the roll smooths the line inside the box by this value.")
+            S.snap_r = sli("sld_snap_dist", "lbl_snap_dist", "##snapdist", S.snap_r, 1, 30)
+            S.limit = chk("chk_limit", "lbl_limit", "##limit", S.limit, "Freehand and Points only: a stroke or an edit is cut at the edges of the time selection.")
+            local sr_ = chk("chk_release_line", "lbl_release_line", "##relline", S.show_release, "After a note the last pitch is held for the release time and then goes back to neutral.\nThat long flat line and the drop are written in the pitch bend lane either way; this only draws them on the piano roll.")
+            if sr_ ~= S.show_release then S.show_release = sr_; reaper.SetExtState("MPEcreator", "show_release", sr_ and "1" or "0", true) end
+            S.hold_on = chk("chk_hold", "lbl_hold", "##hold", S.hold_on)
+            if S.hold_on then S.hold_s = sli("sld_release_time", "lbl_release_time", "##holdtime", S.hold_s, 0.2, 8, "Not used by Connect notes: a connection stays on the pitch it arrived at.", true, "%.1f") end
+            local bottom = 0
+            for k, e in pairs(SET) do if type(e) == "table" and e.y and k ~= "seps" then bottom = math.max(bottom, e.y + (e.h or 0)) end end
+            if reaper.GetExtState("MPEcreator", "diag") == "1" then          -- hidden: for finding problems (ExtState MPEcreator / diag = 1)
+                reaper.ImGui_SetCursorPos(ctx, 10, bottom + 12)
+                reaper.ImGui_Text(ctx, string.format("mouse/key state: %d (1 left, 4 ctrl, 8 shift, 16 alt, 32 win)", S.keys or 0))
+                reaper.ImGui_Text(ctx, string.format("editor time base: %s (%s)", tostring(S.tb), S.tb and (C.beats({ timebase = S.tb }) and "beats" or "seconds") or "?"))
+                reaper.ImGui_Text(ctx, string.format("last write %.0f ms; preview refresh %.0f ms; box preview %.0f ms (%d CC events)", S.t_write or 0, S.t_cache or 0, S.t_prev or 0, S.n_events or 0))
+                reaper.ImGui_Text(ctx, string.format("Undo steps since the script started: %d (last: %s)", undo_count, undo_last))
+                reaper.ImGui_Text(ctx, (S.raw_state or "") .. "   " .. (S.lim_note or ""))
+                bottom = reaper.ImGui_GetCursorPosY(ctx) - 12
+            end
+            reaper.ImGui_SetCursorPos(ctx, 8, bottom + 11)
+            reaper.ImGui_Dummy(ctx, SET.width - 16, 1)
         end
         if not on_settings then
             if S.tool == 2 or S.tool == 3 then S.tool = 1 end
@@ -3985,45 +3982,15 @@ local function gui()
                     tip("Connects the selected notes with the seeds above (the same seeds give the same connections).")
                 end)
             end
-        else
-            -- the Settings button is where it is on the main page, so that the same button goes back
-            put("btn_settings", function(e)
-                local n = push({ { reaper.ImGui_Col_Button, 0x4A6FA5FF } })
-                if reaper.ImGui_Button(ctx, "Settings", e.w, e.h) then S.page = "main" end
-                reaper.ImGui_PopStyleColor(ctx, n)
-            end)
-            put("chk_on", function() local _, en = reaper.ImGui_Checkbox(ctx, "##on", S.enabled); S.enabled = en end)
-            if label("lbl_on", "On") then S.enabled = not S.enabled end
-            reaper.ImGui_SetCursorPos(ctx, 8, 56)
         end
-        if on_settings or S.test_both then settings_body() end
-        if on_settings then reaper.ImGui_Separator(ctx) end
-        if S.status and S.status ~= "" or not on_settings then
+        if on_settings or S.test_both then settings_page() end
+        if not on_settings then
             local pushed_f = status_font and (pcall(reaper.ImGui_PushFont, ctx, status_font, 18))
             reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), 0xD03030FF)
             local pad = 12
             local ww, wh = reaper.ImGui_GetWindowWidth(ctx), reaper.ImGui_GetWindowHeight(ctx)
             local msg = S.status or ""
-            if on_settings then
-                -- in the middle, at the bottom of the window (a long message wraps over the width)
-                local okc, tw, th = pcall(reaper.ImGui_CalcTextSize, ctx, msg)
-                if not okc then tw, th = ww, 20 end
-                local one_line = tw <= ww - 2 * pad
-                if not one_line then
-                    local okw, _, h2 = pcall(reaper.ImGui_CalcTextSize, ctx, msg, nil, ww - 2 * pad)
-                    th = okw and h2 or th * 2
-                end
-                reaper.ImGui_SetCursorPosY(ctx, math.max(reaper.ImGui_GetCursorPosY(ctx), wh - th - pad - 6))
-                if one_line then
-                    reaper.ImGui_SetCursorPosX(ctx, (ww - tw) / 2)
-                    reaper.ImGui_Text(ctx, msg)
-                else
-                    reaper.ImGui_SetCursorPosX(ctx, pad)
-                    reaper.ImGui_PushTextWrapPos(ctx, ww - pad)
-                    reaper.ImGui_Text(ctx, msg)
-                    reaper.ImGui_PopTextWrapPos(ctx)
-                end
-            else
+            do
                 -- the main page has the size of its contents: the red line sits where the layout puts it; a last item at the bottom right fixes the window size
                 local e = part.status
                 local sy = e and e.y or 194

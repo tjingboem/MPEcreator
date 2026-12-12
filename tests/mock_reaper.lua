@@ -105,7 +105,7 @@ R.ImGui_Cond_FirstUseEver = function() return 0 end
 for _, n in ipairs({ "ImGui_SetNextWindowSize", "ImGui_End", "ImGui_Text", "ImGui_SetTooltip", "ImGui_TextWrapped", "ImGui_SameLine", "ImGui_Separator" }) do R[n] = function() end end
 local want_limit = false
 local want_snap = true
-R.ImGui_Checkbox = function(_, label, v) if label:find("time selection") then return true, want_limit end if label:find("Snap to") then return true, want_snap end return false, v end
+R.ImGui_Checkbox = function(_, label, v) if label:find("##limit") then return true, want_limit end if label:find("Snap to") then return true, want_snap end return false, v end
 R.ImGui_RadioButton = function() return false end
 R.ImGui_Button = function() return false end
 R.ImGui_TextDisabled = function() end
@@ -127,8 +127,8 @@ R.ImGui_RadioButton = function(_, label, on)
     if label == "Reset to Flat" and want_tool == 2 and not on then return true end
     if label == "Points" and want_tool == 4 and not on then return true end
     if label == "Connect notes" and want_tool == 6 and not on then return true end
-    if label == "Shift+Win" and want_mod == 3 and not on then return true end
-    if label == "F-key" and want_mod == 4 and not on then return true end
+    if label == "##mod3" and want_mod == 3 and not on then return true end
+    if label == "##mod4" and want_mod == 4 and not on then return true end
     return false
 end
 R.ImGui_Begin = function() return true, true end
@@ -634,7 +634,7 @@ W.notes[1].sel = false; W.notes[2].sel = false; step(8)
 -- (10) snapping: the end of a line lands exactly on the corner of another note (its start, at its pitch), even if it is several notes away
 W.ccs = {}
 W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false }, { s = 1100, e = 1300, ch = 2, pitch = 64, sel = false }, { s = 1450, e = 1550, ch = 3, pitch = 67, sel = false } }
-want_tool = 1; want_snap = true; want_smooth = 0; want_limit = false; step()
+want_tool = 1; MPECREATOR_TEST.S().snap = true; want_smooth = 0; want_limit = false; step()
 local function draw_to(tx, ty_pitch, off)       -- a stroke on note 1 that ends `off` pixels away from the corner (tx, pitch)
     W.ccs = {}
     mouse(px(100), py(60), SHIFTWIN); step()
@@ -659,11 +659,11 @@ local want7 = 8192 + 7 / 48 * 8192
 draw_to(1450, 67, -6)
 local v2 = bend_before(1450)
 check(v2 and math.abs(v2 - want7) < 20, "...and onto a note that is two notes away (" .. tostring(v2) .. " vs " .. math.floor(want7) .. ")")
-want_snap = false; step()
+MPECREATOR_TEST.S().snap = false; step()
 draw_to(1100, 64, 6)
 local v3 = bend_before(1100)
 check(v3 and math.abs(v3 - want4) > 40, "without snapping the end stays where it was drawn (" .. tostring(v3) .. ")")
-want_snap = true; step()
+MPECREATOR_TEST.S().snap = true; step()
 draw_to(1100, 64, 25)
 local v4 = bend_before(1100)
 check(v4 and math.abs(v4 - want4) > 100, "far from a corner (25 px) nothing snaps (" .. tostring(v4) .. ")")
@@ -2764,5 +2764,15 @@ draw_line(SHIFTWIN)
 check(#ccs_on(1) > 3, "back to Shift+Win: it draws again")
 end
 
+-- 91: the Settings page is drawn from the layout (no error, all widgets reached), then back to the main page
+do
+  local S_ = MPECREATOR_TEST.S()
+  S_.page = "settings"; S_.test_both = false; step(3)
+  check(S_.page == "settings", "Settings page stays while drawn")
+  S_.mod = 4; step(2); S_.mod = 3
+  S_.hold_on = true; step(2)
+  S_.page = "main"; S_.test_both = true; step(2)
+  check(S_.page == "main", "back on the main page")
+end
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

@@ -9,6 +9,7 @@ element whose label starts with 'Separator' is a line; one whose label starts wi
 """
 import json, sys
 src = sys.argv[1]
+setsrc = sys.argv[2] if len(sys.argv) > 2 else None
 els = json.load(open(src))
 FIX = {"which note connect to which note": "which note connects to which note", "which note get no connection": "which notes get no connection"}
 out = {"common": {}, "freehand": {}, "connect": {}}
@@ -39,11 +40,24 @@ def lua(v, ind=1):
     if isinstance(v, str): return json.dumps(v)
     return str(v)
 for s in out: out[s]["seps"] = seps[s]
+sw = 360; sset = {}; sseps = []
+if setsrc:
+    for e in json.load(open(setsrc)):
+        lab = e["label"]
+        if e["id"] == "titlebar": sw = e["w"]; continue
+        if lab.startswith("Separator"):
+            sseps.append(dict(x=round(e["x"]), y=round(e["y"]), w=round(e["w"]))); continue
+        if lab.startswith("Status line"): continue
+        d = dict(x=round(e["x"]), y=round(e["y"]), w=round(e["w"]), h=round(e["h"]))
+        if e["shape"] == "text": d["text"] = lab[:-8] if lab.endswith(" (label)") else lab
+        sset[e["id"]] = d
+    sset["seps"] = sseps; sset["width"] = sw
 text = ("-- The positions of the widgets on the main page of MPEcreator (window pixels, title bar included). Made by tools/make_layout_lua.py\n"
         "-- from a layout saved in ReaLayout (%s); do not edit by hand: change the layout there and run the script again.\n"
         "return { width = %d,\n" % (src.split("/")[-1], width))
 for s in ("common", "freehand", "connect"):
     text += "  %s = %s,\n" % (s, lua(out[s], 2))
+if setsrc: text += "  settings = %s,\n" % lua(sset, 2)
 text += "}\n"
 open("MPEcreator_layout.lua", "w").write(text)
 print("MPEcreator_layout.lua:", sum(len(out[s]) for s in out), "entries, width", width)
