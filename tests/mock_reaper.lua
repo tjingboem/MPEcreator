@@ -111,7 +111,7 @@ R.ImGui_Button = function() return false end
 R.ImGui_TextDisabled = function() end
 local want_smooth = 0
 want_reduce = nil
-R.ImGui_SliderInt = function(_, label, v) if label:find("Smoothing") or label:find("Smooth button") then return true, want_smooth end if label:find("Reduce") then if want_reduce then local w = want_reduce; want_reduce = nil; return true, w end return false, v end return false, v end
+R.ImGui_SliderInt = function(_, label, v) if label:find("Smoothing") or label:find("##smooth") or label:find("Smooth button") then return true, want_smooth end if label:find("Reduce") or label:find("##reduce") then if want_reduce then local w = want_reduce; want_reduce = nil; return true, w end return false, v end return false, v end
 R.ImGui_SliderDouble = function(_, _, v) return false, v end
 
 MPECREATOR_TEST = {}
@@ -121,7 +121,8 @@ local chunkf = assert(loadfile("MPEcreator.lua"))
 -- instead: radio buttons are driven by this table
 local want_tool, want_mod = 1, 3
 R.ImGui_RadioButton = function(_, label, on)
-    if label == "##fp" and (want_tool == 1 or want_tool == 4) and not on then return true end
+    if label == "##rad_fp" and (want_tool == 1 or want_tool == 4) and not on then return true end
+    if label == "##rad_connect" and want_tool == 6 and not on then return true end
     if label == "Freehand" and want_tool == 1 and not on then return true end
     if label == "Reset to Flat" and want_tool == 2 and not on then return true end
     if label == "Points" and want_tool == 4 and not on then return true end
@@ -140,6 +141,7 @@ R.ImGui_Selectable = function(_, label, sel)
     return false
 end
 R.ImGui_PushStyleVar = function() end; R.ImGui_PopStyleVar = function() end; R.ImGui_StyleVar_FrameRounding = function() return 1 end; R.ImGui_StyleVar_GrabRounding = function() return 2 end
+R.ImGui_SetCursorPos = function() end; R.ImGui_GetWindowDrawList = function() return 1 end; R.ImGui_DrawList_AddLine = function() end; R.ImGui_IsItemClicked = function() return false end
 R.ImGui_EndCombo = function() end; R.ImGui_BeginDisabled = function() end; R.ImGui_EndDisabled = function() end; R.ImGui_Dummy = function() end
 R.ImGui_GetTextLineHeightWithSpacing = function() return 20 end
 R.ImGui_WindowFlags_AlwaysAutoResize = function() return 64 end; R.ImGui_Cond_Always = function() return 1 end
@@ -150,8 +152,13 @@ R.ImGui_PushStyleColor = function() end; R.ImGui_PopStyleColor = function() end
 R.ImGui_GetForegroundDrawList = function() return 1 end; R.ImGui_GetWindowPos = function() return 0, 0 end; R.ImGui_GetWindowWidth = function() return 500 end
 R.ImGui_CalcTextSize = function() return 100, 12 end; R.ImGui_GetFrameHeight = function() return 20 end; R.ImGui_DrawList_AddText = function() end
 local click_settings = false
+click_connect = false
+click_shape = nil
+R.ImGui_GetItemRectMin = function() return 0, 0 end; R.ImGui_GetItemRectMax = function() return 44, 24 end
 R.ImGui_Button = function(_, label)
     if label == "Settings" and click_settings then click_settings = false; return true end
+    if label == "Connect!" and click_connect then click_connect = false; return true end
+    if click_shape and label == "##shape" .. click_shape then click_shape = nil; return true end
     return label == "Connect notes" and want_tool == 6
 end
 R.ImGui_CollapsingHeader = function() return false end
@@ -2664,6 +2671,22 @@ do          -- after Apply the line still runs to where the curve arrives (beyon
     local longer = 0
     for _, it in ipairs(drawn or {}) do if it.gx > it.B.s + 2 then longer = longer + 1 end end
     check(longer > 0, "(87) after Apply a connection that runs past the next note is shown to its end (" .. longer .. " longer than the note)")
+end
+-- the Connect! button of the layout runs the AutoConnect with the seeds that are set
+mk(); MPECREATOR_TEST.reset_boxes(); want_tool = 6; step(8)
+MPECREATOR_TEST.S().ac_seed_a, MPECREATOR_TEST.S().ac_seed_b, MPECREATOR_TEST.S().ac_seed_c, MPECREATOR_TEST.S().ac_skip = 5, 6, 7, 0
+click_connect = true; step(10)
+local gc = MPECREATOR_TEST.glide()
+check(gc and gc.ac and gc.written, "(90) the Connect! button makes the connections with the seeds that are set")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+-- the shape buttons toggle the allowed shapes
+do
+    local S = MPECREATOR_TEST.S()
+    local before = S.ac_shapes.ease_in
+    click_shape = 2; step(3)
+    check(S.ac_shapes.ease_in == (not before), "(90) a shape button toggles its shape")
+    click_shape = 2; step(3)
+    check(S.ac_shapes.ease_in == before, "(90) and back")
 end
 -- leftovers: a bend of an earlier curve on a selected note is gone after an AutoConnect; Cancel brings it back
 mk()

@@ -53,6 +53,7 @@ local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiti
 local saved_range = tonumber(reaper.GetExtState("MPEcreator", "range")) or tonumber(reaper.GetExtState("ReaMPE", "range"))   -- (the old name as fallback)
 S.lift_preset = tonumber(reaper.GetExtState("MPEcreator", "lift_preset")) or 1
 -- AutoConnect (Connect notes): three seeds (0 = a new random one each time), reach, the share of notes that stay unconnected, and the allowed shapes
+S.lay = require("MPEcreator_layout")          -- where the widgets of the main page sit (made from a ReaLayout layout by tools/make_layout_lua.py)
 S.ac_list = { { "straight", "Straight" }, { "ease_in", "Slow start" }, { "ease_out", "Slow end" }, { "s_curve", "S-curve" }, { "s_reverse", "Reverse S" } }
 do
     local function num(k, d) local v = tonumber(reaper.GetExtState("MPEcreator", k)); return v or d end
@@ -3700,10 +3701,10 @@ local function frame()
     end
 end
 
-local function import_menu()
+local function import_menu(w)
     if ReaCatRx then          -- a curve from ReaCat / ReaNvelopes goes into the white box of the selected note
         local want_pick = false
-        reaper.ImGui_SetNextItemWidth(ctx, 150)
+        reaper.ImGui_SetNextItemWidth(ctx, w or 150)
         if reaper.ImGui_BeginCombo(ctx, "##importcurve", "Import curve") then
             if reaper.ImGui_Selectable(ctx, "Latest", false) then
                 local taken, why = ReaCatRx.Picker.takeLatest({ kind = "curve" })
@@ -3835,57 +3836,71 @@ local function gui()
             reaper.ImGui_Text(ctx, (S.raw_state or "") .. "   " .. (S.lim_note or ""))
             end
         end
-        local _, en = reaper.ImGui_Checkbox(ctx, "On", S.enabled); S.enabled = en
-        local MAINW = 360          -- the width of the main page; the Settings button sits at the right end of the first row
-        local bw = reaper.ImGui_CalcTextSize(ctx, "Settings") + 16
-        reaper.ImGui_SameLine(ctx, MAINW - 8 - bw)
-        local nset = on_settings and push({ { reaper.ImGui_Col_Button, 0x4A6FA5FF } }) or 0
-        if reaper.ImGui_Button(ctx, "Settings") then S.page = on_settings and "main" or "settings" end
-        if nset > 0 then reaper.ImGui_PopStyleColor(ctx, nset) end
+        -- ---------- the main page: every widget sits where the layout (MPEcreator_layout.lua, made from ReaLayout) puts it ----------
+        local LAY = S.lay
+        local part = S.tool == 6 and LAY.connect or LAY.freehand
+        local function el(id) return part[id] or LAY.common[id] end
+        local function put(id, f)          -- the widget of that id at its place (nothing when the layout does not have it)
+            local e = el(id)
+            if not e then return nil end
+            reaper.ImGui_SetCursorPos(ctx, e.x, e.y)
+            return f(e)
+        end
+        local function label(id, fallback)          -- the text of the layout; true when it was clicked (a label works like the widget)
+            local e = el(id)
+            if not e then return false end
+            reaper.ImGui_SetCursorPos(ctx, e.x, e.y)
+            reaper.ImGui_Text(ctx, e.text or fallback or "")
+            return reaper.ImGui_IsItemClicked(ctx, 0)
+        end
+        local function lines(list)
+            local dl = reaper.ImGui_GetWindowDrawList(ctx)
+            local wx, wy = reaper.ImGui_GetWindowPos(ctx)
+            for _, l in ipairs(list or {}) do reaper.ImGui_DrawList_AddLine(dl, wx + l.x, wy + l.y + 0.5, wx + l.x + l.w, wy + l.y + 0.5, 0x6E6E8080, 1) end
+        end
         if not on_settings then
-            -- ---------- the main page: what you use while working ----------
-            -- two systems: Freehand / Points (one dropdown, they share the white box, yellow) and Connect notes (a system of its own, red)
             if S.tool == 2 or S.tool == 3 then S.tool = 1 end
             if S.tool == 1 or S.tool == 4 then S.fp = S.tool end
             local fp_on = S.tool ~= 6
+            put("chk_on", function() local _, en = reaper.ImGui_Checkbox(ctx, "##on", S.enabled); S.enabled = en end)
+            if label("lbl_on", "On") then S.enabled = not S.enabled end
+            put("btn_settings", function(e)
+                local n = push({ { reaper.ImGui_Col_Button, 0x4A6FA5FF } })
+                if reaper.ImGui_Button(ctx, "Settings", e.w, e.h) then S.page = "settings" end
+                reaper.ImGui_PopStyleColor(ctx, n)
+            end)
             -- two systems, each with a selection circle: Freehand / Points (a dropdown, they share the white box; yellow circle) and Connect notes (a system of its own; red circle)
-            local function circle(label, on, col)
+            local function circle(id, on, col)
                 reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_CheckMark(), col)
-                local hit = reaper.ImGui_RadioButton(ctx, label, on)
+                local hit = put(id, function() return reaper.ImGui_RadioButton(ctx, "##" .. id, on) end)
                 reaper.ImGui_PopStyleColor(ctx, 1)
                 return hit
             end
-            if circle("##fp", fp_on, 0xF2D13AFF) then S.tool = S.fp or 1 end
-            reaper.ImGui_SameLine(ctx)
-            width(120)
-            local open_c = reaper.ImGui_BeginCombo(ctx, "##mode", S.fp == 4 and "Points" or "Freehand")
-            if open_c then
-                if reaper.ImGui_Selectable(ctx, "Freehand", S.tool == 1) then S.tool = 1 end
-                if reaper.ImGui_Selectable(ctx, "Points", S.tool == 4) then S.tool = 4 end
-                reaper.ImGui_EndCombo(ctx)
-            end
-            tip("Freehand and Points work in the white box.\nDraw with Shift+Win. Alt while drawing smooths only that stretch.")
-            reaper.ImGui_SameLine(ctx)
-            if circle("Connect notes", not fp_on, 0xE53935FF) then S.tool = 6 end
+            if circle("rad_fp", fp_on, 0xF2D13AFF) then S.tool = S.fp or 1 end
+            put("cmb_mode", function(e)
+                width(e.w)
+                if reaper.ImGui_BeginCombo(ctx, "##mode", S.fp == 4 and "Points" or "Freehand") then
+                    if reaper.ImGui_Selectable(ctx, "Freehand", S.tool == 1) then S.tool = 1 end
+                    if reaper.ImGui_Selectable(ctx, "Points", S.tool == 4) then S.tool = 4 end
+                    reaper.ImGui_EndCombo(ctx)
+                end
+                tip("Freehand and Points work in the white box.\nDraw with Shift+Win. Alt while drawing smooths only that stretch.")
+            end)
+            if circle("rad_connect", not fp_on, 0xE53935FF) then S.tool = 6 end
             tip("Connect notes (red line): select notes (Shift+Win click); a red line runs over each note.\nDrag the red end spot; click it, or drag it near the ring, to snap it to the pitch where the next curve starts.\nThe curve presets are the buttons at the top of the roll. Apply or Cancel.")
-            reaper.ImGui_Separator(ctx)
+            if label("lbl_connect", "Connect notes") then S.tool = 6 end
+            lines(LAY.common.seps); lines(part.seps)
             if S.tool ~= 6 then
                 local pts = S.tool == 4
-                width(160)
-                local _, sa = slider_int("Smoothing (%)", S.smooth_amt, 0, 100); S.smooth_amt = sa
+                put("sld_smooth", function(e) width(e.w); local _, sa = slider_int("##smooth", S.smooth_amt, 0, 100); S.smooth_amt = sa end)
+                label("lbl_smooth", "Smoothing (%)")
                 reaper.ImGui_BeginDisabled(ctx, not pts)          -- thinning belongs to Points
-                width(160)
-                local _, rd = slider_int("Reduce points (%)", S.reduce, 0, 100); if pts then S.reduce = rd end
+                put("sld_reduce", function(e) width(e.w); local _, rd = slider_int("##reduce", S.reduce, 0, 100); if pts then S.reduce = rd end end)
                 reaper.ImGui_EndDisabled(ctx)
                 tip("Points: thins the points inside the box (the two ends stay); the result waits for Apply or Cancel.\nDrag a handle; drag the curve up/down to bend a segment; double-click the curve to add a handle;\nAlt-click a handle deletes it; drag elsewhere to draw a new curve.")
-                import_menu()
+                label("lbl_reduce", "Reduce points (%)")
+                put("cmb_import", function(e) import_menu(e.w) end)
             else
-                if reaper.ImGui_Button(ctx, "Assign channels") then assign_req = true end
-                tip("Selected notes: no release is cut off.")
-                reaper.ImGui_SameLine(ctx)
-                if reaper.ImGui_Button(ctx, "Connect!") then glide_req = true end
-                tip("Every selected note glides to the next one.")
-                reaper.ImGui_Separator(ctx)
                 local function save_ac()
                     reaper.SetExtState("MPEcreator", "ac_a", tostring(S.ac_seed_a), true); reaper.SetExtState("MPEcreator", "ac_b", tostring(S.ac_seed_b), true)
                     reaper.SetExtState("MPEcreator", "ac_c", tostring(S.ac_seed_c), true); reaper.SetExtState("MPEcreator", "ac_reach", tostring(S.ac_reach), true)
@@ -3894,43 +3909,93 @@ local function gui()
                     for _, sh in ipairs(S.ac_list) do if S.ac_shapes[sh[1]] then t[#t + 1] = sh[1] end end
                     reaper.SetExtState("MPEcreator", "ac_shapes", table.concat(t, ","), true)
                 end
-                local function seed_row(label, key, text)
-                    width(80)
-                    local ch, v = reaper.ImGui_InputInt(ctx, label, S[key], 0, 0)
-                    if ch then S[key] = math.max(0, math.min(9999, v)); save_ac() end
-                    tip(text .. "\n0 = a new random seed every time (the seeds used are in the red line when it is made).")
-                    reaper.ImGui_SameLine(ctx)
-                    if reaper.ImGui_Button(ctx, "Dice##" .. key) then S[key] = math.floor(reaper.time_precise() * 1000 + #key * 31) % 9999 + 1; save_ac(); S.ac_req = true end
+                for _, sd in ipairs({ { "A", "ac_seed_a", "which note glides to which later note" }, { "B", "ac_seed_b", "the shape of each glide" }, { "C", "ac_seed_c", "which notes get no glide" } }) do
+                    local key = sd[2]
+                    put("inp_seed" .. sd[1], function(e)
+                        width(e.w)
+                        local ch, v = reaper.ImGui_InputInt(ctx, "##" .. key, S[key], 0, 0)
+                        if ch then S[key] = math.max(0, math.min(9999, v)); save_ac() end
+                        tip("Seed " .. sd[1] .. ": " .. sd[3] .. ".\n0 = a new random seed every time (the seeds used are in the red line when it is made).")
+                    end)
+                    label("lbl_seed" .. sd[1], "")
+                    put("btn_dice" .. sd[1], function(e)
+                        if reaper.ImGui_Button(ctx, "Dice##" .. key, e.w, e.h) then S[key] = math.floor(reaper.time_precise() * 1000 + #key * 31) % 9999 + 1; save_ac(); S.ac_req = true end
+                    end)
                 end
-                seed_row("A", "ac_seed_a", "Seed A: which note glides to which later note.")
-                seed_row("B", "ac_seed_b", "Seed B: the shape of each glide.")
-                seed_row("C", "ac_seed_c", "Seed C: which notes get no glide.")
-                width(160)
-                local cr, rv = slider_int("Reach", S.ac_reach, 1, 8); if cr then S.ac_reach = rv; save_ac() end
-                tip("How many notes ahead a glide may go.")
-                width(160)
-                local cs, sv = slider_int("Unconnected (%)", S.ac_skip, 0, 100); if cs then S.ac_skip = sv; save_ac() end
+                put("sld_reach", function(e) width(e.w); local cr, rv = slider_int("##reach", S.ac_reach, 1, 8); if cr then S.ac_reach = rv; save_ac() end; tip("How many notes ahead a connection may go.") end)
+                label("lbl_reach", "Reach")
+                put("sld_skip", function(e) width(e.w); local cs, sv = slider_int("##skip", S.ac_skip, 0, 100); if cs then S.ac_skip = sv; save_ac() end end)
+                label("lbl_skip", "Unconnected (%)")
+                -- the five shapes: one toggle button each with a small drawing of the curve; dark red = the shape may be chosen (layout ids shape1..shape5,
+                -- else a row of 44 x 30 buttons from the place of chk_shape1)
+                local function smoother(u) return u * u * u * (u * (6 * u - 15) + 10) end
+                local function steep_s(u) return 0.5 * (smoother(u) + smoother(smoother(u))) end
+                local function reverse_s(y)          -- the mirror image of the steep S (steep ends, flat middle), by bisection
+                    local lo, hi = 0, 1
+                    for _ = 1, 24 do local m = (lo + hi) / 2; if steep_s(m) < y then lo = m else hi = m end end
+                    return (lo + hi) / 2
+                end
+                local SHAPE_F = {          -- drawn stronger than the real presets, so that the small pictures are easy to tell apart
+                    straight = function(u) return u end,
+                    ease_in = function(u) return u * u * u end,
+                    ease_out = function(u) return 1 - (1 - u) ^ 3 end,
+                    s_curve = steep_s,
+                    s_reverse = reverse_s,
+                }
+                local base = el("chk_shape1")
                 for i, sh in ipairs(S.ac_list) do
-                    local chk, on = reaper.ImGui_Checkbox(ctx, sh[2], S.ac_shapes[sh[1]])
-                    if chk then S.ac_shapes[sh[1]] = on; save_ac() end
-                    if i ~= 3 and i < #S.ac_list then reaper.ImGui_SameLine(ctx) end
+                    local e = el("shape" .. i) or (base and { x = base.x + (i - 1) * 48, y = base.y, w = 44, h = 30 })
+                    if e then
+                        local on = S.ac_shapes[sh[1]]
+                        reaper.ImGui_SetCursorPos(ctx, e.x, e.y)
+                        local n = on and push({ { reaper.ImGui_Col_Button, 0x8E1B1BFF }, { reaper.ImGui_Col_ButtonHovered, 0xA32424FF }, { reaper.ImGui_Col_ButtonActive, 0x771515FF } }) or 0          -- a dark red
+                        if reaper.ImGui_Button(ctx, "##shape" .. i, e.w, e.h) then S.ac_shapes[sh[1]] = not on; save_ac() end
+                        if n > 0 then reaper.ImGui_PopStyleColor(ctx, n) end
+                        tip(sh[2])
+                        local x0, y0 = reaper.ImGui_GetItemRectMin(ctx)
+                        local x1, y1 = reaper.ImGui_GetItemRectMax(ctx)
+                        local dl = reaper.ImGui_GetWindowDrawList(ctx)
+                        local f, col = SHAPE_F[sh[1]], on and 0xFFFFFFFF or 0xB0B0B0FF
+                        local m, px, py = 5, nil, nil
+                        for k = 0, 16 do
+                            local u = k / 16
+                            local cx, cy = x0 + m + (x1 - x0 - 2 * m) * u, y1 - m - (y1 - y0 - 2 * m) * f(u)
+                            if px then reaper.ImGui_DrawList_AddLine(dl, px, py, cx, cy, col, 2) end
+                            px, py = cx, cy
+                        end
+                    end
                 end
-                if reaper.ImGui_Button(ctx, "AutoConnect!") then S.ac_req = true end
-                reaper.ImGui_SameLine(ctx)
-                if reaper.ImGui_Button(ctx, "Dice all") then
-                    local t = math.floor(reaper.time_precise() * 1000)
-                    S.ac_seed_a, S.ac_seed_b, S.ac_seed_c = t % 9999 + 1, (t * 7 + 13) % 9999 + 1, (t * 13 + 29) % 9999 + 1
-                    save_ac(); S.ac_req = true
-                end
-                if reaper.ImGui_RadioButton(ctx, "by pitch", S.glide_order == "pitch") then S.glide_order = "pitch"; reaper.SetExtState("MPEcreator", "glide_order", "pitch", true) end
-                tip("Order of the glides: by pitch for notes that start together.")
-                reaper.ImGui_SameLine(ctx)
-                if reaper.ImGui_RadioButton(ctx, "by selection order", S.glide_order == "sequence") then S.glide_order = "sequence"; reaper.SetExtState("MPEcreator", "glide_order", "sequence", true) end
-                tip("Order of the glides: the order in which you selected the notes.")
+                put("btn_diceall", function(e)
+                    if reaper.ImGui_Button(ctx, "Dice all", e.w, e.h) then
+                        local t = math.floor(reaper.time_precise() * 1000)
+                        S.ac_seed_a, S.ac_seed_b, S.ac_seed_c = t % 9999 + 1, (t * 7 + 13) % 9999 + 1, (t * 13 + 29) % 9999 + 1
+                        save_ac(); S.ac_req = true
+                    end
+                end)
+                put("rad_pitch", function() if reaper.ImGui_RadioButton(ctx, "##pitch", S.glide_order == "pitch") then S.glide_order = "pitch"; reaper.SetExtState("MPEcreator", "glide_order", "pitch", true) end end)
+                tip("Order of the connections: by pitch for notes that start together.")
+                if label("lbl_pitch", "by pitch") then S.glide_order = "pitch"; reaper.SetExtState("MPEcreator", "glide_order", "pitch", true) end
+                put("rad_seq", function() if reaper.ImGui_RadioButton(ctx, "##seq", S.glide_order == "sequence") then S.glide_order = "sequence"; reaper.SetExtState("MPEcreator", "glide_order", "sequence", true) end end)
+                tip("Order of the connections: the order in which you selected the notes.")
+                if label("lbl_seq", "by selection order") then S.glide_order = "sequence"; reaper.SetExtState("MPEcreator", "glide_order", "sequence", true) end
+                put("btn_connect", function(e)
+                    if reaper.ImGui_Button(ctx, "Connect!", e.w, e.h) then S.ac_req = true end
+                    tip("Connects the selected notes with the seeds above (the same seeds give the same connections).")
+                end)
             end
+        else
+            -- the Settings button is where it is on the main page, so that the same button goes back
+            put("btn_settings", function(e)
+                local n = push({ { reaper.ImGui_Col_Button, 0x4A6FA5FF } })
+                if reaper.ImGui_Button(ctx, "Settings", e.w, e.h) then S.page = "main" end
+                reaper.ImGui_PopStyleColor(ctx, n)
+            end)
+            put("chk_on", function() local _, en = reaper.ImGui_Checkbox(ctx, "##on", S.enabled); S.enabled = en end)
+            if label("lbl_on", "On") then S.enabled = not S.enabled end
+            reaper.ImGui_SetCursorPos(ctx, 8, 56)
         end
         if on_settings or S.test_both then settings_body() end
-        reaper.ImGui_Separator(ctx)
+        if on_settings then reaper.ImGui_Separator(ctx) end
         if S.status and S.status ~= "" or not on_settings then
             local pushed_f = status_font and (pcall(reaper.ImGui_PushFont, ctx, status_font, 18))
             reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), 0xD03030FF)
@@ -3957,16 +4022,16 @@ local function gui()
                     reaper.ImGui_PopTextWrapPos(ctx)
                 end
             else
-                -- the main page has the size of its contents: the red line sits under them, wrapped at a fixed width, with room for three lines
-                -- so that the window does not jump when a message comes or goes
-                local wrap = MAINW - 8
-                local y0 = reaper.ImGui_GetCursorPosY(ctx)
-                reaper.ImGui_PushTextWrapPos(ctx, wrap)
+                -- the main page has the size of its contents: the red line sits where the layout puts it; a last item at the bottom right fixes the window size
+                local e = part.status
+                local sy = e and e.y or 194
+                local sx, sw, sh = e and e.x or 8, e and e.w or 344, e and e.h or 66
+                reaper.ImGui_SetCursorPos(ctx, sx, sy)
+                reaper.ImGui_PushTextWrapPos(ctx, sx + sw)
                 reaper.ImGui_Text(ctx, msg)
                 reaper.ImGui_PopTextWrapPos(ctx)
-                local used = reaper.ImGui_GetCursorPosY(ctx) - y0
-                local room = 3 * reaper.ImGui_GetTextLineHeightWithSpacing(ctx)
-                if used < room then reaper.ImGui_Dummy(ctx, MAINW - 16, room - used) end
+                reaper.ImGui_SetCursorPos(ctx, 8, sy + sh - 1)
+                reaper.ImGui_Dummy(ctx, LAY.width - 16, 1)
             end
             reaper.ImGui_PopStyleColor(ctx)
             if pushed_f then reaper.ImGui_PopFont(ctx) end
