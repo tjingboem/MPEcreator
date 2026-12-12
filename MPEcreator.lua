@@ -3949,7 +3949,9 @@ local function gui()
                         local on = S.ac_shapes[sh[1]]
                         reaper.ImGui_SetCursorPos(ctx, e.x, e.y)
                         local n = on and push({ { reaper.ImGui_Col_Button, 0x8E1B1BFF }, { reaper.ImGui_Col_ButtonHovered, 0xA32424FF }, { reaper.ImGui_Col_ButtonActive, 0x771515FF } }) or 0          -- a dark red
+                        reaper.ImGui_PushStyleVar(ctx, reaper.ImGui_StyleVar_FrameRounding(), 9)          -- rounded edges
                         if reaper.ImGui_Button(ctx, "##shape" .. i, e.w, e.h) then S.ac_shapes[sh[1]] = not on; save_ac() end
+                        reaper.ImGui_PopStyleVar(ctx, 1)
                         if n > 0 then reaper.ImGui_PopStyleColor(ctx, n) end
                         tip(sh[2])
                         local x0, y0 = reaper.ImGui_GetItemRectMin(ctx)

@@ -21,9 +21,9 @@ for e in els:
     if e["id"] == "titlebar": width = e["w"]; continue
     if e["id"] == "window" or lab.startswith("Window ("): continue
     if lab.startswith("Separator"):
-        seps[st].append(dict(x=e["x"], y=e["y"], w=e["w"])); continue
+        seps[st].append(dict(x=round(e["x"]), y=round(e["y"]), w=round(e["w"]))); continue
     key = "status" if lab.startswith("Status line") else e["id"]
-    d = dict(x=e["x"], y=e["y"], w=e["w"], h=e["h"])
+    d = dict(x=round(e["x"]), y=round(e["y"]), w=round(e["w"]), h=round(e["h"]))
     if e["shape"] == "text" and key != "status":
         t = lab[:-8] if lab.endswith(" (label)") else lab
         d["text"] = FIX.get(t, t)
