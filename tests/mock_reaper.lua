@@ -121,6 +121,7 @@ local chunkf = assert(loadfile("MPEcreator.lua"))
 -- instead: radio buttons are driven by this table
 local want_tool, want_mod = 1, 3
 R.ImGui_RadioButton = function(_, label, on)
+    if label == "##fp" and (want_tool == 1 or want_tool == 4) and not on then return true end
     if label == "Freehand" and want_tool == 1 and not on then return true end
     if label == "Reset to Flat" and want_tool == 2 and not on then return true end
     if label == "Points" and want_tool == 4 and not on then return true end
@@ -131,12 +132,28 @@ R.ImGui_RadioButton = function(_, label, on)
 end
 R.ImGui_Begin = function() return true, true end
 for _, nme in ipairs({ "Col_TitleBg", "Col_TitleBgActive", "Col_TitleBgCollapsed", "Col_Text" }) do R["ImGui_" .. nme] = function() return 1 end end
-R.ImGui_SetNextItemWidth = function() end; R.ImGui_BeginCombo = function() return false end; R.ImGui_OpenPopup = function() end; R.ImGui_BeginPopup = function() return false end
+-- the mode choice (Freehand / Points in a dropdown, Connect notes a button) is driven by want_tool as the radio buttons were
+R.ImGui_BeginCombo = function(_, label) return label == "##mode" and (want_tool == 1 or want_tool == 4) end
+R.ImGui_Selectable = function(_, label, sel)
+    if label == "Freehand" and want_tool == 1 and not sel then return true end
+    if label == "Points" and want_tool == 4 and not sel then return true end
+    return false
+end
+R.ImGui_PushStyleVar = function() end; R.ImGui_PopStyleVar = function() end; R.ImGui_StyleVar_FrameRounding = function() return 1 end; R.ImGui_StyleVar_GrabRounding = function() return 2 end
+R.ImGui_EndCombo = function() end; R.ImGui_BeginDisabled = function() end; R.ImGui_EndDisabled = function() end; R.ImGui_Dummy = function() end
+R.ImGui_GetTextLineHeightWithSpacing = function() return 20 end
+R.ImGui_WindowFlags_AlwaysAutoResize = function() return 64 end; R.ImGui_Cond_Always = function() return 1 end
+for _, nme in ipairs({ "Col_CheckMark", "Col_FrameBg", "Col_FrameBgHovered", "Col_FrameBgActive", "Col_Button", "Col_ButtonHovered", "Col_ButtonActive" }) do R["ImGui_" .. nme] = function() return 1 end end
+R.ImGui_SetNextItemWidth = function() end; R.ImGui_OpenPopup = function() end; R.ImGui_BeginPopup = function() return false end
 R.ImGui_InputInt = function(_, label, v) return false, v end
 R.ImGui_PushStyleColor = function() end; R.ImGui_PopStyleColor = function() end
 R.ImGui_GetForegroundDrawList = function() return 1 end; R.ImGui_GetWindowPos = function() return 0, 0 end; R.ImGui_GetWindowWidth = function() return 500 end
 R.ImGui_CalcTextSize = function() return 100, 12 end; R.ImGui_GetFrameHeight = function() return 20 end; R.ImGui_DrawList_AddText = function() end
-R.ImGui_Button = function() return false end
+local click_settings = false
+R.ImGui_Button = function(_, label)
+    if label == "Settings" and click_settings then click_settings = false; return true end
+    return label == "Connect notes" and want_tool == 6
+end
 R.ImGui_CollapsingHeader = function() return false end
 R.ImGui_IsItemHovered = function() return false end
 R.ImGui_GetWindowWidth = function() return 540 end; R.ImGui_GetWindowHeight = function() return 640 end
@@ -198,6 +215,19 @@ do
         print(string.format("MOCK RESULT (run 2, ReaSnap start): %d passed, %d failed", pass, fail))
         os.exit(fail == 0 and 0 or 1)
     end
+end
+
+-- (89) the Settings button switches between the main page and the Settings page; the mode choice (dropdown / Connect notes) drives S.tool
+do
+    local S = MPECREATOR_TEST.S()
+    check(S.page == "main", "(89) the window starts on the main page")
+    click_settings = true; step(2)
+    check(S.page == "settings", "(89) the Settings button opens the Settings page")
+    click_settings = true; step(2)
+    check(S.page == "main", "(89) the same button goes back to the main page")
+    want_tool = 6; step(2); check(S.tool == 6 and S.fp == 1, "(89) the Connect notes button chooses Connect notes (the dropdown remembers Freehand)")
+    want_tool = 4; step(2); check(S.tool == 4 and S.fp == 4, "(89) the dropdown chooses Points")
+    want_tool = 1; step(2); check(S.tool == 1 and S.fp == 1, "(89) the dropdown chooses Freehand")
 end
 
 -- FREEHAND: tool 1, press on the note, draw a ramp up, release
