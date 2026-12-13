@@ -135,7 +135,16 @@ R.ImGui_Begin = function() return true, true end
 for _, nme in ipairs({ "Col_TitleBg", "Col_TitleBgActive", "Col_TitleBgCollapsed", "Col_Text" }) do R["ImGui_" .. nme] = function() return 1 end end
 -- the mode choice (Freehand / Points in a dropdown, Connect notes a button) is driven by want_tool as the radio buttons were
 R.ImGui_BeginCombo = function(_, label) return label == "##mode" and (want_tool == 1 or want_tool == 4) end
+want_hist = nil
+hist_seen = {}
+R.ImGui_BeginChild = function() return true end; R.ImGui_EndChild = function() end; R.ImGui_TextWrapped = function() end
 R.ImGui_Selectable = function(_, label, sel)
+    local hn = tostring(label):match("##h(%d+)$")
+    if hn then
+        hist_seen[tonumber(hn)] = label
+        if want_hist == tonumber(hn) then want_hist = nil; return true end
+        return false
+    end
     if label == "Freehand" and want_tool == 1 and not sel then return true end
     if label == "Points" and want_tool == 4 and not sel then return true end
     return false
@@ -152,11 +161,14 @@ R.ImGui_PushStyleColor = function() end; R.ImGui_PopStyleColor = function() end
 R.ImGui_GetForegroundDrawList = function() return 1 end; R.ImGui_GetWindowPos = function() return 0, 0 end; R.ImGui_GetWindowWidth = function() return 500 end
 R.ImGui_CalcTextSize = function() return 100, 12 end; R.ImGui_GetFrameHeight = function() return 20 end; R.ImGui_DrawList_AddText = function() end
 local click_settings = false
+click_history, click_history_back, click_hbtn = false, false, nil
 click_connect = false
 click_shape = nil
 R.ImGui_GetItemRectMin = function() return 0, 0 end; R.ImGui_GetItemRectMax = function() return 44, 24 end
 R.ImGui_Button = function(_, label)
     if (label == "Settings" or label == "<##back") and click_settings then click_settings = false; return true end
+    if (label == "History" and click_history) or (label == "<##hback" and click_history_back) then click_history, click_history_back = false, false; return true end
+    if label:match("^[%a]+##h[%a]+$") and click_hbtn == label then click_hbtn = nil; return true end
     if label == "Connect!" and click_connect then click_connect = false; return true end
     if click_shape and label == "##shape" .. click_shape then click_shape = nil; return true end
     return label == "Connect notes" and want_tool == 6
@@ -3021,6 +3033,71 @@ local last96 = 0
 for ch = 0, 15 do for _, c in ipairs(ccs_on(ch)) do if c.ppq > last96 then last96 = c.ppq end end end
 check(last96 > 1500, "(96) a stroke on a note on channel 1 may reach past the next note that sits on channel 1: the note moves to a free channel (last bend at " .. last96 .. ")")
 MPECREATOR_TEST.S().test_handles = true
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (97) the History page: a button next to Settings opens it; it lists the steps of the session; a click on a step goes there; its buttons work
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(false)
+local S97 = MPECREATOR_TEST.S()
+S97.test_handles = true
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+click_history = true; step(3)
+check(S97.page == "history", "(97) the History button opens the History page")
+click_history_back = true; step(3)
+check(S97.page == "main", "(97) the < button comes back")
+mouse(px(700), py(60) - 25, SHIFTWIN); step()
+for i = 1, 10 do mouse(px(700 + i * 40), py(60) - 25 - i * 2, SHIFTWIN); step() end
+mouse(px(1100), py(60) - 45, 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "flat_box", false); step(6)
+reaper.SetExtState("MPEcreator", "cmd", "flat_box", false); step(6)
+S97.page = "history"; hist_seen = {}; step(3)
+check(hist_seen[1] and hist_seen[2] and hist_seen[3], "(97) the page lists the steps of the session (start, stroke, Clear curve)")
+check(S97.sess and S97.sess.pos == #S97.sess.hist, "(97) the pointer is on the last step")
+want_hist = 2; step(6)
+check(S97.sess.pos == 2, "(97) a click on step 2 goes there (" .. tostring(S97.sess.pos) .. ")")
+want_hist = #S97.sess.hist; step(6)
+check(S97.sess.pos == #S97.sess.hist, "(97) a click on a step ahead goes forward again")
+click_hbtn = "Undo##hundo"; step(6)
+check(S97.sess.pos == #S97.sess.hist - 1, "(97) the Undo button of the page goes one step back")
+click_hbtn = "Cancel##hcancel"; step(6)
+check(S97.sess == nil, "(97) the Cancel button of the page ends the session")
+S97.page = "main"
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (98) scaling the box from the bottom scales the whole curve, also its very first bend (at the start of the box)
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(false)
+local S98 = MPECREATOR_TEST.S()
+S98.test_handles = true
+S98.smooth_btn = 20
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(440), py(60) + 30, SHIFTWIN); step()
+for i = 1, 12 do mouse(px(440 + i * 60), py(60) + 30 - 6 * math.min(i, 12 - i), SHIFTWIN); step() end
+mouse(px(1240), py(60) + 30, 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "redo_raw", false); step(8)
+local function bends98() local o = {} for _, c in ipairs(ccs_on(1)) do o[#o + 1] = { ppq = c.ppq, v = (c.m2 | (c.m3 << 7)) - 8192 } end table.sort(o, function(a, b) return a.ppq < b.ppq end) return o end
+local function ends98(t) local first, last; for _, c in ipairs(t) do if math.abs(c.v) > 50 then first = first or c; last = c end end return first, last end
+local f0, l0 = ends98(bends98())
+check(f0 and l0 and f0.v < -50 and l0.v < -50, "(98) the curve starts and ends below the pitch line (" .. tostring(f0 and f0.v) .. ", " .. tostring(l0 and l0.v) .. ")")
+local bx = MPECREATOR_TEST.box()
+local hB = bx.Ab / 8192 * 48 * ROWH
+local xm = px((bx.lo + bx.hi) / 2)
+local cy = py(60)
+mouse(xm, cy + hB + 14, SHIFTWIN); step(); mouse(xm, cy + hB * 1.5 + 14, SHIFTWIN); step(); mouse(xm, cy + hB * 2 + 14, SHIFTWIN); step(); mouse(xm, cy + hB * 2 + 14, 0); step(8)
+local P = MPECREATOR_TEST.pend()
+local f1, l1 = ends98(bends98())
+check(P and P.kb > 1.3 and f1 and l1 and f1.v < f0.v * P.kb * 0.8 and l1.v < l0.v * P.kb * 0.8, "(98) the first and the last bend scale with the rest (kb " .. tostring(P and P.kb) .. ": " .. tostring(f0 and f0.v) .. " -> " .. tostring(f1 and f1.v) .. ", " .. tostring(l0 and l0.v) .. " -> " .. tostring(l1 and l1.v) .. ")")
+S98.smooth_btn = 0
 MPECREATOR_TEST.reset_boxes()
 MPECREATOR_TEST.write_now(true)
 end

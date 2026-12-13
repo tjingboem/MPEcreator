@@ -1258,7 +1258,7 @@ local function flat_box(take, b)
 end
 local function pend_preview(take, P)
     local evs, rlo, rhi = pend_events(P)
-    P.pre = { note = P.b.note, events = limited(take, P.b.note, evs, { rlo, rhi }, true) or {}, glo = rlo, ghi = rhi }
+    P.pre = { note = P.b.note, events = limited(take, P.b.note, evs, { rlo, rhi + 1 }, true, 1) or {}, glo = rlo, ghi = rhi }
 end
 -- a box edit is written to the pitch bends when you let go (so it can be judged), and stays "waiting" until Apply; Cancel puts the take back
 local function pend_trial(take)
@@ -1270,7 +1270,7 @@ local function pend_trial(take)
     P.written = false
     local n = find_note(take, P.b.note)
     local evs, rlo, rhi = pend_events(P)
-    local out = n and limited(take, n, evs, { rlo, rhi }, true)
+    local out = n and limited(take, n, evs, { rlo, rhi + 1 }, true, 1)
     local ch = out and write_curve(take, n, out, "warp box (waiting)", false)
     if ch then
         P.written = true
@@ -1314,7 +1314,7 @@ local function apply_pend(take, keep_open)          -- keep_open: a canvas witho
     end
     local n = find_note(take, P.b.note)
     local evs, rlo, rhi = pend_events(P)
-    local out = n and limited(take, n, evs, { rlo, rhi }, true)
+    local out = n and limited(take, n, evs, { rlo, rhi + 1 }, true, 1)
     local ch = out and write_curve(take, n, out, "warp box", false)
     if ch then
         put_box({ lo = math.max(P.b.floor or P.b.note.s, P.lo2 + (P.dt or 0)), hi = P.hi2 + (P.dt or 0) })
@@ -2553,7 +2553,7 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
     for _, c in ipairs(selcurves or {}) do
         -- the curve that is written now is dashed while a preview of the same note is shown (so the two do not look like one)
         local same = green_note and c.note.s == green_note.s and c.note.pitch == green_note.pitch
-        yellow(c, curve and curve.note and c.note.s == curve.note.s and c.note.pitch == curve.note.pitch, same and green_range or nil)
+        yellow(c, curve and curve.note and c.note.s == curve.note.s and c.note.pitch == curve.note.pitch, same and green_range or ((S.sess and S.tool ~= 6) and { -math.huge, math.huge } or nil))          -- (in an edit session the line of the selected note is green, whatever step it is at)
     end
     if curve then yellow(curve, false, green_range) end
     if handles then
@@ -2583,7 +2583,7 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
         end
         local function seg(x1, y1, x2, y2) reaper.JS_LICE_Line(ov.bm, math.floor(x1), math.floor(y1), math.floor(x2), math.floor(y2), col, a_, "COPY", false) end
         -- the border: dashed while the box can still change by itself (it follows and widens with the curve), solid when it is locked
-        local locked = not bv.b.inner and not bv.P and not bv.waiting and not bv.dragging          -- dashed = edit mode (Edit pressed, or something waits), solid = not
+        local locked = not bv.b.inner and not bv.P and not bv.waiting and not bv.dragging and not bv.sess          -- dashed = edit mode (Edit pressed, or something waits), solid = not
         local function bseg(x1, y1, x2, y2)
             if locked then return seg(x1, y1, x2, y2) end
             local dx, dy = x2 - x1, y2 - y1
@@ -2611,7 +2611,7 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
         bseg(g.x1, g.top(0), g.x1, g.bot(0))
         bseg(g.x2, g.top(1), g.x2, g.bot(1))
         if bv.b.flat then          -- a canvas without a curve: the flat line on the pitch of the note, green while the box can still change, yellow once it is solid
-            local waits = bv.P or bv.dragging or bv.waiting
+            local waits = bv.P or bv.dragging or bv.waiting or bv.sess
             thick(ov.bm, g.x1, g.cm, g.x2, g.cm, waits and 0xFF40FF70 or 0xFFFFD040)
         end
         local function square(x, y, fill)
@@ -2619,7 +2619,7 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             reaper.JS_LICE_FillRect(ov.bm, x - 6, y - 6, 13, 13, 0xFF000000, 1, "COPY")
             reaper.JS_LICE_FillRect(ov.bm, x - 5, y - 5, 11, 11, fill, 1, "COPY")
         end
-        local editing = bv.P or bv.dragging or bv.waiting          -- edit mode: the handles show; a solid box shows its edge handles only while Ctrl is held (they move only the box)
+        local editing = bv.P or bv.dragging or bv.waiting or bv.sess          -- edit mode: the handles show; a solid box shows its edge handles only while Ctrl is held (they move only the box)
         if editing or S.bypass then
             seg(g.x1 - 8, g.cm, g.x1, g.cm); seg(g.x2, g.cm, g.x2 + 8, g.cm)
             local hcol = 0xFFE0A800          -- the four box handles have the yellow of the written line
@@ -3722,7 +3722,7 @@ local function frame()
             else
                 local n = find_note(st.take, b.note)
                 local evs, rlo, rhi = box_events(b, p.lo2, p.hi2, p.ky)
-                local out = n and limited(st.take, n, evs, { rlo, rhi }, true)
+                local out = n and limited(st.take, n, evs, { rlo, rhi + 1 }, true, 1)
                 local ch = out and write_curve(st.take, n, out, "scale box", false)
                 if ch then
                     setbox(key, { lo = p.lo2, hi = p.hi2 })
@@ -3913,7 +3913,7 @@ local function frame()
         if stroke then written = nil end
         box_view = nil
         if cur_box then
-            box_view = { note = cur_box.note, lo = cur_box.lo, hi = cur_box.hi, A = cur_box.A, At = cur_box.At, Ab = cur_box.Ab, b = cur_box, P = pend, hidden = S.tool == 6, waiting = pstroke ~= nil or paste ~= nil or (active and active.reduced and S.tool == 4) or (glide and glide.written) or false,
+            box_view = { note = cur_box.note, lo = cur_box.lo, hi = cur_box.hi, A = cur_box.A, At = cur_box.At, Ab = cur_box.Ab, b = cur_box, P = pend, hidden = S.tool == 6, waiting = pstroke ~= nil or paste ~= nil or (active and active.reduced and S.tool == 4) or (glide and glide.written) or false, sess = (S.sess ~= nil and S.tool ~= 6),
                          round_drag = (stroke and stroke.tool == 5 and stroke.kind == "move") or false }
             mouse_roll = inside and { x = rx, y = ry } or nil
             if stroke and stroke.tool == 5 and stroke.p and not pend then
@@ -3971,6 +3971,7 @@ end
 local function gui()
     S.page = S.page or "main"
     local on_settings = S.page == "settings"
+    local on_history = S.page == "history"
     -- the title bar is the yellow of the written line while MPEcreator is ON (dark text on it), and the green of the waiting line while something
     -- waits for Apply or Cancel (a stroke, a paste, a box edit, a glide, thinned points): visible in a minimized window too
     local pushed = 0
@@ -4106,7 +4107,7 @@ local function gui()
             reaper.ImGui_SetCursorPos(ctx, 8, bottom + 11)
             reaper.ImGui_Dummy(ctx, SET.width - 16, 1)
         end
-        if not on_settings then
+        if not on_settings and not on_history then
             if S.tool == 2 or S.tool == 3 then S.tool = 1 end
             if S.tool == 1 or S.tool == 4 then S.fp = S.tool end
             local fp_on = S.tool ~= 6
@@ -4116,6 +4117,13 @@ local function gui()
                 local n = push({ { reaper.ImGui_Col_Button, 0x4A6FA5FF } })
                 if reaper.ImGui_Button(ctx, "Settings", e.w, e.h) then S.page = "settings" end
                 reaper.ImGui_PopStyleColor(ctx, n)
+            end)
+            if not LAY.common.btn_history then LAY.common.btn_history = { x = 222, y = 27, w = 63, h = 19 } end          -- (left of Settings; the layout can move it)
+            put("btn_history", function(e)
+                local n = push({ { reaper.ImGui_Col_Button, 0x4A6FA5FF } })
+                if reaper.ImGui_Button(ctx, "History", e.w, e.h) then S.page = "history" end
+                reaper.ImGui_PopStyleColor(ctx, n)
+                tip("The steps of the edit that goes on: go back or forward to any step")
             end)
             -- two systems, each with a selection circle: Freehand / Points (a dropdown, they share the white box; yellow circle) and Connect notes (a system of its own; red circle)
             local function circle(id, on, col)
@@ -4242,8 +4250,62 @@ local function gui()
                 end)
             end
         end
+        local function history_page()          -- the History page: the steps of the edit session; a click goes to that step
+            local HL = LAY.history or {}
+            local function at(id, d) local e = HL[id] or d; reaper.ImGui_SetCursorPos(ctx, e.x, e.y); return e end
+            local back = at("btn_back", { x = 10, y = 30, w = 30, h = 19 })
+            if reaper.ImGui_Button(ctx, "<##hback", back.w, back.h) then S.page = "main" end
+            tip("Back to the main page")
+            local tt = at("lbl_title", { x = 50, y = 33 })
+            reaper.ImGui_Text(ctx, "History")
+            local sess = S.sess
+            local function cmd_btn(id, label, hid, d, cmd, enabled)
+                local e = at(id, d)
+                if not enabled then reaper.ImGui_BeginDisabled(ctx) end
+                if reaper.ImGui_Button(ctx, label .. hid, e.w, e.h) then reaper.SetExtState("MPEcreator", "cmd", cmd, false) end
+                if not enabled then reaper.ImGui_EndDisabled(ctx) end
+            end
+            local waiting = (pstroke or paste or pend) and true or false
+            cmd_btn("btn_undo", "Undo", "##hundo", { x = 118, y = 30, w = 50, h = 19 }, "undo_box", sess and (sess.pos > 1 or waiting))
+            cmd_btn("btn_redo", "Redo", "##hredo", { x = 172, y = 30, w = 50, h = 19 }, "redo_hist", sess and sess.pos < #sess.hist and not waiting)
+            cmd_btn("btn_apply", "Apply", "##happly", { x = 226, y = 30, w = 56, h = 19 }, "apply_box", sess ~= nil)
+            cmd_btn("btn_cancel", "Cancel", "##hcancel", { x = 286, y = 30, w = 62, h = 19 }, "cancel_box", sess ~= nil)
+            local lst = HL.list or { x = 8, y = 62, w = 344, h = 280 }
+            reaper.ImGui_SetCursorPos(ctx, lst.x, lst.y)
+            if reaper.ImGui_BeginChild(ctx, "##histlist", lst.w, lst.h) then
+                if not sess then
+                    reaper.ImGui_TextWrapped(ctx, "No edit is going on. Draw a stroke, import a curve, press Clear curve or press Edit on the main page: the steps of the edit then show here.")
+                else
+                    for i = 1, #sess.hist do
+                        if waiting and i > sess.pos then break end          -- (the steps ahead go as soon as the waiting step is kept)
+                        local e = sess.hist[i]
+                        local ahead = i > sess.pos
+                        if ahead then reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), 0x8C8C8CFF) end
+                        local txt = string.format("%d   %s%s", i, i == 1 and "start (the take as it was)" or e.name, i == sess.pos and not waiting and "   <" or "")
+                        if reaper.ImGui_Selectable(ctx, txt .. "##h" .. i, i == sess.pos and not waiting) then reaper.SetExtState("MPEcreator", "cmd", "hist_" .. i, false) end
+                        if ahead then reaper.ImGui_PopStyleColor(ctx, 1) end
+                    end
+                    if waiting then
+                        reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), 0x4CD964FF)
+                        local wname = pend and "box edit" or paste and "paste" or (pstroke and (pstroke.label or "stroke")) or "step"
+                        reaper.ImGui_Selectable(ctx, string.format("%d   %s (waiting)   <##hw", sess.pos + 1, wname), true)
+                        reaper.ImGui_PopStyleColor(ctx, 1)
+                    end
+                end
+                reaper.ImGui_EndChild(ctx)
+            end
+            reaper.ImGui_SetCursorPos(ctx, 8, lst.y + lst.h + 6)
+            reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), 0xD03030FF)
+            reaper.ImGui_PushTextWrapPos(ctx, 352)
+            reaper.ImGui_TextWrapped(ctx, S.status or "")
+            reaper.ImGui_PopTextWrapPos(ctx)
+            reaper.ImGui_PopStyleColor(ctx, 1)
+            reaper.ImGui_SetCursorPos(ctx, 8, lst.y + lst.h + 56)
+            reaper.ImGui_Dummy(ctx, 344, 1)
+        end
         if on_settings or S.test_both then settings_page() end
-        if not on_settings then
+        if on_history or S.test_both then history_page() end
+        if not on_settings and not on_history then
             local pushed_f = status_font and (pcall(reaper.ImGui_PushFont, ctx, status_font, 18))
             reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), 0xD03030FF)
             local pad = 12

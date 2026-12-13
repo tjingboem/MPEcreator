@@ -209,6 +209,7 @@ Add Ctrl to your gesture and drag across a stretch of the note: the white box ta
 Edit mode is one session on the take. It starts when you press Edit, or by itself with the first action: a Freehand stroke, an import, Paste, Clear curve, Smooth or Delete. Everything you do until you press **Apply** belongs to the session, on one note or on several: selecting another note does not end it.
 
 - **Steps.** Every finished action is a step: a run of strokes, an import, a paste, Clear curve, a box edit. The **Undo** button goes back one step and stays in the session; **Redo** (it shows up when there is a step to go forward to) goes forward again. If you do something new after going back, the steps ahead are dropped. The session keeps the last 50 steps.
+- **The History page.** The **History** button, left of Settings, opens a page with the steps of the session, in order, the current one marked. Click any step and the take goes there, back or forward. A step that waits for Apply shows in green at the end. The page has Undo, Redo, Apply and Cancel too, and the red status line, and the "<" button takes you back to the main page. Without a session the page says so.
 - **Apply.** One click ends the session: all the steps stay, the boxes are fixed (solid).
 - **Cancel.** One click puts the take back as it was when the session started.
 - **After Apply.** Undo is REAPER's own Undo again.
