@@ -10,7 +10,7 @@ MPEcreator is a script for REAPER. It was written and tried on **Linux** with KD
 
 - **Freehand**: draw the curve with the mouse, with an optional smoothing.
 - **Points**: a curve with handles, which you move, bend, add and delete.
-- **Connect notes**: let notes glide into each other, like a portamento. Select several notes and press **Connect!**: the notes are connected by chance, with seeds you can keep or roll again (AutoConnect), and you shape each glide with presets or with the arrow handle on its red line.
+- **Connect notes**: connect one note to another, as a legato: the pitch of the first note bends to the pitch where the second note starts, so the two flow into each other (a portamento, by contrast, moves one pitch to another without playing the second note). Select several notes and press **Connect!**: the notes are connected by chance, with seeds you can keep or roll again (AutoConnect), and you shape each glide with presets or with the arrow handle on its red line.
 
 Freehand and Points work on the **white box** around a selected note: in it you stretch, shift, scale and warp the curve, you draw, you import curves from ReaCat and ReaNvelopes, and nothing is final until you press **Apply**. Buttons on the piano roll itself (Apply, Cancel, Clear curve, Smooth, Copy, Paste, Delete, Undo) do the work, and five lane buttons show the CC74, Pressure, Velocity and Lift lanes under the roll.
 
