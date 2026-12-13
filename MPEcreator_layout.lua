@@ -49,7 +49,7 @@ return { width = 360,
       seps = { { x = 6, y = 318, w = 344 } },
     },
   settings = {
-      btn_settings = { x = 150, y = 30, w = 63, h = 19 },
+      btn_back = { x = 10, y = 30, w = 30, h = 19 },
       hdr_keys = { x = 10, y = 55, w = 166, h = 13, text = "Keys for the mouse gestures" },
       rad_mod1 = { x = 10, y = 75, w = 19, h = 19 },
       lbl_mod1 = { x = 35, y = 80, w = 43, h = 13, text = "Ctrl+Alt" },

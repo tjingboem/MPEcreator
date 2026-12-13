@@ -3804,10 +3804,11 @@ local function gui()
                 if lid then label(lid, nil, SET) end
                 return nv
             end
-            put("btn_settings", function(e)
-                local n = push({ { reaper.ImGui_Col_Button, 0x4A6FA5FF } })
-                if reaper.ImGui_Button(ctx, "Settings", e.w, e.h) then S.page = "main" end
-                reaper.ImGui_PopStyleColor(ctx, n)
+            -- the page has a "<" button in the top left corner that goes back to the main page
+            if not SET.btn_back then SET.btn_back = { x = 10, y = 30, w = 30, h = 19 } end
+            put("btn_back", function(e)
+                if reaper.ImGui_Button(ctx, "<##back", e.w, e.h) then S.page = "main" end
+                tip("Back to the main page")
             end, SET)
             label("hdr_general", nil, SET); label("hdr_keys", nil, SET)
             for i = 1, 4 do

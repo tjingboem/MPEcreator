@@ -156,7 +156,7 @@ click_connect = false
 click_shape = nil
 R.ImGui_GetItemRectMin = function() return 0, 0 end; R.ImGui_GetItemRectMax = function() return 44, 24 end
 R.ImGui_Button = function(_, label)
-    if label == "Settings" and click_settings then click_settings = false; return true end
+    if (label == "Settings" or label == "<##back") and click_settings then click_settings = false; return true end
     if label == "Connect!" and click_connect then click_connect = false; return true end
     if click_shape and label == "##shape" .. click_shape then click_shape = nil; return true end
     return label == "Connect notes" and want_tool == 6
