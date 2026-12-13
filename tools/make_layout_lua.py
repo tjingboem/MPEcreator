@@ -11,7 +11,7 @@ import json, sys
 src = sys.argv[1]
 setsrc = sys.argv[2] if len(sys.argv) > 2 else None
 els = json.load(open(src))
-FIX = {"which note connect to which note": "which note connects to which note", "which note get no connection": "which notes get no connection"}
+FIX = {"which note connect to which note": "which note connects to which note", "which note get no connection": "which notes get no connection", "Pitchbend range (semitines)": "Pitchbend range (semitones)"}
 out = {"common": {}, "freehand": {}, "connect": {}}
 seps = {"common": [], "freehand": [], "connect": []}
 width = 360
@@ -49,7 +49,7 @@ if setsrc:
             sseps.append(dict(x=round(e["x"]), y=round(e["y"]), w=round(e["w"]))); continue
         if lab.startswith("Status line"): continue
         d = dict(x=round(e["x"]), y=round(e["y"]), w=round(e["w"]), h=round(e["h"]))
-        if e["shape"] == "text": d["text"] = lab[:-8] if lab.endswith(" (label)") else lab
+        if e["shape"] == "text": t = lab[:-8] if lab.endswith(" (label)") else lab; d["text"] = FIX.get(t, t)
         sset[e["id"]] = d
     sset["seps"] = sseps; sset["width"] = sw
 text = ("-- The positions of the widgets on the main page of MPEcreator (window pixels, title bar included). Made by tools/make_layout_lua.py\n"
