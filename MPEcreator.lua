@@ -3889,13 +3889,17 @@ local function gui()
             lines(LAY.common.seps); lines(part.seps)
             if S.tool ~= 6 then
                 local pts = S.tool == 4
-                put("sld_smooth", function(e) width(e.w); local _, sa = slider_int("##smooth", S.smooth_amt, 0, 100); S.smooth_amt = sa end)
+                reaper.ImGui_BeginDisabled(ctx, pts)          -- smoothing belongs to Freehand strokes; Points has handles
+                put("sld_smooth", function(e) width(e.w); local _, sa = slider_int("##smooth", S.smooth_amt, 0, 100); if not pts then S.smooth_amt = sa end end)
                 label("lbl_smooth", "Smoothing (%)")
+                reaper.ImGui_EndDisabled(ctx)
                 reaper.ImGui_BeginDisabled(ctx, not pts)          -- thinning belongs to Points
                 put("sld_reduce", function(e) width(e.w); local _, rd = slider_int("##reduce", S.reduce, 0, 100); if pts then S.reduce = rd end end)
                 reaper.ImGui_EndDisabled(ctx)
                 tip("Points: thins the points inside the box (the two ends stay); the result waits for Apply or Cancel.\nDrag a handle; drag the curve up/down to bend a segment; double-click the curve to add a handle;\nAlt-click a handle deletes it; drag elsewhere to draw a new curve.")
+                reaper.ImGui_BeginDisabled(ctx, not pts)
                 label("lbl_reduce", "Reduce points (%)")
+                reaper.ImGui_EndDisabled(ctx)
                 put("cmb_import", function(e) import_menu(e.w) end)
             else
                 local function save_ac()
@@ -3996,17 +4000,29 @@ local function gui()
                 local sy = e and e.y or 194
                 local sx, sw, sh = e and e.x or 8, e and e.w or 344, e and e.h or 66
                 reaper.ImGui_SetCursorPos(ctx, sx, sy)
-                reaper.ImGui_PushTextWrapPos(ctx, sx + sw)
                 if msg == "" then          -- a big grey X from corner to corner of the status box: this space is empty on purpose
                     local dl = reaper.ImGui_GetWindowDrawList(ctx)
                     local wx, wy = reaper.ImGui_GetWindowPos(ctx)
                     local x0, y0, x1, y1 = wx + sx, wy + sy, wx + sx + sw, wy + sy + sh
                     reaper.ImGui_DrawList_AddLine(dl, x0, y0, x1, y1, 0x6E6E6E70, 1)
                     reaper.ImGui_DrawList_AddLine(dl, x0, y1, x1, y0, 0x6E6E6E70, 1)
-                else
-                    reaper.ImGui_Text(ctx, msg)
+                else          -- the message is centred: broken into lines by words, every line in the middle of the box
+                    local function tw(t) local ok, w = pcall(reaper.ImGui_CalcTextSize, ctx, t); return ok and w or #t * 8 end
+                    local lines_, cur = {}, ""
+                    for para in (msg .. "\n"):gmatch("([^\n]*)\n") do          -- a new line in the message stays a new line
+                        cur = ""
+                        for word in para:gmatch("%S+") do
+                            local try = cur == "" and word or (cur .. " " .. word)
+                            if cur ~= "" and tw(try) > sw then lines_[#lines_ + 1] = cur; cur = word else cur = try end
+                        end
+                        lines_[#lines_ + 1] = cur
+                    end
+                    local lh = reaper.ImGui_GetTextLineHeightWithSpacing and reaper.ImGui_GetTextLineHeightWithSpacing(ctx) or 18
+                    for k, l in ipairs(lines_) do
+                        reaper.ImGui_SetCursorPos(ctx, sx + (sw - tw(l)) / 2, sy + (k - 1) * lh)
+                        reaper.ImGui_Text(ctx, l)
+                    end
                 end
-                reaper.ImGui_PopTextWrapPos(ctx)
                 reaper.ImGui_SetCursorPos(ctx, 8, sy + sh - 1)
                 reaper.ImGui_Dummy(ctx, LAY.width - 16, 1)
             end
