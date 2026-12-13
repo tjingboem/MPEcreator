@@ -48,7 +48,7 @@ do
     local okf, f = pcall(reaper.ImGui_CreateFont, "sans-serif")
     if okf and f and pcall(reaper.ImGui_Attach, ctx, f) then status_font = f end
 end
-local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false, smooth_amt = 0, keep_channels = false, hold_on = true, hold_s = 2.0, show_box = true, runup = false, write_now = false, reduce = 0, glide_order = "pitch", lift_preset = 1, smooth_btn = 30, show_sel = true, snap = true, snap_r = 10,
+local S = { enabled = true, xoff = 0, yoff = 62, min_ticks = 10, status = "waiting for a MIDI editor", range = 48, mod = 3, tool = 1, members_only = true, show = true, straight = false, limit = false, smooth_amt = 0, keep_channels = false, hold_on = true, hold_s = 2.0, show_box = true, runup = false, write_now = false, reduce = 0, glide_order = "pitch", lift_preset = 1, smooth_btn = 7, show_sel = true, snap = true, snap_r = 10,
            }   -- tool 1 Freehand, 2 Flat, 4 Points, 6 Glide   -- mod 1 = Ctrl+Alt, 2 = Win, 3 = Shift+Win, 4 = an F-key (S.fkey)
 local saved_range = tonumber(reaper.GetExtState("MPEcreator", "range")) or tonumber(reaper.GetExtState("ReaMPE", "range"))   -- (the old name as fallback)
 S.lift_preset = tonumber(reaper.GetExtState("MPEcreator", "lift_preset")) or 1
@@ -1741,7 +1741,7 @@ local function endpt_release(take, st, sk)
     pts = stroke_clean(pts)
     if #pts < 2 then S.status = "end point: too few points left, nothing written"; return end
     if pstroke and pstroke.key == key then pstroke.pts = pts; pstroke.exact = true          -- Cancel still goes back to before the first stroke
-    else pstroke = { take = take, key = key, hash = cache.hash, note = n, pts = pts, snap = S.sess_snap(take), exact = true } end
+    else pstroke = { take = take, key = key, hash = cache.hash, note = n, pts = pts, snap = S.sess_snap(take), exact = true, label = "end point" } end
     if pstroke_trial(take) then
         S.status = sk.snap_hit and "end point on the pitch of a note: Apply to finish, Cancel to take it back" or "end point moved: Apply to finish, Cancel to take it back"
     else pstroke = nil end
@@ -1766,7 +1766,7 @@ local function connect_notes(take, st, cb, dest)
     boxes[key] = { lo = cb.lo, hi = tx, At = c and c.At, Ab = c and c.Ab, locked = c and c.locked or nil }
     box_memo = { key = nil, box = nil }
     endpt_release(take, st, { box = { lo = cb.lo, hi = tx, note = cb.note }, v = val, snap_hit = true, base_hi = cb.hi })
-    if pstroke then pstroke.link = { s = dest.s, p = dest.pitch } end          -- stored with the take when Apply is pressed
+    if pstroke then pstroke.link = { s = dest.s, p = dest.pitch }; pstroke.label = "connect" end          -- stored with the take when Apply is pressed
     if pstroke then sel_fix = { take = take, s = n.s, pitch = n.pitch, t_end = reaper.time_precise() + 1.0 } end
     if pstroke then S.status = string.format("connected to the note at tick %d (pitch %d): Apply to finish, Cancel to take it back", tx, dest.pitch)
     else boxes[key] = c end
@@ -1821,7 +1821,7 @@ local function do_import(take, b, taken)
     end
     pts = stroke_clean(pts)
     refresh_cache(take)
-    pstroke = { take = take, key = bkey(take, b.note), hash = cache.hash, note = b.note, pts = pts, snap = S.sess_snap(take), exact = true }
+    pstroke = { take = take, key = bkey(take, b.note), hash = cache.hash, note = b.note, pts = pts, snap = S.sess_snap(take), exact = true, label = "import " .. tostring(e.name or "curve") }
     if pstroke_trial(take) then
         S.status = string.format("imported \"%s\" (%d points) into the box: Apply to finish, Cancel to take it back", e.name or "curve", #pts)
     else pstroke = nil end
@@ -1989,7 +1989,9 @@ end
 local function sess_entry(take, name, snap)
     snap = snap or take_snapshot(take)
     if not snap then return nil end
-    return { name = name, snap = snap, boxes = boxes_copy(boxes) }
+    local is
+    if isel then is = { key = isel.key, outer = {} }; for a, b in pairs(isel.outer or {}) do is.outer[a] = b end end
+    return { name = name, snap = snap, boxes = boxes_copy(boxes), isel = is }
 end
 S.sess_begin = function(take)          -- returns the snapshot when the session was started just now
     if S.sess and S.sess.take == take then return nil end
@@ -2007,7 +2009,7 @@ S.sess_push = function(take, name)          -- the take as it is now becomes the
     local e = sess_entry(take, name)
     if not e then return end
     local last = s.hist[#s.hist]
-    if last and last.snap.evs == e.snap.evs and last.snap.mem == e.snap.mem and boxes_sig(last.boxes) == boxes_sig(e.boxes) then return end          -- nothing changed: no entry
+    if last and last.snap.evs == e.snap.evs and last.snap.mem == e.snap.mem and boxes_sig(last.boxes) == boxes_sig(e.boxes) and ((last.isel and 1 or 0) == (e.isel and 1 or 0)) then return end          -- nothing changed: no entry
     s.hist[#s.hist + 1] = e
     if #s.hist > HIST_MAX then
         table.remove(s.hist, 2)          -- the oldest steps go, the start stays (Cancel needs it)
@@ -2020,8 +2022,8 @@ S.sess_flush = function(take)          -- whatever waits (a stroke, a paste, a b
     if pend then
         if S.pend_changed(pend) then
             sess_touch(pend.b.note)
+            name = pend.label or "box edit"
             apply_pend(take, true)
-            name = "box edit"
         else drop_pend(take) end
     end
     if pstroke then
@@ -2047,6 +2049,7 @@ local function sess_restore(take, e)
     restore_snapshot(take, e.snap)
     boxes = boxes_copy(e.boxes)
     isel = nil
+    if e.isel then isel = { key = e.isel.key, outer = {} }; for a, b in pairs(e.isel.outer) do isel.outer[a] = b end end
     box_memo = { key = nil, box = nil }
     S.raw_key = nil
 end
@@ -2084,8 +2087,9 @@ S.sess_apply = function(take)
     if not s then return end
     if pend and S.pend_changed(pend) then          -- a box edit that waits is applied for good (the box is fixed, a connection goes back onto its note)
         sess_touch(pend.b.note)
+        local pname = pend.label or "box edit"
         apply_pend(take)
-        S.sess_push(take, "box edit")
+        S.sess_push(take, pname)
     end
     S.sess_flush(take)
     refresh_cache(take)
@@ -3437,6 +3441,7 @@ local function frame()
         local dest = pick_note(st.take, mapper, rx, ry)
         stroke = { tool = 5, kind = "none", note = cur_box.note, pts = {}, x0 = rx, y0 = ry }          -- (only takes the press: nothing to drag)
         if (state & 16) ~= 0 and dest and not (dest.s == cur_box.note.s and dest.pitch == cur_box.note.pitch) then connect_notes(st.take, st, cur_box, dest)
+            if not S.test_handles and S.sess and pstroke then S.sess_flush(st.take) end          -- the connection is a step of the history at once
         else S.status = "connection cancelled" end
         conn = nil
     elseif eh and (state & 16) ~= 0 then          -- Shift+Win+Alt on the red end point: a connection starts, the destination note is next
@@ -3461,6 +3466,7 @@ local function frame()
         local nb = cur_box.note
         if bh.kind == "move" then
             pend = pend or new_pend(st.take, cur_box)
+            pend.label = "shift"
             stroke = { tool = 5, kind = "move", note = nb, pts = {}, x0 = rx, y0 = ry, dv0 = pend.dv or 0, dt0 = pend.dt or 0 }
             S.status = "shift: drag the content up/down and sideways"
         elseif bh.kind == "dot" then
@@ -3470,11 +3476,13 @@ local function frame()
                 stroke = { tool = 5, kind = "none", note = nb, pts = {}, x0 = rx, y0 = ry }
                 S.status = "dot removed"
             else
+                pend.label = "dot"
                 stroke = { tool = 5, kind = "dot", i = bh.i, note = nb, pts = {}, x0 = rx, y0 = ry }
             end
         else
             if bh.line and not bh.x then            -- a press on the top or bottom line (away from the middle square) adds a dot and takes it
                 pend = pend or new_pend(st.take, cur_box)
+                pend.label = "dot"
                 local u2 = math.max(0.02, math.min(0.98, bh.u2))
                 local u = pl(warp_knots(pend), u2, 2, 1)
                 pend.dots[#pend.dots + 1] = { u = u, t2 = u2, k = pl(side_knots(pend, bh.y), u2, 1, 2), side = bh.y }
@@ -3482,6 +3490,7 @@ local function frame()
                 S.status = "dot added: drag it (up/down = amplitude, sideways = time)"
             else
                 pend = pend or new_pend(st.take, cur_box)          -- every box edit waits for Apply (or Cancel)
+                pend.label = (bh.x == "l" or bh.x == "r") and "stretch" or "scale"
                 stroke = { tool = 5, kind = "edge", edge = bh, box = pend.b, note = nb, pts = {}, x0 = rx, y0 = ry, sym = alt, lo0 = pend.lo2, hi0 = pend.hi2, kt0 = pend.kt, kb0 = pend.kb }
                 S.status = string.format("box of note %d (pitch %d, channel %d): drag an edge", nb.idx, nb.pitch, cur_box.ch + 1)
             end
@@ -3699,6 +3708,7 @@ local function frame()
         end
     elseif stroke and not gesture and stroke.tool == 8 then
         endpt_release(st.take, st, stroke)
+        if not S.test_handles and S.sess and pstroke then S.sess_flush(st.take) end          -- the end point is a step of the history at once
         stroke = nil
     elseif stroke and not gesture and stroke.tool == 5 and stroke.kind == "boxedge" then
         stroke = nil
@@ -3708,11 +3718,20 @@ local function frame()
         if pend and pend.b.flat and #pend.dots == 0 then
             S.status = "box resized (it has no curve yet): Apply to finish, Cancel to take it back"          -- nothing to write: the edit just waits, in edit mode, until Apply
             p = nil
+            if not S.test_handles and S.sess and S.pend_changed(pend) and stroke.kind ~= "none" then
+                S.sess_flush(st.take)
+                S.reedit = true; S.reedit_until = reaper.time_precise() + 1.5
+            end
         elseif pend then
             pend_preview(st.take, pend)
             pend_trial(st.take)
             S.status = string.format("box edit written to the pitch bends in %.0f ms, still waiting: Apply to finish, Cancel to take it back", S.t_trial or 0)
             p = nil
+            if not S.test_handles and S.sess and S.pend_changed(pend) and stroke.kind ~= "none" then          -- every handle drag is a step of the history
+                S.sess_flush(st.take)
+                S.reedit = true; S.reedit_until = reaper.time_precise() + 1.5
+                S.status = string.format("step %d: %s (Undo goes back, the History page lists the steps)", S.sess.pos, S.sess.hist[S.sess.pos].name)
+            end
         end
         if p and (p.lo2 ~= b.lo or p.hi2 ~= b.hi or math.abs(p.ky - 1) > 0.01) then
             local key = bkey(st.take, b.note)
@@ -3757,6 +3776,7 @@ local function frame()
                 if isel then end_isel(); S.status = "selection ended"
                 else boxes[bkey(st.take, n)] = nil; S.status = "box: back to the default (the whole note and its release)" end
             end
+            if S.sess then S.sess_push(st.take, stroke.edge and "selection edge" or (stroke.x1 and stroke.x2 - stroke.x1 >= 6) and "selection" or "end selection") end
             stroke = nil
             goto done
         end
@@ -3946,7 +3966,7 @@ local function frame()
         elseif S.tool == 4 and active and active.take == st.take and active.reduced and active.pre then green_range, green_note = { active.lo, active.hi }, active.note end          -- thinned (and edited) handles wait for Apply: green
         draw(st, mapper, show, stroke and (stroke.tool == 1 or stroke.kind == "draw" or (stroke.tool == 3 and not S.bypass and not stroke.weaker)) and stroke.pts or nil, S.tool ~= 6 and (preview or (pend and pend.pre) or (S.tool == 4 and active and active.reduced and active.take == st.take and active.pre) or written) or nil, S.show and faint_curves(st.take, mapper, st.w, S.tool == 6) or nil,
              S.tool == 4 and active and active.take == st.take and active or nil,
-             S.show_sel and S.tool ~= 6 and selected_curves(st.take, (stroke and stroke.note) or (pend and find_note(st.take, pend.b.note))) or nil,
+             S.show_sel and S.tool ~= 6 and selected_curves(st.take, (stroke and stroke.note) or (pend and pend.pre and find_note(st.take, pend.b.note))) or nil,
              S.snap and inside and snap_dots(mapper, rx, ry, 50) or nil, stroke and snap_hit or nil)
     end
 end

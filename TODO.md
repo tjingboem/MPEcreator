@@ -2,6 +2,10 @@
 
 Made 11 Dec 2026 from his random thoughts; last updated 12 Dec 2026 (end of the session). The .odt is the master of the manual; the md follows it.
 
+## OPEN ISSUE (his note, 13 Dec 2026): the start of the stroke and the middle of the pitch
+
+After a box is scaled (a handle dragged), the START of the stroke keeps attaching itself to the middle line of the pitch (the neutral value at the left edge of the box) instead of moving with the rest of the curve. On 13 Dec the blend at both ends of a box edit was removed (limited(..., edge = 1), the range now includes the tick at the box end; test 98) and that fixed the first and last bend in the mock, but he reports the start still sticks in REAPER. To investigate next: the neutral reset bend one tick before the note (note.s - 1) versus the first value of the stroke (the lead tick), what b.pts holds at b.lo, and where the box starts when a stroke starts to the left of the note. Test with a stroke that starts below the pitch line, then drag the bottom handle, and read the first events of the channel.
+
 ## State at the end of 12 Dec 2026 (read this first)
 
 PUSHED (1718b07, incl. the red end point, the box edge snap and the crosshair cursor): UI clean-up (Clear curve button, Connect notes + channel check, Import in Freehand and Points with all points, thinned Points handles keep waiting, Freehand correction of a stretch, red larger centred status line, Help tab gone), copy and paste of the box (+ copy flash 0.3 s), faint curves BBBBBB, the default box widening in time with a stroke.

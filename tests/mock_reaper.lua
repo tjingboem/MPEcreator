@@ -2896,11 +2896,11 @@ sel94()
 check(not (MPECREATOR_TEST.box() and MPECREATOR_TEST.box().b.inner), "(94) a selection cannot be made outside edit mode (" .. tostring(MPECREATOR_TEST.status()) .. ")")
 reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
 sel94()
-check(MPECREATOR_TEST.box() and MPECREATOR_TEST.box().lo >= 780 and MPECREATOR_TEST.box().hi <= 1000 and S94.in_edit and not S94.edit_changed, "(94) in edit mode the selection is made and edit mode goes on (" .. tostring(MPECREATOR_TEST.box().lo) .. "-" .. tostring(MPECREATOR_TEST.box().hi) .. ")")
+check(MPECREATOR_TEST.box() and MPECREATOR_TEST.box().lo >= 780 and MPECREATOR_TEST.box().hi <= 1000 and S94.in_edit and S94.sess and S94.sess.hist[S94.sess.pos].name == "selection", "(94) in edit mode the selection is made, as a step, and edit mode goes on (" .. tostring(MPECREATOR_TEST.box().lo) .. "-" .. tostring(MPECREATOR_TEST.box().hi) .. ")")
 mouse(px(850), py(60), SHIFTWIN | 4); step(); mouse(px(850), py(60), 0); step(6)
-check(S94.in_edit and not (MPECREATOR_TEST.box().b.inner), "(94) a click ends the selection and edit mode goes on")
-reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
-check(not S94.in_edit, "(94) Edit leaves edit mode")
+check(S94.in_edit and not (MPECREATOR_TEST.box().b.inner) and S94.sess.hist[S94.sess.pos].name == "end selection", "(94) a click ends the selection (a step) and edit mode goes on")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
+check(not S94.in_edit, "(94) Cancel leaves edit mode")
 local epx, epy = MPECREATOR_TEST.endpt()
 if epx then
     mouse(epx + 100, epy + 200, 0); step(); mouse(epx + 100, epy + 200, SHIFTWIN); step(); mouse(epx + 100, epy + 260, SHIFTWIN); step(); mouse(epx + 100, epy + 260, 0); step(6)
@@ -2914,9 +2914,8 @@ mouse(LEFT + ex, TOP + 14, SHIFTWIN); step(); mouse(LEFT + ex, TOP + 14, 0); ste
 check(S94.in_edit and not S94.edit_changed, "(94) the Edit button starts edit mode; nothing has changed yet (Edit blinks)")
 do local cx = (px(b0.lo) + px(b0.hi)) / 2
     mouse(cx, py(60), SHIFTWIN); step(); mouse(cx + 40, py(60) - 30, SHIFTWIN); step(); mouse(cx + 40, py(60) - 30, 0); step(6)
-    local P = MPECREATOR_TEST.pend()
-    check(P and (P.dv ~= 0 or P.dt ~= 0), "(94) in edit mode the round handle can be dragged (dv=" .. tostring(P and P.dv) .. " dt=" .. tostring(P and P.dt) .. ")")
-    if P then P.dv = 0; P.dt = 0 end
+    check(S94.sess and S94.sess.hist[S94.sess.pos].name == "shift", "(94) in edit mode the round handle can be dragged: a step 'shift' (" .. tostring(S94.sess and S94.sess.hist[S94.sess.pos].name) .. ")")
+    reaper.SetExtState("MPEcreator", "cmd", "undo_box", false); step(6)
 end
 mouse(px(b0.hi) + 14, py(60), SHIFTWIN); step(); mouse(px(b0.hi) + 120, py(60), SHIFTWIN); step(); mouse(px(b0.hi) + 120, py(60), 0); step(6)
 check(S94.edit_changed and S94.in_edit, "(94) a change: Apply blinks from then on")
@@ -3097,7 +3096,48 @@ mouse(xm, cy + hB + 14, SHIFTWIN); step(); mouse(xm, cy + hB * 1.5 + 14, SHIFTWI
 local P = MPECREATOR_TEST.pend()
 local f1, l1 = ends98(bends98())
 check(P and P.kb > 1.3 and f1 and l1 and f1.v < f0.v * P.kb * 0.8 and l1.v < l0.v * P.kb * 0.8, "(98) the first and the last bend scale with the rest (kb " .. tostring(P and P.kb) .. ": " .. tostring(f0 and f0.v) .. " -> " .. tostring(f1 and f1.v) .. ", " .. tostring(l0 and l0.v) .. " -> " .. tostring(l1 and l1.v) .. ")")
-S98.smooth_btn = 0
+S98.smooth_btn = 7
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (99) stage 3: every handle drag, the red end point, an import and a selection are steps of the history, with their own names
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(false)
+local S99 = MPECREATOR_TEST.S()
+S99.test_handles = false
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 60, sel = true }, { s = 1500, e = 1800, ch = 1, pitch = 64, sel = false } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(700), py(60) - 25, SHIFTWIN); step()
+for i = 1, 10 do mouse(px(700 + i * 40), py(60) - 25 - i * 2, SHIFTWIN); step() end
+mouse(px(1100), py(60) - 45, 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+check(S99.sess and S99.sess.pos == 1 and S99.edit_changed == true and MPECREATOR_TEST.pstroke() ~= nil, "(99) the stroke waits in the session (Edit with a change: refused)")
+reaper.SetExtState("MPEcreator", "cmd", "undo_box", false); step(4)
+reaper.SetExtState("MPEcreator", "cmd", "redo_hist", false); step(4)
+local names = {}
+local function names99() local o = {}; for _, e in ipairs(S99.sess.hist) do o[#o + 1] = e.name end return table.concat(o, ",") end
+local bx = MPECREATOR_TEST.box()
+local cxm = (px(bx.lo) + px(bx.hi)) / 2
+mouse(cxm, py(60), SHIFTWIN); step(); mouse(cxm + 30, py(60) - 20, SHIFTWIN); step(); mouse(cxm + 30, py(60) - 20, 0); step(8)
+check(names99():find("shift", 1, true) ~= nil, "(99) a drag of the round handle is a step named shift (" .. names99() .. ")")
+bx = MPECREATOR_TEST.box()
+mouse(px(bx.hi) + 14, py(60), SHIFTWIN); step(); mouse(px(bx.hi) + 60, py(60), SHIFTWIN); step(); mouse(px(bx.hi) + 60, py(60), 0); step(8)
+check(names99():find("stretch", 1, true) ~= nil, "(99) a drag of an edge handle is a step named stretch (" .. names99() .. ")")
+do local dx, dy = MPECREATOR_TEST.endpt()
+  if dx then
+    mouse(dx + 100, dy + 200, SHIFTWIN); step(); mouse(dx + 100, dy + 230, SHIFTWIN); step(); mouse(dx + 100, dy + 260, SHIFTWIN); step(); mouse(dx + 100, dy + 260, 0); step(8)
+    check(names99():find("end point", 1, true) ~= nil, "(99) the red end point is a step named end point (" .. names99() .. ")")
+  end
+end
+local n_steps = #S99.sess.hist
+reaper.SetExtState("MPEcreator", "cmd", "undo_box", false); step(6)
+check(S99.sess.pos == n_steps - 1 and S99.in_edit, "(99) Undo takes the last handle drag back; edit mode goes on")
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+check(not S99.sess and not S99.in_edit, "(99) Apply ends the session")
+S99.test_handles = true
 MPECREATOR_TEST.reset_boxes()
 MPECREATOR_TEST.write_now(true)
 end

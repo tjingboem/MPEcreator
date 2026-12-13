@@ -409,7 +409,7 @@ The Settings page holds what you set once. The **<** button in its top left corn
 
 ### Freehand / Points
 
-- **Smooth button (%).** How much the Smooth button on the roll smooths the line inside the box. It is separate from the Smoothing slider (which smooths a stroke while you draw it).
+- **Smooth button (%).** How much the Smooth button on the roll smooths the line inside the box. The default is 7. It is separate from the Smoothing slider (which smooths a stroke while you draw it).
 - **Snap distance (px).** See Snapping to the corners of the notes.
 - **Only inside the time selection.** For Freehand and Points: a stroke or an edit is cut at the edges of the time selection. See The time selection.
 - **Show the release line.** After a note the last pitch holds for the release time and then goes back to neutral. Both are written in the pitch bend lane either way. By default MPEcreator does not draw that long flat line and the drop on the piano roll. Tick this to draw it. It is remembered. It changes only what you see, not what is written.
