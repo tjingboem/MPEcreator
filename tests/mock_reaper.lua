@@ -162,7 +162,9 @@ R.ImGui_Button = function(_, label)
     return label == "Connect notes" and want_tool == 6
 end
 R.ImGui_CollapsingHeader = function() return false end
-R.ImGui_IsItemHovered = function() return false end
+want_wheel = 0
+R.ImGui_GetMouseWheel = function() return want_wheel, 0 end
+R.ImGui_IsItemHovered = function() return want_wheel ~= 0 end
 R.ImGui_GetWindowWidth = function() return 540 end; R.ImGui_GetWindowHeight = function() return 640 end
 R.ImGui_CalcTextSize = function(_, s) return #tostring(s) * 8, 18 end
 R.ImGui_SetCursorPosX = function() end; R.ImGui_SetCursorPosY = function() end; R.ImGui_GetCursorPosY = function() return 500 end
@@ -785,9 +787,9 @@ local cy = py(60)
 local hpx = bx.A / 8192 * 48 * ROWH
 local xm = px((bx.lo + bx.hi) / 2)
 mouse(xm, cy - hpx - 14, SHIFTWIN); step()                       -- the top edge
-mouse(xm, cy - hpx * 1.5, SHIFTWIN); step()
-mouse(xm, cy - hpx * 2, SHIFTWIN); step()
-mouse(xm, cy - hpx * 2, 0); step(8)
+mouse(xm, cy - hpx * 1.5 - 14, SHIFTWIN); step()
+mouse(xm, cy - hpx * 2 - 14, SHIFTWIN); step()
+mouse(xm, cy - hpx * 2 - 14, 0); step(8)
 check(maxdev() > dev0 * 1.8, "an edge drag is already in the pitch bends while it waits")
 check(MPECREATOR_TEST.pend() ~= nil, "...and the edit is waiting (Apply and Cancel show)")
 reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
@@ -1054,7 +1056,8 @@ for i = 1, 40 do mouse(px(60 + i * 20), py(60) - 30 * ((i % 2 == 0) and 1 or -1)
 mouse(px(860), py(60), 0); step(8)
 local rj0 = roughness()
 want_smooth = 80; step()
-mouse(LEFT + 80, TOP + 15, SHIFTWIN); step(); mouse(LEFT + 80, TOP + 15, 0); step(8)           -- on the Smooth button (x 50..110, y 4..26)
+local smx = MPECREATOR_TEST.S().last_buttons.Smooth
+mouse(LEFT + smx, TOP + 15, SHIFTWIN); step(); mouse(LEFT + smx, TOP + 15, 0); step(8)           -- on the Smooth button, where the script drew it
 check(roughness() < rj0 * 0.6, "pressing the Smooth button smooths the line (" .. rj0 .. " -> " .. roughness() .. ")")
 want_smooth = 0; step()
 
@@ -1082,8 +1085,8 @@ bx = MPECREATOR_TEST.box()
 local cyc = py(60)
 local xmid2 = px((bx.lo + bx.hi) / 2)
 local hT = bx.At / 8192 * 48 * ROWH
-mouse(xmid2, cyc - hT - 14, SHIFTWIN); step(); mouse(xmid2, cyc - hT * 1.5, SHIFTWIN); step(); mouse(xmid2, cyc - hT * 2, SHIFTWIN); step()
-mouse(xmid2, cyc - hT * 2, 0); step(3)
+mouse(xmid2, cyc - hT - 14, SHIFTWIN); step(); mouse(xmid2, cyc - hT * 1.5 - 14, SHIFTWIN); step(); mouse(xmid2, cyc - hT * 2 - 14, SHIFTWIN); step()
+mouse(xmid2, cyc - hT * 2 - 14, 0); step(3)
 reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 local p1, n1 = posneg()
 check(p1 > p0 * 1.8 and math.abs(n1 - n0) < n0 * 0.1 + 10, "the top handle scales only the part above the pitch line (" .. p0 .. "/" .. n0 .. " -> " .. p1 .. "/" .. n1 .. ")")
@@ -1196,8 +1199,8 @@ local fb0 = MPECREATOR_TEST.box()
 local fcy = py(60)
 local fhT = fb0.b.At / 8192 * 48 * ROWH
 local fxm = px((fb0.lo + fb0.hi) / 2)
-mouse(fxm, fcy - fhT - 14, SHIFTWIN); step(); mouse(fxm, fcy - fhT * 2, SHIFTWIN); step(); mouse(fxm, fcy - fhT * 3, SHIFTWIN); step()
-mouse(fxm, fcy - fhT * 3, 0); step(3)
+mouse(fxm, fcy - fhT - 14, SHIFTWIN); step(); mouse(fxm, fcy - fhT * 2 - 14, SHIFTWIN); step(); mouse(fxm, fcy - fhT * 3 - 14, SHIFTWIN); step()
+mouse(fxm, fcy - fhT * 3 - 14, 0); step(3)
 reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 local fb1 = MPECREATOR_TEST.box()
 check(fb1 and fb1.b.At > fb0.b.At * 2.5, "a box without a curve keeps its new height after Apply (" .. fb0.b.At .. " -> " .. tostring(fb1 and fb1.b.At) .. ")")
@@ -1211,14 +1214,15 @@ local g0 = MPECREATOR_TEST.box()
 local gcy = py(60)
 local ghT, ghB = g0.b.At / 8192 * 48 * ROWH, g0.b.Ab / 8192 * 48 * ROWH
 local gxm = px((g0.lo + g0.hi) / 2)
-mouse(gxm, gcy - ghT - 14, SHIFTWIN); step(); mouse(gxm, gcy - ghT * 2, SHIFTWIN); step(); mouse(gxm, gcy - ghT * 2.5, SHIFTWIN); step(); mouse(gxm, gcy - ghT * 2.5, 0); step(3)
+mouse(gxm, gcy - ghT - 14, SHIFTWIN); step(); mouse(gxm, gcy - ghT * 2 - 14, SHIFTWIN); step(); mouse(gxm, gcy - ghT * 2.5 - 14, SHIFTWIN); step(); mouse(gxm, gcy - ghT * 2.5 - 14, 0); step(3)
 local gb = MPECREATOR_TEST.pend()
-mouse(gxm, gcy + ghB + 14, SHIFTWIN); step(); mouse(gxm, gcy + ghB * 2, SHIFTWIN); step(); mouse(gxm, gcy + ghB * 2.5, SHIFTWIN); step(); mouse(gxm, gcy + ghB * 2.5, 0); step(3)
+mouse(gxm, gcy + ghB + 14, SHIFTWIN); step(); mouse(gxm, gcy + ghB * 2 + 14, SHIFTWIN); step(); mouse(gxm, gcy + ghB * 2.5 + 14, SHIFTWIN); step(); mouse(gxm, gcy + ghB * 2.5 + 14, 0); step(3)
 local gcm = gcy
 mouse(px(g0.hi) + 14, gcm, SHIFTWIN); step(); mouse(px(g0.hi) + 60, gcm, SHIFTWIN); step(); mouse(px(g0.hi) + 120, gcm, SHIFTWIN); step(); mouse(px(g0.hi) + 120, gcm, 0); step(8)
 mouse(px(g0.lo) - 14, gcm, SHIFTWIN); step(); mouse(px(g0.lo) - 40, gcm, SHIFTWIN); step(); mouse(px(g0.lo) - 80, gcm, SHIFTWIN); step(); mouse(px(g0.lo) - 80, gcm, 0); step(8)
 local g1 = MPECREATOR_TEST.box()
-check(MPECREATOR_TEST.pend() == nil and g1 and g1.hi > g0.hi + 100 and g1.lo < g0.lo - 40, "flat canvas: all four handles set the box at once, nothing waits (lo " .. tostring(g1 and g1.lo) .. ", hi " .. tostring(g1 and g1.hi) .. ")")
+local gp = MPECREATOR_TEST.pend()
+check(gp and gp.hi2 > g0.hi + 100 and gp.lo2 < g0.lo - 40, "flat canvas: all four handles set the box; the edit stays open (edit mode) until Apply (lo " .. tostring(gp and gp.lo2) .. ", hi " .. tostring(gp and gp.hi2) .. ")")
 reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 g1 = MPECREATOR_TEST.box()
 local gP = {lo2 = g1.lo, hi2 = g1.hi}
@@ -1847,7 +1851,8 @@ for i = 1, 8 do mouse(px(300 + i * 25), py(60), SHIFTWIN | 4); step() end
 mouse(px(500), py(60), 0); step(8)
 local small56 = MPECREATOR_TEST.box()
 check(small56 and small56.hi - small56.lo < 400, "(56) setup: a box of your own (" .. tostring(small56 and (small56.hi - small56.lo)) .. " ticks)")
-mouse(LEFT + 332, TOP + 14, SHIFTWIN); step(); mouse(LEFT + 332, TOP + 14, 0); step(8)          -- a click on the Delete button on the roll (Apply is there while the box is dashed)
+local dlx = MPECREATOR_TEST.S().last_buttons.Delete
+mouse(LEFT + dlx, TOP + 14, SHIFTWIN); step(); mouse(LEFT + dlx, TOP + 14, 0); step(8)          -- a click on the Delete button on the roll (Apply is there while the box is dashed)
 check(MPECREATOR_TEST.show_box() == true, "(56) the box stays on after Delete")
 MPECREATOR_TEST.show_box(true); step(4)
 local after56 = MPECREATOR_TEST.box()
@@ -1870,7 +1875,7 @@ for _, case in ipairs({ "applied", "waiting" }) do
     if case == "applied" then reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8) end
     local had = false
     for _, c in ipairs(W.ccs) do if c.msg == 0xE0 and math.abs((c.m2 | (c.m3 << 7)) - 8192) > 100 then had = true end end
-    local dx = (case == "waiting") and 400 or 280          -- (after Apply the box is solid: no Apply button)          -- (Apply and Cancel push the other buttons to the right while something waits)
+    local dx = MPECREATOR_TEST.S().last_buttons.Delete          -- (after Apply the box is solid: the Edit button takes the first place)          -- (Apply and Cancel push the other buttons to the right while something waits)
     mouse(LEFT + dx, TOP + 14, SHIFTWIN); step(); mouse(LEFT + dx, TOP + 14, 0); step(8)
     MPECREATOR_TEST.show_box(true); step(4)
     local still = false
@@ -1892,7 +1897,8 @@ mouse(px(900), py(60) - 40, 0); step(8)
 want_tool = 4; step(8)
 local a56 = MPECREATOR_TEST.active()
 check(a56 and #a56.ctl > 2, "(56c) setup: handles shown (" .. tostring(a56 and #a56.ctl) .. ")")
-mouse(LEFT + 332, TOP + 14, SHIFTWIN); step(); mouse(LEFT + 332, TOP + 14, 0); step(10)
+local dlx2 = MPECREATOR_TEST.S().last_buttons.Delete
+mouse(LEFT + dlx2, TOP + 14, SHIFTWIN); step(); mouse(LEFT + dlx2, TOP + 14, 0); step(10)
 MPECREATOR_TEST.show_box(true); step(6)
 local b56 = MPECREATOR_TEST.active()
 local mx = 0
@@ -2008,7 +2014,8 @@ mouse(px(hi0) + 60, py(60), SHIFTWIN); step()
 mouse(px(hi0) + 114, py(60), SHIFTWIN); step()
 mouse(px(hi0) + 114, py(60), 0); step(4)
 local bd = MPECREATOR_TEST.box()
-check(bd and bd.hi > hi0 and not bd.b.locked, "(60) dragging a handle makes the canvas bigger and it stays dashed (" .. tostring(bd and bd.hi) .. ")")
+local bp = MPECREATOR_TEST.pend()
+check(bp and bp.hi2 > hi0 and not bd.b.locked, "(60) dragging a handle makes the canvas bigger and it stays dashed, in edit mode (" .. tostring(bp and bp.hi2) .. ")")
 reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 local b1 = MPECREATOR_TEST.box()
 check(b1 and b1.b.locked and b1.hi > hi0, "(60) Apply fixes the box (solid) at its new size (" .. tostring(b1 and b1.hi) .. " vs " .. hi0 .. ")")
@@ -2382,6 +2389,13 @@ reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 local s0 = MPECREATOR_TEST.box()
 check(s0 and s0.b.locked and not s0.P, "(79) the box with a curve is solid before the handle is pressed")
 local hi0, n0 = s0.hi, #ccs_on(1)
+MPECREATOR_TEST.S().test_handles = false          -- from here the handles of a solid box do nothing until Edit is pressed
+mouse(px(hi0) + 14, py(60), SHIFTWIN); step()
+mouse(px(hi0) + 160, py(60), SHIFTWIN); step()
+mouse(px(hi0) + 160, py(60), 0); step(6)
+check(MPECREATOR_TEST.pend() == nil and MPECREATOR_TEST.box().hi == hi0, "(79) a handle of a solid box does nothing: not in edit mode")
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+check(MPECREATOR_TEST.pend() ~= nil, "(79) the Edit button puts box and line in edit mode (dashed, green)")
 mouse(px(hi0) + 14, py(60), SHIFTWIN); step()
 mouse(px(hi0) + 80, py(60), SHIFTWIN); step()
 mouse(px(hi0) + 160, py(60), SHIFTWIN); step()
@@ -2392,12 +2406,14 @@ reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 local s1 = MPECREATOR_TEST.box()
 check(s1 and s1.b.locked and not s1.P and s1.hi > hi0, "(79) Apply makes the stretched box solid again (" .. tostring(s1 and s1.hi) .. " vs " .. hi0 .. ")")
 -- Cancel
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
 mouse(px(s1.hi) + 14, py(60), SHIFTWIN); step()
 mouse(px(s1.hi) - 80, py(60), SHIFTWIN); step()
 mouse(px(s1.hi) - 80, py(60), 0); step(6)
 reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
 local s2 = MPECREATOR_TEST.box()
 check(s2 and s2.b.locked and s2.hi == s1.hi and not MPECREATOR_TEST.pend(), "(79) Cancel gives the solid box back as it was (" .. tostring(s2 and s2.hi) .. " vs " .. s1.hi .. ")")
+MPECREATOR_TEST.S().test_handles = true
 MPECREATOR_TEST.write_now(true)
 end
 
@@ -2774,5 +2790,240 @@ do
   S_.page = "main"; S_.test_both = true; step(2)
   check(S_.page == "main", "back on the main page")
 end
+-- 92: the scroll wheel over a seed field changes it by one (the mock hovers every item while the wheel turns)
+do
+  local S_ = MPECREATOR_TEST.S()
+  S_.tool = 6; want_tool = 6; step(2)
+  S_.ac_seed_a, S_.ac_seed_b, S_.ac_seed_c = 10, 0, 9999
+  want_wheel = 1; step(1); want_wheel = 0
+  check(S_.ac_seed_a == 11 and S_.ac_seed_b == 1 and S_.ac_seed_c == 9999, "wheel up: one more, clamped at 9999")
+  want_wheel = -1; step(1); want_wheel = 0
+  check(S_.ac_seed_a == 10 and S_.ac_seed_b == 0 and S_.ac_seed_c == 9998, "wheel down: one less, not below 0")
+  want_tool = 1; step(2)
+end
+do
+-- (93) a box in edit mode (a handle was pressed, the curve is green): a Freehand stroke drawn now applies that edit and draws, waiting itself (no refusal)
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(false)
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 60, sel = true }, { s = 4000, e = 4400, ch = 1, pitch = 62, sel = false } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(700), py(60) - 25, SHIFTWIN); step()
+for i = 1, 10 do mouse(px(700 + i * 40), py(60) - 25 - i * 2, SHIFTWIN); step() end
+mouse(px(1100), py(60) - 45, 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local s0 = MPECREATOR_TEST.box()
+local hi0 = s0.hi
+MPECREATOR_TEST.S().test_handles = false
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+mouse(px(hi0) + 14, py(60), SHIFTWIN); step()
+mouse(px(hi0) + 14 + 3, py(60) + 2, SHIFTWIN); step()
+mouse(px(hi0) + 14 + 3, py(60) + 2, 0); step(6)
+check(MPECREATOR_TEST.pend() ~= nil and MPECREATOR_TEST.pend().hi2 == hi0 and (MPECREATOR_TEST.pend().kt or 1) == 1, "(93) a click on a handle only enters edit mode: the edge did not move (" .. tostring(MPECREATOR_TEST.pend() and MPECREATOR_TEST.pend().hi2) .. " vs " .. hi0 .. ")")
+mouse(px(hi0) + 14, py(60), SHIFTWIN); step()
+mouse(px(hi0) + 80, py(60), SHIFTWIN); step()
+mouse(px(hi0) + 80, py(60), 0); step(6)
+check(MPECREATOR_TEST.pend() ~= nil, "(93) the handle put the box in edit mode (the curve is green)")
+mouse(px(800), py(60) - 10, SHIFTWIN); step()
+for i = 1, 8 do mouse(px(800 + i * 40), py(60) - 10 + i * 3, SHIFTWIN); step() end
+mouse(px(1120), py(60) + 14, 0); step(8)
+check(MPECREATOR_TEST.pend() == nil, "(93) the stroke applied the edit (nothing waits as a box edit)")
+check(MPECREATOR_TEST.pstroke() ~= nil, "(93) the new stroke waits for Apply, green, and can be corrected again")
+local b93 = MPECREATOR_TEST.box()
+check(b93 and not b93.b.locked, "(93) the box stays dashed while the corrected line waits (one Apply fixes both)")
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local b93b = MPECREATOR_TEST.box()
+check(b93b and b93b.b.locked, "(93) Apply fixes box and line: the box is solid")
+-- Edit and Apply without any change write nothing and keep the curve as it was
+local n93 = #ccs_on(1)
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+check(MPECREATOR_TEST.pend() ~= nil, "(93) Edit on the solid box: edit mode again")
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(6)
+local b93c = MPECREATOR_TEST.box()
+check(b93c and b93c.b.locked and not MPECREATOR_TEST.pend() and #ccs_on(1) == n93, "(93) Apply without a change: box solid again, no event written (" .. n93 .. " -> " .. #ccs_on(1) .. ")")
+MPECREATOR_TEST.S().test_handles = true
+MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (94) his model of edit mode: a note with a curve is NOT in edit mode (handles inert, Apply dim); Edit starts it (Edit blinks); a change makes Apply blink;
+-- Apply ends it. Edit again before any change leaves it. The buttons are clicked where the script drew them.
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(false)
+local S94 = MPECREATOR_TEST.S()
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 0, pitch = 60, sel = true }, { s = 4000, e = 4400, ch = 1, pitch = 62, sel = false }, { s = 600, e = 1000, ch = 0, pitch = 64, sel = false }, { s = 1450, e = 1900, ch = 0, pitch = 65, sel = false }, { s = 1500, e = 1850, ch = 0, pitch = 66, sel = false }, { s = 1480, e = 1800, ch = 0, pitch = 67, sel = false } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(700), py(60) - 25, SHIFTWIN); step()
+for i = 1, 10 do mouse(px(700 + i * 40), py(60) - 25 - i * 2, SHIFTWIN); step() end
+mouse(px(1100), py(60) - 45, 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+S94.test_handles = false
+check(not S94.in_edit and not S94.edit_changed, "(94) a note with a yellow line is not in edit mode")
+local b0 = MPECREATOR_TEST.box()
+local nev = #ccs_on(1)
+mouse(px(b0.hi) + 14, py(60), SHIFTWIN); step(); mouse(px(b0.hi) + 120, py(60), SHIFTWIN); step(); mouse(px(b0.hi) + 120, py(60), 0); step(6)
+check(MPECREATOR_TEST.pend() == nil and #ccs_on(1) == nev, "(94) the handles do nothing outside edit mode")
+mouse(px(700), py(60) - 20, SHIFTWIN); step(); for i = 1, 8 do mouse(px(700 + i * 30), py(60) - 20 - i, SHIFTWIN); step() end; mouse(px(950), py(60) - 28, 0); step(6)
+check(S94.in_edit and S94.edit_changed and MPECREATOR_TEST.pstroke() ~= nil, "(94) drawing outside edit mode starts edit mode by itself")
+reaper.SetExtState("MPEcreator", "cmd", "undo_box", false); step(6)
+check(S94.in_edit and not S94.edit_changed and MPECREATOR_TEST.pstroke() == nil and #ccs_on(1) == nev, "(94) Undo takes the stroke back one step; the edit goes on (" .. tostring(MPECREATOR_TEST.status()) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+check(not S94.in_edit, "(94) Edit before any change leaves the edit")
+reaper.SetExtState("MPEcreator", "cmd", "flat_box", false); step(6)
+check(S94.in_edit and S94.edit_changed and S94.sess and S94.sess.pos == 2, "(94) Clear curve outside edit mode starts edit mode by itself (" .. tostring(MPECREATOR_TEST.status()) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "undo_box", false); step(6)
+check(S94.sess and S94.sess.pos == 1 and not S94.edit_changed, "(94) Undo brings the curve back")
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+MPECREATOR_TEST.import({ entry = { kind = "curve", name = "x", points = { { t = 0, v = 0.5 }, { t = 0.5, v = 1 }, { t = 1, v = 0.5 } } } }); step(6)
+check(S94.in_edit and (MPECREATOR_TEST.status() or ""):find("imported") ~= nil, "(94) Import outside edit mode starts edit mode by itself (" .. tostring(MPECREATOR_TEST.status()) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
+check(not S94.in_edit and #ccs_on(1) == nev, "(94) Cancel ends the edit and the take is as it was")
+local function sel94() mouse(px(800), py(60), SHIFTWIN | 4); step(); for i = 1, 6 do mouse(px(800 + i * 30), py(60), SHIFTWIN | 4); step() end; mouse(px(980), py(60), 0); step(8) end
+sel94()
+check(not (MPECREATOR_TEST.box() and MPECREATOR_TEST.box().b.inner), "(94) a selection cannot be made outside edit mode (" .. tostring(MPECREATOR_TEST.status()) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+sel94()
+check(MPECREATOR_TEST.box() and MPECREATOR_TEST.box().lo >= 780 and MPECREATOR_TEST.box().hi <= 1000 and S94.in_edit and not S94.edit_changed, "(94) in edit mode the selection is made and edit mode goes on (" .. tostring(MPECREATOR_TEST.box().lo) .. "-" .. tostring(MPECREATOR_TEST.box().hi) .. ")")
+mouse(px(850), py(60), SHIFTWIN | 4); step(); mouse(px(850), py(60), 0); step(6)
+check(S94.in_edit and not (MPECREATOR_TEST.box().b.inner), "(94) a click ends the selection and edit mode goes on")
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+check(not S94.in_edit, "(94) Edit leaves edit mode")
+local epx, epy = MPECREATOR_TEST.endpt()
+if epx then
+    mouse(epx + 100, epy + 200, 0); step(); mouse(epx + 100, epy + 200, SHIFTWIN); step(); mouse(epx + 100, epy + 260, SHIFTWIN); step(); mouse(epx + 100, epy + 260, 0); step(6)
+    check(MPECREATOR_TEST.pend() == nil and #ccs_on(1) == nev, "(94) the red dot cannot be moved outside edit mode")
+end
+local ax = S94.last_buttons.Apply
+mouse(LEFT + ax, TOP + 14, SHIFTWIN); step(); mouse(LEFT + ax, TOP + 14, 0); step(4)
+check(MPECREATOR_TEST.box().b.locked and not S94.in_edit, "(94) the Apply button is dim: a click outside edit mode does nothing")
+local ex = S94.last_buttons.Edit
+mouse(LEFT + ex, TOP + 14, SHIFTWIN); step(); mouse(LEFT + ex, TOP + 14, 0); step(6)
+check(S94.in_edit and not S94.edit_changed, "(94) the Edit button starts edit mode; nothing has changed yet (Edit blinks)")
+do local cx = (px(b0.lo) + px(b0.hi)) / 2
+    mouse(cx, py(60), SHIFTWIN); step(); mouse(cx + 40, py(60) - 30, SHIFTWIN); step(); mouse(cx + 40, py(60) - 30, 0); step(6)
+    local P = MPECREATOR_TEST.pend()
+    check(P and (P.dv ~= 0 or P.dt ~= 0), "(94) in edit mode the round handle can be dragged (dv=" .. tostring(P and P.dv) .. " dt=" .. tostring(P and P.dt) .. ")")
+    if P then P.dv = 0; P.dt = 0 end
+end
+mouse(px(b0.hi) + 14, py(60), SHIFTWIN); step(); mouse(px(b0.hi) + 120, py(60), SHIFTWIN); step(); mouse(px(b0.hi) + 120, py(60), 0); step(6)
+check(S94.edit_changed and S94.in_edit, "(94) a change: Apply blinks from then on")
+ax = S94.last_buttons.Apply
+mouse(LEFT + ax, TOP + 14, SHIFTWIN); step(); mouse(LEFT + ax, TOP + 14, 0); step(8)
+check(not S94.in_edit and MPECREATOR_TEST.box().b.locked, "(94) Apply ends edit mode: yellow line, solid box")
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+check(S94.in_edit, "(94) Edit again")
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+check(not S94.in_edit and MPECREATOR_TEST.pend() == nil, "(94) Edit again before any change leaves edit mode")
+W.notes[2].s = 1500; W.notes[2].e = 1800; step(6)
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+check(S94.in_edit, "(94) Edit before Copy")
+do local dx, dy = MPECREATOR_TEST.endpt()
+  if dx then
+    mouse(dx + 100, dy + 200, SHIFTWIN); step(); mouse(dx + 100, dy + 230, SHIFTWIN); step(); mouse(dx + 100, dy + 260, SHIFTWIN); step(); mouse(dx + 100, dy + 260, 0); step(8)
+    check(not (MPECREATOR_TEST.status() or ""):find("box edit waits"), "(94) the red dot can be dragged in edit mode (" .. tostring(MPECREATOR_TEST.status()) .. ")")
+    reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
+    reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+  end
+end
+reaper.SetExtState("MPEcreator", "cmd", "copy_box", false); step(4)
+mouse(px(1600), py(62), SHIFTWIN); step(); W.notes[1].sel = false; W.notes[2].sel = false; step(3); W.notes[2].sel = true; mouse(px(1600), py(62), 0); step(8)          -- (REAPER may deselect before it selects)
+print("DBG", S94.in_edit, S94.edit_changed, MPECREATOR_TEST.pend() ~= nil, MPECREATOR_TEST.pstroke() ~= nil, MPECREATOR_TEST.status())
+check(S94.in_edit and MPECREATOR_TEST.pend() ~= nil, "(94) selecting another note keeps edit mode (on that note)")
+local pxb = S94.last_buttons.Paste
+mouse(LEFT + pxb, TOP + 14, SHIFTWIN); step(); mouse(LEFT + pxb, TOP + 14, 0); step(8)
+check(S94.in_edit and S94.edit_changed and (MPECREATOR_TEST.status() or ""):find("Paste: the box was put"), "(94) the paste is made and waits for Apply (" .. tostring(MPECREATOR_TEST.status()) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+check(S94.in_edit, "(94) Edit before Import")
+MPECREATOR_TEST.import({ entry = { kind = "curve", name = "test", points = { { t = 0, v = 0.5 }, { t = 0.3, v = 1 }, { t = 0.6, v = 0 }, { t = 1, v = 0.5 } } } }); step(8)
+check((MPECREATOR_TEST.status() or ""):find("imported") ~= nil and MPECREATOR_TEST.pstroke() ~= nil, "(94) import works in edit mode (" .. tostring(MPECREATOR_TEST.status()) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "copy_box", false); step(4)
+mouse(px(900), py(60), SHIFTWIN); step(); W.notes[2].sel = false; W.notes[1].sel = true; mouse(px(900), py(60), 0); step(10)
+check(S94.in_edit and MPECREATOR_TEST.pstroke() == nil and S94.sess and S94.sess.pos >= 2, "(94) Import, Copy, select another note: the import becomes a step and edit mode goes on (" .. tostring(MPECREATOR_TEST.status()) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "paste_box", false); step(8)
+check(MPECREATOR_TEST.status():find("Paste: the box was put") ~= nil, "(94) and Paste works at once (" .. tostring(MPECREATOR_TEST.status()) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
+S94.test_handles = true
+MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (95) the edit session and its history: steps, Undo, Redo, a jump to any step, Cancel (back to the start), Apply (one click for all steps)
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(false)
+local S95 = MPECREATOR_TEST.S()
+S95.test_handles = true
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+local function cmd95(c) reaper.SetExtState("MPEcreator", "cmd", c, false); step(6) end
+local function draw95(y0)
+    mouse(px(700), py(60) - y0, SHIFTWIN); step()
+    for i = 1, 10 do mouse(px(700 + i * 40), py(60) - y0 - i * 2, SHIFTWIN); step() end
+    mouse(px(1100), py(60) - y0 - 22, 0); step(8)
+end
+local n_start = #ccs_on(1)
+draw95(25)
+check(S95.sess and S95.sess.pos == 1 and S95.in_edit and S95.edit_changed, "(95) a stroke starts the session (edit mode) and waits")
+local n_stroke = #ccs_on(1)
+check(n_stroke > 0, "(95) the stroke is in the take")
+cmd95("flat_box")
+local n_clear = #ccs_on(1)
+check(S95.sess and #S95.sess.hist == 3 and S95.sess.pos == 3 and n_clear < n_stroke, "(95) Clear curve: the stroke became a step, Clear curve is the next one (" .. tostring(S95.sess and #S95.sess.hist) .. ")")
+cmd95("undo_box")
+check(S95.sess.pos == 2 and #ccs_on(1) == n_stroke, "(95) Undo: one step back, the stroke is there again")
+cmd95("undo_box")
+check(S95.sess.pos == 1 and #ccs_on(1) == n_start and S95.in_edit and not S95.edit_changed, "(95) Undo again: the start; still in edit mode, nothing changed")
+cmd95("redo_hist")
+check(S95.sess.pos == 2 and #ccs_on(1) == n_stroke, "(95) Redo: forward one step")
+cmd95("hist_3")
+check(S95.sess.pos == 3 and #ccs_on(1) == n_clear, "(95) a jump to step 3")
+cmd95("hist_2")
+check(S95.sess.pos == 2 and #ccs_on(1) == n_stroke, "(95) a jump back to step 2")
+MPECREATOR_TEST.import({ entry = { kind = "curve", name = "x", points = { { t = 0, v = 0.5 }, { t = 0.5, v = 1 }, { t = 1, v = 0.5 } } } }); step(8)
+check(MPECREATOR_TEST.pstroke() ~= nil and #S95.sess.hist == 3, "(95) a new action after going back: the import waits; the steps ahead stay until it is kept (" .. #S95.sess.hist .. ")")
+cmd95("undo_box")
+check(S95.sess.pos == 2 and MPECREATOR_TEST.pstroke() == nil and #S95.sess.hist == 3, "(95) the waiting import became step 3 and Undo goes back to step 2 (pos " .. S95.sess.pos .. ", len " .. #S95.sess.hist .. ")")
+cmd95("redo_hist")
+check(S95.sess.pos == 3, "(95) Redo brings the import back")
+cmd95("apply_box")
+local b95 = MPECREATOR_TEST.box()
+check(not S95.sess and not S95.in_edit and b95 and b95.b.locked, "(95) Apply: one click ends the session; the box is fixed (solid)")
+S95.test_handles = false
+mouse(px(540), py(60) - 2, SHIFTWIN); step(); mouse(px(540), py(60) - 2, 0); step(6)
+S95.test_handles = true
+check(not S95.sess and not S95.in_edit and MPECREATOR_TEST.pstroke() == nil and not (MPECREATOR_TEST.status() or ""):find("outside the box"), "(95) a plain click on a note is no stroke: no message, no session (" .. tostring(MPECREATOR_TEST.status()) .. ")")
+-- Cancel goes back to the very start of the edit
+local before = #ccs_on(1)
+draw95(30)
+cmd95("flat_box")
+check(S95.sess and #S95.sess.hist >= 3, "(95) a second session: stroke and Clear curve")
+cmd95("cancel_box")
+check(not S95.sess and #ccs_on(1) == before, "(95) Cancel: the take is as it was when the edit started (" .. #ccs_on(1) .. " vs " .. before .. ")")
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (96) a note on the manager channel (1) will be written on a free member channel, so its box is not squeezed between the notes that sit on channel 1
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(false)
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 0, pitch = 60, sel = true }, { s = 1450, e = 1900, ch = 0, pitch = 64, sel = false }, { s = 100, e = 470, ch = 0, pitch = 62, sel = false } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+local b96 = MPECREATOR_TEST.box()
+MPECREATOR_TEST.S().test_handles = false
+mouse(px(1000), py(60) - 20, SHIFTWIN); step()
+for i = 1, 12 do mouse(px(1000 + i * 60), py(60) - 20 - i * 2, SHIFTWIN); step() end
+mouse(px(1720), py(60) - 44, 0); step(8)
+local last96 = 0
+for ch = 0, 15 do for _, c in ipairs(ccs_on(ch)) do if c.ppq > last96 then last96 = c.ppq end end end
+check(last96 > 1500, "(96) a stroke on a note on channel 1 may reach past the next note that sits on channel 1: the note moves to a free channel (last bend at " .. last96 .. ")")
+MPECREATOR_TEST.S().test_handles = true
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+end
+
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

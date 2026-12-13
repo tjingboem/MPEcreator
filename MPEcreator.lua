@@ -336,8 +336,9 @@ end
 -- how far back before the note start a curve (a lead-in) may reach: just after the end of the previous note on the same channel
 local function lead_floor(note)
     local lower = 0
+    local ch = note.ch
     for _, n in ipairs(cache.notes) do
-        if n.ch == note.ch and n.e <= note.s and n.e + 1 > lower then lower = n.e + 1 end
+        if n.ch == ch and n.e <= note.s and n.e + 1 > lower then lower = n.e + 1 end
     end
     -- The tick before a note belongs to that note (its own reset tick, also when the previous note on the channel ends exactly at its start: that
     -- note's own curve stops two ticks before), so the curve may always start one tick before the note.
@@ -435,6 +436,10 @@ local function choose_channel(take, note)
     if note.ch >= 1 and not busy[note.ch] then return note.ch end
     for ch in pairs(cache.chan_used) do used[ch] = true end
     for ch = 1, 15 do if not used[ch] then return ch end end
+    local over, list = 0, {}
+    for i, n in ipairs(cache.notes) do if i - 1 ~= note.idx and n.ch == note.ch and overlaps(note.s, note.e, n.s, n.e) then over = over + 1 end end
+    for ch = 0, 15 do if used[ch] then list[#list + 1] = tostring(ch + 1) end end
+    S.refuse_why = string.format("this note is on channel %d (%d note(s) overlap it on that channel); channels in use: %s", note.ch + 1, over, table.concat(list, ","))
     return nil
 end
 
@@ -931,7 +936,8 @@ local conn = nil          -- step 8: a connection from the red end point waits f
 -- how far a curve of this note may reach: two ticks before the next note on its channel
 local function chan_limit(note)
     local lim = math.huge
-    for _, n in ipairs(cache.notes) do if n.ch == note.ch and n.s > note.e and n.s - 2 < lim then lim = n.s - 2 end end
+    local ch = note.ch
+    for _, n in ipairs(cache.notes) do if n.ch == ch and n.s > note.e and n.s - 2 < lim then lim = n.s - 2 end end
     return lim
 end
 local function sel_note(take)          -- the one selected note (nil when none or several)
@@ -1096,7 +1102,11 @@ local function side_knots(P, side)             -- scale of one side over the NEW
     return k
 end
 local take_snapshot, restore_snapshot          -- the take as it was before a waiting edit wrote into it (defined below)
+S.pend_changed = function(P)          -- has the edit that waits changed anything yet?
+    return (P.written or #P.dots > 0 or P.kt ~= 1 or P.kb ~= 1 or (P.dv or 0) ~= 0 or (P.dt or 0) ~= 0 or P.lo2 ~= P.b.lo or P.hi2 ~= P.b.hi) and true or false
+end
 local function new_pend(take, b)
+    S.sess_begin(take)
     return { take = take, key = bkey(take, b.note), b = b, hash = cache.hash, lo2 = b.lo, hi2 = b.hi, kt = 1, kb = 1, dv = 0, dt = 0, dots = {} }
 end
 -- the box's content, moved, warped and scaled. Neutral where the old box was and the new one is not. Returns the events and the range they replace.
@@ -1145,6 +1155,8 @@ local function box_events(b, lo2, hi2, ky)
     return pend_events({ b = b, lo2 = lo2, hi2 = hi2, kt = ky, kb = ky, dots = {} })
 end
 local pend = nil          -- the waiting edit of the box (see above), nil when none
+S.sess_begin = function() end          -- replaced below (the edit session)
+S.sess_snap = function(take) return take_snapshot and take_snapshot(take) end
 local active                -- (the handles of Points: set further down)
 local glide = nil          -- Glide mode, a glide that is being set: { note, B, sx, sv, gx, gv, tx, tv, maxx, snap, written, hash, key }
 local glide_draw = nil     -- what draw() shows for the Glide tool: the same table (waiting) or a fresh one
@@ -1168,7 +1180,7 @@ local function box_geom(mapper, b, P)
     return g
 end
 -- the buttons above the white box: Apply and Cancel while an edit waits, Flat always (pressed with the base gesture, like everything else)
-local BTN = { { "apply_box", "Apply", 52, true }, { "cancel_box", "Cancel", 56, true }, { "flat_box", "Clear curve", 80, false, false, true }, { "redo_raw", "Smooth", 60, false }, { "copy_box", "Copy", 44, false }, { "paste_box", "Paste", 50, false }, { "delete_box", "Delete", 52, false }, { "undo_box", "Undo", 46, false, false, true },
+local BTN = { { "edit_box", "Edit", 46, false }, { "apply_box", "Apply", 52, true }, { "cancel_box", "Cancel", 56, true }, { "flat_box", "Clear curve", 80, false, false, true }, { "redo_raw", "Smooth", 60, false }, { "copy_box", "Copy", 44, false }, { "paste_box", "Paste", 50, false }, { "delete_box", "Delete", 52, false }, { "undo_box", "Undo", 46, false, false, true }, { "redo_hist", "Redo", 46, false, false, false },
               { "gp_straight", "Straight", 66, false, true }, { "gp_ease_in", "Slow start", 78, false, true }, { "gp_ease_out", "Slow end", 70, false, true },
               { "gp_s_curve", "S-curve", 64, false, true }, { "gp_s_reverse", "Reverse S", 78, false, true } }          -- 5th field: the Glide curve presets (shown only in Glide mode)
 local function box_buttons(mapper, b, P, roll_w, waiting)
@@ -1177,7 +1189,14 @@ local function box_buttons(mapper, b, P, roll_w, waiting)
     for _, kn in ipairs(g.tk) do ytop = math.min(ytop, g.top(kn[1])) end
     local total, list = 0, {}
     for _, d in ipairs(BTN) do
-        if (S.tool ~= 6 and not d[5] and (P or waiting or not d[4] or (d[1] == "apply_box" and not b.locked))) or (S.tool == 6 and ((waiting and d[4]) or d[5] or d[6])) then list[#list + 1] = d; total = total + d[3] + 4 end          -- Glide mode: no box; Apply and Cancel while a glide waits, and the curve presets
+        local show
+        if S.tool == 6 then show = d[1] ~= "edit_box" and ((waiting and d[4]) or d[5] or d[6])          -- Connect notes: no box; Apply and Cancel while a glide waits, and the curve presets
+        elseif d[5] then show = false
+        elseif d[1] == "redo_hist" then show = (S.sess and S.sess.pos < #S.sess.hist) and true or false          -- only while there is a step to go forward to
+        elseif d[1] == "edit_box" or d[1] == "apply_box" then show = true          -- the two buttons of edit mode are always there
+        elseif d[4] then show = S.edit_changed or waiting or false          -- Cancel: only when there is something to take back
+        else show = true end
+        if show then list[#list + 1] = d; total = total + d[3] + 4 end
     end
     local x = 6                        -- fixed in the top left corner: it does not move with zoom or scrolling
     local y = 4                      -- a row at the top edge of the roll
@@ -1277,11 +1296,20 @@ local function apply_pend(take, keep_open)          -- keep_open: a canvas witho
         S.status = "box resized (it has no curve yet)"
         return
     end
+    local function put_box(t)          -- the edit is written: the box takes its new size; solid, unless the edit goes on (a stroke follows): then it stays dashed
+        if keep_open then t.locked = nil; boxes[P.key] = t else t.locked = true; setbox(P.key, t) end
+    end
     if P.written then
-        setbox(P.key, { lo = math.max(P.b.floor or P.b.note.s, P.lo2 + (P.dt or 0)), hi = P.hi2 + (P.dt or 0), locked = true })
+        put_box({ lo = math.max(P.b.floor or P.b.note.s, P.lo2 + (P.dt or 0)), hi = P.hi2 + (P.dt or 0) })
         written = nil
         S.status = "box applied"
         if relink_hook then relink_hook(take, P.b.note) end
+        return
+    end
+    if #P.dots == 0 and P.kt == 1 and P.kb == 1 and (P.dv or 0) == 0 and (P.dt or 0) == 0 and P.lo2 == P.b.lo and P.hi2 == P.b.hi then
+        local c = boxes[P.key]          -- edit mode without any change: nothing is written, the box is only fixed (or kept open) as it is
+        put_box({ lo = P.b.lo, hi = P.b.hi, At = c and c.At, Ab = c and c.Ab })
+        S.status = keep_open and "edit mode" or "box applied"
         return
     end
     local n = find_note(take, P.b.note)
@@ -1289,7 +1317,7 @@ local function apply_pend(take, keep_open)          -- keep_open: a canvas witho
     local out = n and limited(take, n, evs, { rlo, rhi }, true)
     local ch = out and write_curve(take, n, out, "warp box", false)
     if ch then
-        setbox(P.key, { lo = math.max(P.b.floor or P.b.note.s, P.lo2 + (P.dt or 0)), hi = P.hi2 + (P.dt or 0), locked = true })
+        put_box({ lo = math.max(P.b.floor or P.b.note.s, P.lo2 + (P.dt or 0)), hi = P.hi2 + (P.dt or 0) })
         written = nil
         S.status = "box applied"
         if relink_hook then relink_hook(take, P.b.note) end
@@ -1304,10 +1332,10 @@ local function box_hit(mapper, b, x, y)
         for i, d in ipairs(pend.dots) do
             local dx = g.px(d.t2)
             local dy = d.side == "t" and g.top(d.t2) - 14 or g.bot(d.t2) + 14
-            if (x - dx) ^ 2 + (y - dy) ^ 2 <= 169 then return { kind = "dot", i = i } end
+            if (x - dx) ^ 2 + (y - dy) ^ 2 <= 324 then return { kind = "dot", i = i } end          -- grab radius 18
         end
     end
-    if not b.flat and (x - g.px(0.5)) ^ 2 + (y - g.cm) ^ 2 <= 225 then return { kind = "move" } end     -- the round handle in the middle shifts the content
+    if not b.flat and (x - g.px(0.5)) ^ 2 + (y - g.cm) ^ 2 <= 484 then return { kind = "move" } end          -- grab radius 22     -- the round handle in the middle shifts the content
     local tol = 8
     local in_x = x >= g.x1 - tol and x <= g.x2 + tol
     local u2 = (x - g.x1) / math.max(1, g.x2 - g.x1)
@@ -1317,12 +1345,13 @@ local function box_hit(mapper, b, x, y)
     local in_y = y >= math.min(hi_y, ytop or hi_y) - tol and y <= math.max(lo_y, ybot or lo_y) + tol
     -- the left and right edges are NOT grabbable along their line (a stroke must be able to start at the note start): only their square handles,
     -- which sit 14 px outside the box
-    local ex = ((x - (g.x1 - 14)) ^ 2 + (y - g.cm) ^ 2 <= 169 and "l") or ((x - (g.x2 + 14)) ^ 2 + (y - g.cm) ^ 2 <= 169 and "r") or nil
+    -- (the grab area is an ellipse: 13 px across the edge, so that the start of the note stays free, and 26 px along it)
+    local ex = (((x - (g.x1 - 14)) / 13) ^ 2 + ((y - g.cm) / 26) ^ 2 <= 1 and "l") or (((x - (g.x2 + 14)) / 13) ^ 2 + ((y - g.cm) / 26) ^ 2 <= 1 and "r") or nil
     -- the top and bottom handles also sit 14 px outside the box (above the top line, below the bottom line), in the middle of the box
     local hx = g.px(0.5)
     local ey, on_handle
-    if (x - hx) ^ 2 + (y - (g.top(0.5) - 14)) ^ 2 <= 169 then ey, on_handle = "t", true
-    elseif (x - hx) ^ 2 + (y - (g.bot(0.5) + 14)) ^ 2 <= 169 then ey, on_handle = "b", true
+    if ((x - hx) / 26) ^ 2 + ((y - (g.top(0.5) - 14)) / 13) ^ 2 <= 1 then ey, on_handle = "t", true
+    elseif ((x - hx) / 26) ^ 2 + ((y - (g.bot(0.5) + 14)) / 13) ^ 2 <= 1 then ey, on_handle = "b", true
     elseif not b.flat then          -- the line itself adds a dot; a box without a curve has no dots: its lines are free for drawing
         ey = (ytop and math.abs(y - ytop) <= tol and "t") or (ybot and math.abs(y - ybot) <= tol and "b") or nil
     end
@@ -1491,7 +1520,7 @@ local function redo_raw(take)
     end
     local events = raw_events(raw, n)
     local ch = write_curve(take, n, events, "redo from the raw stroke", true)
-    if not ch then S.status = "refused: no free member channel (2-16) left in this take"; return end
+    if not ch then S.status = "refused: no free member channel (2-16) left in this take; " .. (S.refuse_why or ""); return end
     written = nil
     local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
     pers_set(take, "raw", note_key(take, n), { hash = hashstr(C.serialize(note_bends(take, moved, ch))), raw = raw })
@@ -1577,7 +1606,7 @@ local function pstroke_trial(take)
     local n, out, lead, raw = pstroke_result(take)
     if not n or not out then S.status = S.lim_note or "nothing to write"; return false end
     local ch = write_curve(take, n, out, "pitch curve (stroke waiting)", lead)
-    if not ch then S.status = "refused: no free member channel (2-16) left in this take"; return false end
+    if not ch then S.status = "refused: no free member channel (2-16) left in this take; " .. (S.refuse_why or ""); return false end
     local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
     if lead then
         pers_set(take, "raw", note_key(take, n), { hash = hashstr(C.serialize(note_bends(take, moved, ch))), raw = raw })
@@ -1689,7 +1718,8 @@ local function endpt_release(take, st, sk)
     local b = sk.box
     local n = find_note(take, b.note)
     if not n then S.status = "end point: the note is gone (the selection changed?), nothing written"; return end
-    if pend then S.status = "a box edit waits: Apply or Cancel it first"; return end
+    S.sess_begin(take)
+    S.sess_flush(take)          -- what waits becomes a step of the edit; this one is the next
     local cur = sel_note(take)
     if not (cur and cur.s == n.s and cur.pitch == n.pitch) then S.status = "end point: another note got selected while dragging, nothing written"; return end
     refresh_cache(take)
@@ -1711,7 +1741,7 @@ local function endpt_release(take, st, sk)
     pts = stroke_clean(pts)
     if #pts < 2 then S.status = "end point: too few points left, nothing written"; return end
     if pstroke and pstroke.key == key then pstroke.pts = pts; pstroke.exact = true          -- Cancel still goes back to before the first stroke
-    else pstroke = { take = take, key = key, hash = cache.hash, note = n, pts = pts, snap = take_snapshot(take), exact = true } end
+    else pstroke = { take = take, key = key, hash = cache.hash, note = n, pts = pts, snap = S.sess_snap(take), exact = true } end
     if pstroke_trial(take) then
         S.status = sk.snap_hit and "end point on the pitch of a note: Apply to finish, Cancel to take it back" or "end point moved: Apply to finish, Cancel to take it back"
     else pstroke = nil end
@@ -1722,7 +1752,8 @@ end
 local function connect_notes(take, st, cb, dest)
     local n = find_note(take, cb.note)
     if not n then S.status = "connect: the note is gone"; return end
-    if pend then S.status = "a box edit waits: Apply or Cancel it first"; return end
+    S.sess_begin(take)
+    S.sess_flush(take)          -- what waits becomes a step of the edit; this one is the next
     refresh_cache(take)
     local tx = math.floor(math.min(dest.s, chan_limit(n)))
     if tx <= cb.lo + 8 then S.status = "connect: that note starts before the curve ends"; return end
@@ -1777,8 +1808,8 @@ local function do_import(take, b, taken)
     local e = taken.entry
     if ReaCatRx and taken.id then e = ReaCatRx.Cat.get(taken.id) or e end
     if not e or e.kind ~= "curve" or not e.points or #e.points < 2 then S.status = "that entry has no curve"; return end
-    if pend then S.status = "a box edit waits: Apply or Cancel it first"; return end
-    if pstroke then cancel_stroke(take) end
+    S.sess_begin(take)
+    S.sess_flush(take)          -- what waits becomes a step of the edit; the import is the next one
     local samples = C.curve_samples(e.points, 12)
     local m = 0
     for _, p in ipairs(samples) do m = math.max(m, math.abs(p.v - 0.5)) end
@@ -1790,7 +1821,7 @@ local function do_import(take, b, taken)
     end
     pts = stroke_clean(pts)
     refresh_cache(take)
-    pstroke = { take = take, key = bkey(take, b.note), hash = cache.hash, note = b.note, pts = pts, snap = take_snapshot(take), exact = true }
+    pstroke = { take = take, key = bkey(take, b.note), hash = cache.hash, note = b.note, pts = pts, snap = S.sess_snap(take), exact = true }
     if pstroke_trial(take) then
         S.status = string.format("imported \"%s\" (%d points) into the box: Apply to finish, Cancel to take it back", e.name or "curve", #pts)
     else pstroke = nil end
@@ -1931,6 +1962,143 @@ end
 -- beyond the note end becomes its release tail) and gives each note a box of that size. Written at once, waiting for Apply (Cancel puts the take back).
 local clip = nil          -- { w, ev = { { d, v, sq } } }
 local paste = nil         -- the paste that waits: { take, snap, hash, keys }
+-- ---------- the edit session ----------
+-- Edit mode is a session on one take. The first editing action (or the Edit button) starts it with a snapshot of the take and its boxes. Every
+-- action that is finished (a run of strokes, an import, a paste, Clear curve, a box edit) adds one entry to the history. Undo, Redo and a click on
+-- an entry put the take and the boxes back to that entry. Apply ends the session and fixes the boxes (solid); Cancel goes back to the first entry.
+do
+local HIST_MAX = 50
+local function boxes_copy(src)
+    local c = {}
+    for k, v in pairs(src) do local t = {}; for a, b in pairs(v) do t[a] = b end; c[k] = t end
+    return c
+end
+local function boxes_sig(b)
+    local keys = {}
+    for k in pairs(b) do keys[#keys + 1] = k end
+    table.sort(keys)
+    local out = {}
+    for _, k in ipairs(keys) do
+        local v, f = b[k], {}
+        for a in pairs(v) do f[#f + 1] = a end
+        table.sort(f)
+        for _, a in ipairs(f) do out[#out + 1] = k .. "." .. a .. "=" .. tostring(v[a]) end
+    end
+    return table.concat(out, ";")
+end
+local function sess_entry(take, name, snap)
+    snap = snap or take_snapshot(take)
+    if not snap then return nil end
+    return { name = name, snap = snap, boxes = boxes_copy(boxes) }
+end
+S.sess_begin = function(take)          -- returns the snapshot when the session was started just now
+    if S.sess and S.sess.take == take then return nil end
+    local e = sess_entry(take, "start")
+    if not e then return nil end
+    S.sess = { take = take, hist = { e }, pos = 1, touched = {} }
+    return e.snap
+end
+S.sess_snap = function(take) return S.sess_begin(take) or take_snapshot(take) end
+local function sess_touch(note) if S.sess and note then S.sess.touched[#S.sess.touched + 1] = { s = note.s, pitch = note.pitch, e = note.e, ch = note.ch, idx = note.idx } end end
+S.sess_push = function(take, name)          -- the take as it is now becomes the newest entry (what lay ahead of the pointer is dropped)
+    local s = S.sess
+    if not s then return end
+    for i = #s.hist, s.pos + 1, -1 do s.hist[i] = nil end
+    local e = sess_entry(take, name)
+    if not e then return end
+    local last = s.hist[#s.hist]
+    if last and last.snap.evs == e.snap.evs and last.snap.mem == e.snap.mem and boxes_sig(last.boxes) == boxes_sig(e.boxes) then return end          -- nothing changed: no entry
+    s.hist[#s.hist + 1] = e
+    if #s.hist > HIST_MAX then
+        table.remove(s.hist, 2)          -- the oldest steps go, the start stays (Cancel needs it)
+    end
+    s.pos = #s.hist
+end
+S.sess_flush = function(take)          -- whatever waits (a stroke, a paste, a box edit) becomes an entry of the history
+    if not S.sess then return end
+    local name
+    if pend then
+        if S.pend_changed(pend) then
+            sess_touch(pend.b.note)
+            apply_pend(take, true)
+            name = "box edit"
+        else drop_pend(take) end
+    end
+    if pstroke then
+        if not pstroke.written and not pstroke_trial(take) then pstroke = nil
+        else
+            local n = find_note(take, pstroke.note)
+            if n and pstroke.link then pers_set(take, "link", n.s .. ":" .. n.pitch, pstroke.link) end
+            sess_touch(n or pstroke.note)
+            name = pstroke.label or "stroke"
+            pstroke = nil
+        end
+    end
+    if paste then
+        for _, nn in ipairs(paste.notes or {}) do sess_touch(nn) end
+        paste = nil
+        name = "paste"
+    end
+    written = nil
+    if name then S.sess_push(take, name) end
+end
+local function sess_restore(take, e)
+    pend, pstroke, paste, active, written = nil, nil, nil, nil, nil
+    restore_snapshot(take, e.snap)
+    boxes = boxes_copy(e.boxes)
+    isel = nil
+    box_memo = { key = nil, box = nil }
+    S.raw_key = nil
+end
+S.sess_goto = function(take, i)
+    local s = S.sess
+    if not s then return end
+    S.sess_flush(take)
+    i = math.max(1, math.min(#s.hist, i))
+    s.pos = i
+    sess_restore(take, s.hist[i])
+    S.status = string.format("history: step %d of %d (%s)", i, #s.hist, s.hist[i].name)
+end
+S.sess_undo = function(take)
+    local s = S.sess
+    if not s then return end
+    S.sess_flush(take)
+    if s.pos <= 1 then S.status = "nothing to undo in this edit"; return end
+    S.sess_goto(take, s.pos - 1)
+end
+S.sess_redo = function(take)
+    local s = S.sess
+    if not s then return end
+    if s.pos >= #s.hist then S.status = "nothing to redo"; return end
+    S.sess_goto(take, s.pos + 1)
+end
+S.sess_cancel = function(take)
+    local s = S.sess
+    if not s then return end
+    sess_restore(take, s.hist[1])
+    S.sess = nil
+    S.status = "cancelled: the take is as it was when the edit started"
+end
+S.sess_apply = function(take)
+    local s = S.sess
+    if not s then return end
+    if pend and S.pend_changed(pend) then          -- a box edit that waits is applied for good (the box is fixed, a connection goes back onto its note)
+        sess_touch(pend.b.note)
+        apply_pend(take)
+        S.sess_push(take, "box edit")
+    end
+    S.sess_flush(take)
+    refresh_cache(take)
+    for _, nt in ipairs(s.touched) do
+        local n = find_note(take, nt)
+        if n then fix_box(take, n) end
+    end
+    local steps = #s.hist - 1
+    S.sess = nil
+    written = nil
+    S.status = steps > 0 and string.format("applied: %d step(s), the lines are final, the boxes fit them", steps) or "applied"
+end
+end
 local function copy_box(take, cb)
     if not cb then S.status = "Copy: select exactly one note"; return end
     refresh_cache(take)
@@ -1945,10 +2113,12 @@ local function copy_box(take, cb)
 end
 local function paste_box(take)
     if not clip then S.status = "Paste: nothing copied yet (Copy with one note selected)"; return end
-    if pend or pstroke or glide or paste or (active and active.reduced) then S.status = "Paste: something waits for Apply or Cancel; finish it first"; return end
+    S.sess_begin(take)
+    S.sess_flush(take)          -- what waits becomes a step of the edit; the paste is the next one
+    if glide or (active and active.reduced) then S.status = "Paste: something waits for Apply or Cancel; finish it first"; return end
     local notes = glide_notes(take)
     if #notes == 0 then S.status = "Paste: select the note(s) to paste into"; return end
-    local snap = take_snapshot(take)
+    local snap = S.sess_snap(take)
     local keys, done = {}, 0
     for _, nn in ipairs(notes) do
         local n = find_note(take, nn)
@@ -1971,7 +2141,7 @@ local function paste_box(take)
     if done == 0 then S.status = "Paste: " .. (S.lim_note or "nothing could be written"); return end
     refresh_cache(take)
     local _, h = reaper.MIDI_GetHash(take, false, "")
-    paste = { take = take, snap = snap, hash = h, keys = keys }
+    paste = { take = take, snap = snap, hash = h, keys = keys, notes = notes }
     written = nil
     S.status = string.format("Paste: the box was put on %d notes, still waiting: Apply to finish, Cancel to take it back", done)
 end
@@ -2413,7 +2583,7 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
         end
         local function seg(x1, y1, x2, y2) reaper.JS_LICE_Line(ov.bm, math.floor(x1), math.floor(y1), math.floor(x2), math.floor(y2), col, a_, "COPY", false) end
         -- the border: dashed while the box can still change by itself (it follows and widens with the curve), solid when it is locked
-        local locked = bv.b.locked and not bv.b.inner and not bv.P and not bv.dragging
+        local locked = not bv.b.inner and not bv.P and not bv.waiting and not bv.dragging          -- dashed = edit mode (Edit pressed, or something waits), solid = not
         local function bseg(x1, y1, x2, y2)
             if locked then return seg(x1, y1, x2, y2) end
             local dx, dy = x2 - x1, y2 - y1
@@ -2441,7 +2611,7 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
         bseg(g.x1, g.top(0), g.x1, g.bot(0))
         bseg(g.x2, g.top(1), g.x2, g.bot(1))
         if bv.b.flat then          -- a canvas without a curve: the flat line on the pitch of the note, green while the box can still change, yellow once it is solid
-            local waits = bv.P or bv.dragging or not bv.b.locked
+            local waits = bv.P or bv.dragging or bv.waiting
             thick(ov.bm, g.x1, g.cm, g.x2, g.cm, waits and 0xFF40FF70 or 0xFFFFD040)
         end
         local function square(x, y, fill)
@@ -2449,15 +2619,18 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             reaper.JS_LICE_FillRect(ov.bm, x - 6, y - 6, 13, 13, 0xFF000000, 1, "COPY")
             reaper.JS_LICE_FillRect(ov.bm, x - 5, y - 5, 11, 11, fill, 1, "COPY")
         end
-        seg(g.x1 - 8, g.cm, g.x1, g.cm); seg(g.x2, g.cm, g.x2 + 8, g.cm)
-        local hcol = 0xFFE0A800          -- the four box handles have the yellow of the written line
-        square(g.x1 - 14, g.cm, hcol); square(g.x2 + 14, g.cm, hcol)
-        seg(g.px(0.5), g.top(0.5), g.px(0.5), g.top(0.5) - 8); seg(g.px(0.5), g.bot(0.5), g.px(0.5), g.bot(0.5) + 8)
-        square(g.px(0.5), g.top(0.5) - 14, hcol); square(g.px(0.5), g.bot(0.5) + 14, hcol)
-        if not bv.b.flat and reaper.JS_LICE_FillCircle then          -- the round shift handle in the middle
+        local editing = bv.P or bv.dragging or bv.waiting          -- edit mode: the handles show; a solid box shows its edge handles only while Ctrl is held (they move only the box)
+        if editing or S.bypass then
+            seg(g.x1 - 8, g.cm, g.x1, g.cm); seg(g.x2, g.cm, g.x2 + 8, g.cm)
+            local hcol = 0xFFE0A800          -- the four box handles have the yellow of the written line
+            square(g.x1 - 14, g.cm, hcol); square(g.x2 + 14, g.cm, hcol)
+            seg(g.px(0.5), g.top(0.5), g.px(0.5), g.top(0.5) - 8); seg(g.px(0.5), g.bot(0.5), g.px(0.5), g.bot(0.5) + 8)
+            square(g.px(0.5), g.top(0.5) - 14, hcol); square(g.px(0.5), g.bot(0.5) + 14, hcol)
+        end
+        if editing and not bv.b.flat and reaper.JS_LICE_FillCircle then          -- the round shift handle in the middle
             local hx, hy = math.floor(g.px(0.5)), math.floor(g.cm)
             -- small until the pointer is on it (like the red end point), then its full size; full size also while it is dragged
-            local big = bv.round_drag or bv.P or (mouse_roll and (mouse_roll.x - hx) ^ 2 + (mouse_roll.y - hy) ^ 2 <= 15 * 15)
+            local big = bv.round_drag or bv.P or (mouse_roll and (mouse_roll.x - hx) ^ 2 + (mouse_roll.y - hy) ^ 2 <= 22 * 22)
             local r1, r2, r3 = 8, 7, 3
             if not big then r1, r2, r3 = 4, 3, 1.5 end
             reaper.JS_LICE_FillCircle(ov.bm, hx, hy, r1, 0xFF000000, 1, "COPY", true)
@@ -2561,13 +2734,18 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
         end
     end
     if box_view then
+        S.last_buttons = {}
         for _, bt in ipairs(box_buttons(mapper, box_view.b, box_view.P, st.w, box_view.waiting)) do
+            S.last_buttons[bt.label] = bt.x + bt.w / 2          -- (the tests click the buttons where they are)
             reaper.JS_LICE_FillRect(ov.bm, bt.x, bt.y, bt.w, bt.h, 0xFFFFFFFF, 1, "COPY")
-            local apply_col = 0xFF2E7D32
-            if box_view.waiting or box_view.P then          -- something waits for Apply: the button flashes (about twice a second)
-                apply_col = (math.floor(reaper.time_precise() / 0.3) % 2 == 0) and 0xFF4CD964 or 0xFF2E7D32
-            end
-            reaper.JS_LICE_FillRect(ov.bm, bt.x + 1, bt.y + 1, bt.w - 2, bt.h - 2, bt.cmd == "apply_box" and apply_col or bt.cmd == "cancel_box" and 0xFF8E2B2B or 0xFF333333, 1, "COPY")
+            local blink = (math.floor(reaper.time_precise() / 0.3) % 2 == 0) and 0xFF4CD964 or 0xFF2E7D32
+            local fill = 0xFF333333
+            if S.tool ~= 6 then
+                if bt.cmd == "edit_box" then fill = S.in_edit and (S.edit_changed and 0xFF2E7D32 or blink) or 0xFF333333          -- Edit blinks while you are in edit mode and nothing has changed yet
+                elseif bt.cmd == "apply_box" then fill = S.edit_changed and blink or (S.in_edit and 0xFF2E7D32 or 0xFF1F1F1F) end          -- Apply blinks once something has changed; dim before edit mode
+            elseif bt.cmd == "apply_box" then fill = blink end
+            if bt.cmd == "cancel_box" then fill = 0xFF8E2B2B end
+            reaper.JS_LICE_FillRect(ov.bm, bt.x + 1, bt.y + 1, bt.w - 2, bt.h - 2, fill, 1, "COPY")
             if btn_font then pcall(reaper.JS_LICE_DrawText, ov.bm, btn_font, bt.label, #bt.label, bt.x + 6, bt.y + 3, bt.x + bt.w, bt.y + bt.h) end
         end
     end
@@ -2659,7 +2837,7 @@ local function commit_ctl(take)
     else events = limited(take, n, ctl_events(n, active.ctl), { active.lo, active.hi }, true) end
     if not events then S.status = S.lim_note or "nothing to change here"; return end
     local ch = write_curve(take, n, events, "smooth curve")
-    if not ch then S.status = "refused: no free member channel (2-16) left in this take"; return end
+    if not ch then S.status = "refused: no free member channel (2-16) left in this take; " .. (S.refuse_why or ""); return end
     written = { note = n, events = written_events(take, n, ch, events[1] and events[1].ppq), t = reaper.time_precise(), hash = cache.hash }
     local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
     pers_set(take, "ctl", ctl_key(take, n, active.lo, active.hi), { ctl = C.copy_ctl(active.ctl), hash = hashstr(C.serialize(note_bends(take, moved, ch))) })
@@ -2939,6 +3117,12 @@ local function frame()
         local gn = glide_notes(st.take)
         cur_box = gn[1] and box_for(st.take, gn[1]) or nil
     end
+    if S.reedit then          -- a selection was made or moved in edit mode: edit mode goes on, now on the selection
+        if cur_box and S.tool ~= 6 then
+            S.reedit = nil
+            if not pend then pend = new_pend(st.take, cur_box) end
+        elseif reaper.time_precise() > (S.reedit_until or 0) then S.reedit = nil end          -- (still no note: wait a moment for the new selection)
+    end
     if S.tool == 4 and S.enabled and cur_box and not stroke and not cur_box.flat then
         local same_note = active and active.take == st.take and active.note.s == cur_box.note.s and active.note.pitch == cur_box.note.pitch
         local same_range = same_note and active.lo == cur_box.lo and active.hi == cur_box.hi
@@ -2963,9 +3147,22 @@ local function frame()
             if S.raw_key ~= key then S.raw_key = key; S.raw_state = raw_for(st.take, sn) and "raw stroke kept" or "no raw stroke kept" end
         else S.raw_key = nil; S.raw_state = "" end
     end
+    -- another note is selected while an edit with changes waits (in edit mode): that edit is applied, and edit mode goes on with the new note
+    if pend and cur_box and (not stroke or stroke.kind == "none") and pend.key ~= bkey(st.take, cur_box.note) and pend.hash == cache.hash and S.pend_changed(pend) then
+        S.sess_flush(st.take)
+        S.reedit = true; S.reedit_until = reaper.time_precise() + 1.5
+        S.status = "the step was kept; edit mode goes on with the newly selected note"
+    end
+    if pstroke and cur_box and (not stroke or stroke.kind == "none") and pstroke.key ~= bkey(st.take, cur_box.note) and pstroke.hash == cache.hash then
+        S.sess_flush(st.take)
+        S.reedit = true; S.reedit_until = reaper.time_precise() + 1.5
+        S.status = "the step was kept; edit mode goes on with the newly selected note"
+    end
     if pend and (not cur_box or pend.key ~= bkey(st.take, cur_box.note) or (pend.hash ~= cache.hash and not stroke)) then
+        local carry = (not cur_box or pend.key ~= bkey(st.take, cur_box.note)) and not S.pend_changed(pend)          -- (no note for a moment: REAPER may deselect before it selects)
         pend = nil
-        S.status = "box edit dropped (the note or its MIDI changed)"
+        if carry then S.reedit = true; S.reedit_until = reaper.time_precise() + 1.5; S.status = "edit mode goes on with the newly selected note"          -- (nothing had changed: Edit, Copy, select another note, Paste)
+        else S.status = "box edit dropped (the note or its MIDI changed)" end
     end
     if pend and cur_box and pend.b then cur_box = pend.b end          -- while an edit waits, the box is the one the edit started from
     if pstroke and (not cur_box or pstroke.key ~= bkey(st.take, cur_box.note) or (pstroke.hash ~= cache.hash and not stroke)) then
@@ -3104,10 +3301,16 @@ local function frame()
         glide_draw = glide and glide.items or nil
     end
     if pstroke and not stroke and not pstroke.exact and pstroke.amt ~= S.smooth_amt then pstroke_trial(st.take) end        -- the Smoothing slider moved
+    -- edit mode (his model, 13 Dec 2026): the box and its line are in ONE mode. Edit (button) starts it, a stroke waiting, a paste, thinned points
+    -- or a box edit are in it too. `changed` = something is different from the written line: then Apply blinks; before that the Edit button blinks.
+    if S.sess and S.sess.take ~= st.take then S.sess = nil end          -- another take: the session is over (nothing is lost, it was written all along)
+    S.edit_changed = (pstroke ~= nil or paste ~= nil or (active and active.reduced and S.tool == 4) or (glide and glide.written) or (pend ~= nil and S.pend_changed(pend)) or (S.sess ~= nil and S.sess.pos > 1)) and true or false
+    S.in_edit = S.edit_changed or pend ~= nil or S.sess ~= nil
     local btn = cur_box and gesture and not stroke and inside and not S.bypass and button_at(mapper, cur_box, pend, st.w, rx, ry, pstroke ~= nil or paste ~= nil or (active and active.reduced and S.tool == 4) or (glide and glide.written) or false) or nil
     local lbtn = gesture and not stroke and inside and not S.bypass and lane_button_at(st.w, rx, ry) or nil
     local btn_cmd = nil
     if btn and not btn_was then btn_cmd = btn.cmd end
+    if btn_cmd == "apply_box" and S.tool ~= 6 and not S.in_edit then btn_cmd = nil end          -- Apply is dim until you are in edit mode
     if lbtn and not lbtn_was then lane_req = lbtn end
     lbtn_was = lbtn ~= nil
     btn_was = btn ~= nil
@@ -3116,15 +3319,25 @@ local function frame()
     if cmd ~= "" then
         reaper.DeleteExtState("MPEcreator", "cmd", false)
         if cmd == "undo_box" and not stroke then
-            if paste or glide or pstroke or pend or (active and active.reduced) then cmd = "cancel_box"      -- something waits: Undo is Cancel
+            if S.sess and S.tool ~= 6 then cmd = "undo_hist"          -- in an edit: one step back
+            elseif paste or glide or pstroke or pend or (active and active.reduced) then cmd = "cancel_box"      -- something waits: Undo is Cancel
             else reaper.Main_OnCommand(40029, 0); S.status = "Undo (REAPER's own Undo)"; cmd = "" end
         end
         if cmd == "" then
         elseif cmd == "flat_box" then
             if stroke then
             elseif S.tool == 6 then clear_curve(st.take, nil)
-            elseif cur_box then drop_pend(st.take); if pstroke then cancel_stroke(st.take) end; cur_box = get_box(st.take); clear_curve(st.take, cur_box); active = nil
+            elseif cur_box then
+                S.sess_begin(st.take); S.sess_flush(st.take)
+                if pstroke then cancel_stroke(st.take) end
+                cur_box = get_box(st.take); clear_curve(st.take, cur_box); active = nil
+                S.sess_push(st.take, "Clear curve")
             else S.status = "Clear curve: select exactly one note" end
+        elseif cmd == "undo_hist" then S.sess_undo(st.take)
+        elseif cmd == "redo_hist" then S.sess_redo(st.take)
+        elseif cmd:sub(1, 5) == "hist_" then S.sess_goto(st.take, tonumber(cmd:sub(6)) or 1)
+        elseif cmd == "apply_box" and S.sess and S.tool ~= 6 and not stroke and not (active and active.reduced) then S.sess_apply(st.take)
+        elseif cmd == "cancel_box" and S.sess and S.tool ~= 6 and not stroke and not (active and active.reduced) then S.sess_cancel(st.take)
         elseif cmd == "apply_box" then
             if paste and not stroke then for _, k in ipairs(paste.keys) do if boxes[k] then boxes[k].locked = true end end; paste = nil; S.status = "paste applied"
             elseif glide and glide.written and not stroke then
@@ -3144,19 +3357,21 @@ local function frame()
                 boxes[key] = { lo = cur_box.lo, hi = cur_box.hi, At = cur_box.At, Ab = cur_box.Ab, locked = true }
                 box_memo = { key = nil, box = nil }
                 written = nil
-                S.status = erased and "box fixed: the curve outside it is erased (Undo brings it back)" or "box fixed: it keeps this size; drag a handle to change it again"
+                S.status = erased and "box fixed: the curve outside it is erased (Undo brings it back)" or "box fixed: it keeps this size; press Edit to change it again"
             else S.status = "Apply arrived, but nothing is waiting" end
+        elseif cmd == "edit_box" then
+            if S.tool == 6 or stroke or not cur_box then S.status = "Edit: select exactly one note (not in Connect notes)"
+            elseif S.edit_changed then S.status = "something has changed: Apply or Cancel"
+            elseif pend or S.sess then drop_pend(st.take); S.sess = nil; S.status = "edit mode off"          -- Edit again, before any change: leave edit mode
+            else
+                pend = new_pend(st.take, cur_box)          -- box and line in edit mode: dashed box, green line, until Apply
+                S.status = "edit mode: change the line or the box; Apply fixes it"
+            end
         elseif cmd == "delete_box" then
             if S.tool == 6 or stroke or not cur_box then S.status = "Delete: select exactly one note (not in Connect notes)"
             else
                 -- anything that waits is cancelled, the curve (inside a box of your own, else the whole note) is made flat and the box you made is forgotten
-                if paste then
-                    restore_snapshot(st.take, paste.snap)
-                    for _, k in ipairs(paste.keys) do boxes[k] = nil end
-                    paste = nil
-                end
-                if pstroke then cancel_stroke(st.take) end
-                drop_pend(st.take)
+                S.sess_begin(st.take); S.sess_flush(st.take)
                 if active and active.reduced then reduce_cancel() end
                 cur_box = get_box(st.take)
                 if cur_box then
@@ -3166,6 +3381,7 @@ local function frame()
                     boxes[key] = nil
                     cur_box = get_box(st.take)
                 end
+                S.sess_push(st.take, "Delete")
                 S.status = "Delete: the curve is flat and a box of your own is forgotten"
             end
         elseif cmd == "copy_box" then
@@ -3175,7 +3391,11 @@ local function frame()
         elseif cmd:sub(1, 3) == "gp_" then
             if S.tool == 6 and not stroke then glide_preset_req = cmd:sub(4) end
         elseif cmd == "redo_raw" or cmd == "smooth_box" then
-            if not stroke then redo_raw(st.take) end
+            if not stroke then
+                S.sess_begin(st.take); S.sess_flush(st.take)
+                redo_raw(st.take)
+                S.sess_push(st.take, "Smooth")
+            end
         elseif cmd == "cancel_box" then
             if paste then
                 restore_snapshot(st.take, paste.snap)
@@ -3192,12 +3412,13 @@ local function frame()
     end
     local bh = cur_box and S.tool ~= 6 and gesture and not stroke and inside and not btn and not lbtn and box_hit(mapper, cur_box, rx, ry) or nil          -- (no box in Glide mode)
     if S.bypass and bh and not (bh.kind == "edge" and not bh.line) then bh = nil end
+    if bh and not S.in_edit and not S.bypass and not S.test_handles then bh = nil end          -- a solid box is not in edit mode: its handles do nothing until Edit is pressed (Ctrl edge handles still move only the box)
     if pstroke and bh and (bh.kind == "move" or bh.line) then bh = nil end          -- while a stroke waits the box cannot be edited: the round handle and the lines are free for the next stroke (only the square handles refuse)          -- Ctrl: only the edge handles (they move the box alone)
 
     local eh = nil          -- the red end point on the right edge of the box (Freehand)
-    if cur_box and S.tool == 1 and S.enabled and gesture and not stroke and inside and not btn and not lbtn and not S.bypass and not pend then
+    if cur_box and S.tool == 1 and S.enabled and gesture and not stroke and inside and not btn and not lbtn and not S.bypass and (S.in_edit or S.test_handles) then
         local ex, ey, ev_ = endpt_xy(st.take, mapper, cur_box)
-        if (rx - ex) ^ 2 + (ry - ey) ^ 2 <= 100 then eh = { x = ex, y = ey, v = ev_ } end
+        if (rx - ex) ^ 2 + (ry - ey) ^ 2 <= (bh and 36 or 100) then eh = { x = ex, y = ey, v = ev_ } end          -- (where the dot and a box handle overlap, the handle wins unless the pointer is right on the dot)
     end
     local preview = nil
     if gesture and S.snap then refresh_cache(st.take) end        -- the corners of all notes, read once per change of the take
@@ -3261,7 +3482,7 @@ local function frame()
                 S.status = "dot added: drag it (up/down = amplitude, sideways = time)"
             else
                 pend = pend or new_pend(st.take, cur_box)          -- every box edit waits for Apply (or Cancel)
-                stroke = { tool = 5, kind = "edge", edge = bh, box = pend.b, note = nb, pts = {}, x0 = rx, y0 = ry, sym = alt, lo0 = pend.lo2, hi0 = pend.hi2 }
+                stroke = { tool = 5, kind = "edge", edge = bh, box = pend.b, note = nb, pts = {}, x0 = rx, y0 = ry, sym = alt, lo0 = pend.lo2, hi0 = pend.hi2, kt0 = pend.kt, kb0 = pend.kb }
                 S.status = string.format("box of note %d (pitch %d, channel %d): drag an edge", nb.idx, nb.pitch, cur_box.ch + 1)
             end
         end
@@ -3274,11 +3495,22 @@ local function frame()
         if not stroke then S.status = "no note under the cursor and none selected" end
     elseif gesture and not stroke and inside then
         local note = pick_note(st.take, mapper, rx, ry)
-        if note then
+        if note and cur_box and S.in_edit and not S.bypass and not S.test_handles and (note.s ~= cur_box.note.s or note.pitch ~= cur_box.note.pitch) then
+            -- a press on another note while in edit mode only selects it (REAPER does that); nothing is drawn, and edit mode goes on with that note
+            stroke = { tool = 5, kind = "none", note = note, pts = {}, x0 = rx, y0 = ry }
+            S.status = "selecting another note: edit mode goes on with it"
+        elseif note then
             local sx, sy = snap_point(mapper, rx, ry)
             stroke = { pts = { { x = sx, y = sy, alt = (state & 16) ~= 0 } }, note = note, st = st, tool = S.tool, x0 = rx, y0 = ry }
-            if S.bypass and cur_box and cur_box.note.s == note.s and cur_box.note.pitch == note.pitch then          -- step 7: a drag that starts inside a solid box selects a part of it
-                local o = (isel and isel.key == bkey(st.take, note) and isel.outer) or (cur_box.locked and boxes[bkey(st.take, note)]) or nil
+            if S.bypass and cur_box and cur_box.note.s == note.s and cur_box.note.pitch == note.pitch and not S.in_edit and not S.test_handles then
+                S.status = "press Edit first: the selection is made in edit mode"          -- (editing, and so its selection, belongs to edit mode only)
+                stroke = { tool = 5, kind = "none", note = note, pts = {}, x0 = rx, y0 = ry }
+            elseif S.bypass and cur_box and cur_box.note.s == note.s and cur_box.note.pitch == note.pitch and pend and S.pend_changed(pend) then
+                S.status = "Apply or Cancel the edit first, then make the selection"
+                stroke = { tool = 5, kind = "none", note = note, pts = {}, x0 = rx, y0 = ry }
+            elseif S.bypass and cur_box and cur_box.note.s == note.s and cur_box.note.pitch == note.pitch then          -- step 7: a drag that starts inside a solid box selects a part of it
+                if pend then drop_pend(st.take); stroke.reedit = true end          -- (nothing has changed yet: the edit starts again on the selection)
+                local o = (isel and isel.key == bkey(st.take, note) and isel.outer) or (boxes[bkey(st.take, note)] and boxes[bkey(st.take, note)].locked and boxes[bkey(st.take, note)]) or nil
                 local pp = mapper.ppq(rx)
                 if o and o.lo and pp >= o.lo and pp <= o.hi then stroke.inner = true; stroke.outer = { lo = o.lo, hi = o.hi, At = o.At, Ab = o.Ab, locked = o.locked } end
                 local cur = isel and isel.key == bkey(st.take, note) and boxes[isel.key] or nil          -- a press on an edge of the existing selection moves that edge only
@@ -3293,7 +3525,13 @@ local function frame()
         end
     elseif gesture and stroke then
         local rxx = math.max(0, math.min(st.w, rx)); local ryy = math.max(0, math.min(st.h, ry))
-        if stroke.tool == 6 then
+        -- a click on a handle only puts the box in edit mode: nothing moves until the pointer is 5 px away from the press (then the handle follows
+        -- by the distance moved, so it does not jump either)
+        local handle_drag = stroke.tool == 5 and (stroke.kind == "dot" or stroke.kind == "move" or stroke.kind == "edge")
+        if handle_drag and not stroke.dragged and (rxx - stroke.x0) ^ 2 + (ryy - stroke.y0) ^ 2 >= 25 then stroke.dragged = true end
+        if handle_drag and not stroke.dragged then
+            -- (nothing: a click)
+        elseif stroke.tool == 6 then
             local G = stroke.item
             if G and stroke.kind == "bend" then
                 C.RANGE = S.range
@@ -3342,14 +3580,15 @@ local function frame()
             local d = P and P.dots[stroke.i]
             if d then
                 local g = box_geom(mapper, P.b, P)
-                local u2 = math.max(0.01, math.min(0.99, (rxx - g.x1) / math.max(1, g.x2 - g.x1)))
+                stroke.t0 = stroke.t0 or d.t2; stroke.k0 = stroke.k0 or d.k          -- the dot as it was at the press (the handle sits outside the line: no jump)
+                local u2 = math.max(0.01, math.min(0.99, stroke.t0 + (rxx - stroke.x0) / math.max(1, g.x2 - g.x1)))
                 local lo_t, hi_t = 0.005, 0.995              -- the time order of the dots stays as it was
                 for _, o in ipairs(P.dots) do
                     if o ~= d and o.u < d.u then lo_t = math.max(lo_t, o.t2 + 0.005) end
                     if o ~= d and o.u > d.u then hi_t = math.min(hi_t, o.t2 - 0.005) end
                 end
                 d.t2 = math.max(lo_t, math.min(hi_t, u2))
-                d.k = math.max(0, math.min(8, d.side == "t" and (g.cm - ryy) / (g.hpxT * P.kt) or (ryy - g.cm) / (g.hpxB * P.kb)))
+                d.k = math.max(0, math.min(8, stroke.k0 + (d.side == "t" and (stroke.y0 - ryy) / (g.hpxT * P.kt) or (ryy - stroke.y0) / (g.hpxB * P.kb))))
                 local tnow = reaper.time_precise()
                 if not stroke.pt or tnow - stroke.pt > 0.08 then stroke.pt = tnow; pend_preview(st.take, P) end
                 S.status = string.format("dot: amplitude x%.2f, at %.0f%% of the box", d.k, d.t2 * 100)
@@ -3390,9 +3629,12 @@ local function frame()
             local P = pend
             local b, e = P.b, stroke.edge
             local sdt = P.dt or 0                                   -- a shift that waits moves the edges with it
-            local here = math.floor(mapper.ppq(rxx))
-            if e.x then here = snap_edge_ppq(st.take, mapper, rxx, here) else edge_snap_x = nil end
-            here = here - sdt
+            local here = 0
+            if e.x then          -- the edge as it was at the press plus the distance moved (the square handle sits outside the line: no jump on the first move)
+                local base = e.x == "l" and stroke.lo0 or stroke.hi0
+                local shown = math.floor(base + sdt + (mapper.ppq(rxx) - mapper.ppq(stroke.x0)) + 0.5)
+                here = snap_edge_ppq(st.take, mapper, mapper.x(shown), shown) - sdt
+            else edge_snap_x = nil end
             local lo2, hi2 = P.lo2, P.hi2
             if e.x then
                 if stroke.sym then                                  -- both ends move, around the middle of the box
@@ -3407,11 +3649,11 @@ local function frame()
                 local rh = mapper.view.rowHeight
                 local cm = mapper.y(b.note.pitch) - (P.dv or 0) / 8192 * C.RANGE * rh        -- the middle of the box
                 if e.y == "t" then
-                    local k = math.max(0.05, math.min(8, (cm - ryy) / (b.At / 8192 * C.RANGE * rh)))
+                    local k = math.max(0.05, math.min(8, (stroke.kt0 or 1) + (stroke.y0 - ryy) / (b.At / 8192 * C.RANGE * rh)))
                     P.kt = k
                     if stroke.sym then P.kb = k end
                 else
-                    local k = math.max(0.05, math.min(8, (ryy - cm) / (b.Ab / 8192 * C.RANGE * rh)))
+                    local k = math.max(0.05, math.min(8, (stroke.kb0 or 1) + (ryy - stroke.y0) / (b.Ab / 8192 * C.RANGE * rh)))
                     P.kb = k
                     if stroke.sym then P.kt = k end
                 end
@@ -3464,7 +3706,7 @@ local function frame()
         elseif stroke and not gesture and stroke.tool == 5 then
         local b, p = stroke.box, stroke.p
         if pend and pend.b.flat and #pend.dots == 0 then
-            apply_pend(st.take, true)               -- a box without a curve has nothing to write: the canvas is simply set (dashed until Apply)
+            S.status = "box resized (it has no curve yet): Apply to finish, Cancel to take it back"          -- nothing to write: the edit just waits, in edit mode, until Apply
             p = nil
         elseif pend then
             pend_preview(st.take, pend)
@@ -3509,6 +3751,7 @@ local function frame()
         local events, lead
         if S.bypass and stroke.tool <= 3 then
             -- Shift+Ctrl+Win only makes the box: a drag set it, a click gives the default box back
+            if stroke.reedit then S.reedit = true; S.reedit_until = reaper.time_precise() + 1.5 end          -- (edit mode goes on, now on the box or the selection that is shown)
             if stroke.edge then S.status = "selection edge moved (a click elsewhere ends it)"
             elseif not (stroke.x1 and stroke.x2 - stroke.x1 >= 6) then
                 if isel then end_isel(); S.status = "selection ended"
@@ -3517,10 +3760,17 @@ local function frame()
             stroke = nil
             goto done
         end
+        if stroke.tool == 1 and not S.bypass then          -- a click (the press that selects a note) is not a stroke: nothing is drawn, nothing is said
+            local x1, x2, y1, y2 = math.huge, -math.huge, math.huge, -math.huge
+            for _, q in ipairs(stroke.pts) do x1 = math.min(x1, q.x); x2 = math.max(x2, q.x); y1 = math.min(y1, q.y); y2 = math.max(y2, q.y) end
+            if #stroke.pts < 2 or (x2 - x1 < 4 and y2 - y1 < 4) then stroke = nil; goto done end
+        end
         if stroke.tool == 1 and pend then
-            S.status = "a box edit waits: Apply or Cancel it first"
-            stroke = nil
-            goto done
+            -- a box edit waits (green, the box in edit mode): a stroke drawn now corrects that line: the edit is written and stays dashed, the stroke draws
+            -- on it and waits too; one Apply fixes box and line (his rule 13 Dec: edit mode is one mode, box and line)
+            apply_pend(st.take, true)
+            refresh_cache(st.take)
+            if pend then stroke = nil; goto done end
         end
         if stroke.tool == 1 and not S.write_now then
             local ub = box_universe(st.take, n)
@@ -3562,7 +3812,7 @@ local function frame()
                 refresh_cache(st.take)
                 local key = bkey(st.take, n)
                 if pstroke and pstroke.key == key then pstroke.pts = stroke_merge(pstroke.pts, clean)
-                else pstroke = { take = st.take, key = key, hash = cache.hash, note = n, pts = clean, snap = take_snapshot(st.take) } end
+                else pstroke = { take = st.take, key = key, hash = cache.hash, note = n, pts = clean, snap = S.sess_snap(st.take) } end
                 if pstroke_trial(st.take) then
                     S.status = string.format("stroke written to the pitch bends in %.0f ms, still green: Apply to finish it, Cancel to take it back; draw again to redo a stretch", S.t_trial or 0)
                 end
@@ -3635,7 +3885,7 @@ local function frame()
             end
             local ch = write_curve(st.take, n, events, stroke.tool == 2 and "flat" or "pitch curve", lead)
             if not ch then
-                S.status = "refused: no free member channel (2-16) left in this take"
+                S.status = "refused: no free member channel (2-16) left in this take; " .. (S.refuse_why or "")
                 stroke = nil
                 goto done
             end
@@ -3674,11 +3924,11 @@ local function frame()
         end
         if not stroke then edge_snap_x = nil end
         endpt_view = nil          -- the red end point on the right edge of the box
-        if cur_box and not pend and (S.tool == 1 or S.tool == 4) and S.enabled then
+        if cur_box and (S.tool == 1 or S.tool == 4) and S.enabled then
             local ex, ey = endpt_xy(st.take, mapper, cur_box)
             if stroke and stroke.tool == 8 then ey = C.y_from_value(stroke.v, mapper.y(cur_box.note.pitch), mapper.view.rowHeight) end
             local over = conn ~= nil or (stroke and stroke.tool == 8) or (S.tool == 4 and stroke and stroke.kind == "handle" and active and stroke.i == #active.ctl)
-            if not stroke and inside and (rx - ex) ^ 2 + (ry - ey) ^ 2 <= 100 then over = true end          -- the pointer is on it, or it is being dragged
+            if not stroke and inside and (S.in_edit or S.test_handles) and (rx - ex) ^ 2 + (ry - ey) ^ 2 <= 100 then over = true end          -- the pointer is on it, or it is being dragged
             endpt_view = { x = ex, y = ey, big = over and true or false, linked = pers_load(st.take).link[cur_box.note.s .. ":" .. cur_box.note.pitch] ~= nil }
             local dragging = (stroke and stroke.tool == 8) and stroke.snap_y or nil
             if (stroke and stroke.tool == 8) or (S.tool == 4 and stroke and stroke.kind == "handle" and active and stroke.i == #active.ctl) then
@@ -3917,7 +4167,11 @@ local function gui()
                         width(e.w)
                         local ch, v = reaper.ImGui_InputInt(ctx, "##" .. key, S[key], 0, 0)
                         if ch then S[key] = math.max(0, math.min(9999, v)); save_ac() end
-                        tip("Seed " .. sd[1] .. ": " .. sd[3] .. ".\n0 = a new random seed every time (the seeds used are in the red line when it is made).")
+                        if reaper.ImGui_IsItemHovered(ctx) then          -- the scroll wheel over the field: up = one more, down = one less (0 to 9999)
+                            local wheel = reaper.ImGui_GetMouseWheel and reaper.ImGui_GetMouseWheel(ctx) or 0
+                            if wheel ~= 0 then S[key] = math.max(0, math.min(9999, S[key] + (wheel > 0 and 1 or -1))); save_ac() end
+                        end
+                        tip("Seed " .. sd[1] .. ": " .. sd[3] .. ".\nThe scroll wheel over the field changes it by one.\n0 = a new random seed every time (the seeds used are in the red line when it is made).")
                     end)
                     label("lbl_seed" .. sd[1], "")
                     put("btn_dice" .. sd[1], function(e)
@@ -4043,6 +4297,6 @@ local function main()
 end
 reaper.atexit(remove_overlay)
 if MPECREATOR_TEST then MPECREATOR_TEST.written = function() return written end; MPECREATOR_TEST.sel = function() return sel_cache.list end
-    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.conn = function() return conn end; MPECREATOR_TEST.rs = S.rs; S.test_both = true; MPECREATOR_TEST.S = function() return S end; MPECREATOR_TEST.links = function() local n = 0; for _ in pairs(pers_load(cache.take).link) do n = n + 1 end; return n end; MPECREATOR_TEST.sel_fix = function() return sel_fix end; MPECREATOR_TEST.reset_boxes = function() boxes = {}; isel = nil; conn = nil; last_sel = nil; detach_press = false; box_memo = { key = nil, box = nil } end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.runup = function(v) S.runup = v and true or false end; MPECREATOR_TEST.show_box = function(v) if v ~= nil then S.show_box = v end; return S.show_box end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.endpt = function() if endpt_view then return endpt_view.x, endpt_view.y end end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.autoconnect = function(a, b, c, reach, skip) S.ac_seed_a, S.ac_seed_b, S.ac_seed_c = a, b, c; S.ac_reach, S.ac_skip = reach or 3, skip or 0; S.ac_req = true end; MPECREATOR_TEST.preset = function(n) glide_preset_req = n end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
+    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.conn = function() return conn end; MPECREATOR_TEST.rs = S.rs; S.test_both = true; S.test_handles = true; MPECREATOR_TEST.S = function() return S end; MPECREATOR_TEST.links = function() local n = 0; for _ in pairs(pers_load(cache.take).link) do n = n + 1 end; return n end; MPECREATOR_TEST.sel_fix = function() return sel_fix end; MPECREATOR_TEST.reset_boxes = function() S.sess = nil; boxes = {}; isel = nil; conn = nil; last_sel = nil; detach_press = false; box_memo = { key = nil, box = nil } end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.runup = function(v) S.runup = v and true or false end; MPECREATOR_TEST.show_box = function(v) if v ~= nil then S.show_box = v end; return S.show_box end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.endpt = function() if endpt_view then return endpt_view.x, endpt_view.y end end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.autoconnect = function(a, b, c, reach, skip) S.ac_seed_a, S.ac_seed_b, S.ac_seed_c = a, b, c; S.ac_reach, S.ac_skip = reach or 3, skip or 0; S.ac_req = true end; MPECREATOR_TEST.preset = function(n) glide_preset_req = n end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
     MPECREATOR_TEST.roundtrip = function(ctl) return dec_ctl(enc_ctl(ctl)) end; MPECREATOR_TEST.activate = function(take, note) activate(take, note) return active.ctl end end   -- for tests/mock_reaper.lua only
 main()
