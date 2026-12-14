@@ -1881,14 +1881,18 @@ local function glide_item(take, A, B, to_target)
     local vB = C.value_at(cache.ev[B.ch] or {}, B.s)
     local absB = B.pitch + (vB - 8192) / 8192 * S.range
     local tv = math.max(0, math.min(16383, math.floor(8192 + (absB - A.pitch) / S.range * 8192 + 0.5)))
-    -- a glide that is already written keeps its shape: the bend is how far the curve sits from the straight line at 2/3 of the way
-    local bd = 0
+    -- a glide that is already written keeps its shape: the arrow goes where the curve is furthest from the straight line (the top of its bulge),
+    -- the bend is that distance. A straight glide has its arrow at 2/3 of the way.
+    local bd, ua = 0, 2 / 3
     if gx - A.s > 4 then
-        local u = 2 / 3
-        bd = C.value_at(ev, A.s + (gx - 1 - A.s) * u) - (sv + (gv - sv) * u)
-        if math.abs(bd) < 40 then bd = 0 end
+        for k = 2, 38 do
+            local u = k / 40
+            local d = C.value_at(ev, A.s + (gx - 1 - A.s) * u) - (sv + (gv - sv) * u)
+            if math.abs(d) > math.abs(bd) then bd, ua = d, u end
+        end
+        if math.abs(bd) < 40 then bd, ua = 0, 2 / 3 end
     end
-    return { note = A, B = B, sx = A.s, sv = math.floor(sv + 0.5), gx = gx, gv = math.floor(gv + 0.5), tx = B.s, tv = tv, bd = math.floor(bd + 0.5) }
+    return { note = A, B = B, sx = A.s, sv = math.floor(sv + 0.5), gx = gx, gv = math.floor(gv + 0.5), tx = B.s, tv = tv, bd = math.floor(bd + 0.5), ua = ua }
 end
 -- the selected notes in glide order (Glide works on several: every note is a note to glide to and a note to glide from).
 -- S.glide_order "pitch": by start time, notes that start together (within min_ticks) by pitch, low to high.
@@ -2299,15 +2303,20 @@ local function assign_channels(take, single_next, targets)          -- single_ne
     return #plan, #failed
 end
 
--- the glide curve: the straight line plus a bend `bd` (bend units) that is largest at 2/3 of the way, where the arrow (the handle) sits
+-- the glide curve: the straight line plus a bulge `bd` (bend units) that is largest where the arrow (the handle) sits: at `ua` of the way (0.1..0.9,
+-- 2/3 for a new glide). The arrow moves along the line too (14 Dec 2026): early makes the pitch move early, late makes it move late.
 local GLIDE_U = 2 / 3
+local function glide_bump(ua, u)          -- 0 at both ends, 1 at ua, its top there: (u/ua)^p ((1-u)/(1-ua))^q with p/(p+q) = ua (ua 0.5: the parabola)
+    if u <= 0 or u >= 1 then return 0 end
+    return (u / ua) ^ (2 * ua) * ((1 - u) / (1 - ua)) ^ (2 * (1 - ua))
+end
 -- `sc` (-1..1) blends in an S-curve (smoothstep) and its reverse; `bd` is the bend on top of that, largest at the arrow
 local function glide_base(it, u)
     local sm = u * u * (3 - 2 * u)
     return it.sv + (it.gv - it.sv) * (u + (it.sc or 0) * (sm - u))
 end
 local function glide_value(it, u)
-    return glide_base(it, u) + (it.bd or 0) * u * (1 - u) / (GLIDE_U * (1 - GLIDE_U))
+    return glide_base(it, u) + (it.bd or 0) * glide_bump(it.ua or GLIDE_U, u)
 end
 -- presets: name -> { sc, bd as a fraction of the glide's pitch change }
 local GLIDE_PRESETS = {
@@ -2318,7 +2327,8 @@ local function glide_set_preset(it, name)
     local p = GLIDE_PRESETS[name]
     if not p then return end
     it.sc = p.sc
-    it.bd = (it.gv - it.sv) * p.f
+    it.ua = 0.5          -- the presets keep their shape (a symmetric bulge); the arrow sits on its top
+    it.bd = (it.gv - it.sv) * p.f * 1.125
 end
 local function glide_events(it)
     local ev = { { ppq = it.sx, value = math.floor(it.sv + 0.5) } }
@@ -2440,7 +2450,8 @@ local function glide_press(st, mapper, rx, ry)
     local hit, best = nil, 169
     -- the arrow at 2/3 of a line is a handle: drag it up or down to bend the glide (a click removes the glide)
     for _, it in ipairs(items) do
-        local ax, ay = mapper.x(it.sx + (it.gx - it.sx) * GLIDE_U), C.y_from_value(glide_value(it, GLIDE_U), mapper.y(it.note.pitch), rh)
+        local ua = it.ua or GLIDE_U
+        local ax, ay = mapper.x(it.sx + (it.gx - it.sx) * ua), C.y_from_value(glide_value(it, ua), mapper.y(it.note.pitch), rh)
         local len = math.abs(mapper.x(it.gx) - mapper.x(it.sx))
         local d = (rx - ax) ^ 2 + (ry - ay) ^ 2
         if len > 30 and d <= 100 and d < best then
@@ -2736,9 +2747,10 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             local dx, dy = x2 - x1, y2 - y1
             local len = math.sqrt(dx * dx + dy * dy)
             if len > 30 then
-                local ax, ay = cpt(GLIDE_U - 0.03)
-                local bx2, by2 = cpt(GLIDE_U + 0.03)
-                local tx, ty = cpt(GLIDE_U)
+                local ua = g.ua or GLIDE_U
+                local ax, ay = cpt(ua - 0.03)
+                local bx2, by2 = cpt(ua + 0.03)
+                local tx, ty = cpt(ua)
                 local ux, uy = bx2 - ax, by2 - ay
                 local ul = math.sqrt(ux * ux + uy * uy)
                 if ul > 0 then
@@ -3635,12 +3647,18 @@ local function frame()
             if G and stroke.kind == "bend" then
                 C.RANGE = S.range
                 local base, rh = mapper.y(G.note.pitch), mapper.view.rowHeight
-                local line = G.sv + (G.gv - G.sv) * GLIDE_U
-                local bd = C.value_from_y(ryy, base, rh) - glide_base(G, GLIDE_U)
+                -- the arrow moves along the line (10..90 %, it clicks onto the middle and onto 2/3) and up or down (it clicks onto the straight line)
+                local x1, x2 = mapper.x(G.sx), mapper.x(G.gx)
+                local ua = G.ua or GLIDE_U
+                if math.abs(x2 - x1) > 1 then ua = math.max(0.1, math.min(0.9, (rxx - x1) / (x2 - x1))) end
+                for _, sn in ipairs({ 0.5, GLIDE_U }) do if math.abs(rxx - (x1 + (x2 - x1) * sn)) <= 6 then ua = sn end end
+                G.ua = ua
+                local line = G.sv + (G.gv - G.sv) * ua
+                local bd = C.value_from_y(ryy, base, rh) - glide_base(G, ua)
                 if math.abs(ryy - C.y_from_value(line, base, rh)) <= 6 then bd = 0; G.sc = 0 end          -- clicks onto the straight line
                 G.bd = math.max(-16383, math.min(16383, bd))
                 if math.abs(rxx - stroke.x0) > 3 or math.abs(ryy - stroke.y0) > 3 then stroke.moved = true end
-                S.status = string.format("glide bend: %+.2f semitones from the straight line", G.bd / 8192 * S.range)
+                S.status = string.format("glide bend: %+.2f semitones from the straight line, at %d%% of the way", G.bd / 8192 * S.range, math.floor(ua * 100 + 0.5))
             elseif G then
                 C.RANGE = S.range
                 local base, rh = mapper.y(G.note.pitch), mapper.view.rowHeight
@@ -3847,7 +3865,7 @@ local function frame()
         if glide and stroke.item then
             if not stroke.moved and stroke.kind == "bend" then          -- a click on the arrow removes the glide: the note is flat again
                 local it = stroke.item
-                it.sv, it.gv, it.bd = 8192, 8192, 0
+                it.sv, it.gv, it.bd, it.ua = 8192, 8192, 0, GLIDE_U
             elseif not stroke.moved then stroke.item.gv = stroke.item.tv end          -- a click puts the end spot on the next note's start pitch
             if glide_trial(st.take) then S.status = "glide written to the pitch bends, still waiting: Apply to finish, Cancel to take it back" end
         end

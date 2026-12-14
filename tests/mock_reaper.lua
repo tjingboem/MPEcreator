@@ -3259,5 +3259,40 @@ W.notes[1].sel = false; step(2)
 MPECREATOR_TEST.reset_boxes()
 end
 
+do
+-- (103) the movable arrow (14 Dec 2026): it starts at 2/3, drags along the line too, and is read back at the top of the bulge
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 0, e = 800, ch = 1, pitch = 60, sel = true }, { s = 900, e = 1300, ch = 2, pitch = 67, sel = false } }
+want_tool = 6; step(8)
+local _, gl = MPECREATOR_TEST.glide()
+local gd = gl and gl[1]
+check(gd and math.abs((gd.ua or 0) - 2 / 3) < 1e-9, "(103) a new glide has its arrow at 2/3 (" .. tostring(gd and gd.ua) .. ")")
+local base = py(60)
+local function yv(v) return base - (v - 8192) / 8192 * 48 * ROWH end
+local ax = px(gd.sx + (gd.gx - gd.sx) * 2 / 3)
+local ay = yv(gd.sv + (gd.gv - gd.sv) * 2 / 3)
+local tx = px(gd.sx + (gd.gx - gd.sx) * 0.25)
+mouse(ax, ay, SHIFTWIN); step(); mouse((ax + tx) / 2, ay - 20, SHIFTWIN); step(); mouse(tx, ay - 40, SHIFTWIN); step()
+mouse(tx, ay - 40, 0); step(8)
+local g1 = MPECREATOR_TEST.glide()
+local i1 = g1 and g1.items[1]
+check(i1 and math.abs(i1.ua - 0.25) < 0.03 and i1.bd > 100, "(103) the arrow moved along the line to 25% and up (" .. tostring(i1 and i1.ua) .. ", " .. tostring(i1 and i1.bd) .. ")")
+-- the bulge is early: the written curve sits further above the straight line at 25% than at 75%
+local function val_at(ppq) local best, bv; for _, c in ipairs(ccs_on(1)) do local d = math.abs(c.ppq - ppq); if not best or d < best then best, bv = d, c.m2 | (c.m3 << 7) end end return bv end
+local function dev(u) local pp = i1.sx + (i1.gx - i1.sx) * u; return val_at(pp) - (i1.sv + (i1.gv - i1.sv) * u) end
+check(dev(0.25) > dev(0.75) + 50, "(103) the pitch moves early (" .. dev(0.25) .. " vs " .. dev(0.75) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+-- selected again: the arrow is read back near where it was left
+W.notes[1].sel = false; step(4); W.notes[1].sel = true; step(8)
+local _, gl2 = MPECREATOR_TEST.glide()
+local r = gl2 and gl2[1]
+check(r and math.abs(r.ua - 0.25) <= 0.08 and math.abs(r.bd - i1.bd) < 0.15 * i1.bd, "(103) read back: arrow at " .. tostring(r and r.ua) .. ", bend " .. tostring(r and r.bd) .. " (was " .. i1.bd .. ")")
+want_tool = 1; step(4)
+W.notes[1].sel = false; step(2)
+MPECREATOR_TEST.reset_boxes()
+end
+
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)
