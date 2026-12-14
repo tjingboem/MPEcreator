@@ -566,11 +566,17 @@ function M.autoconnect_plan(n, p)
     local plan = {}
     for i = 1, n do
         local da, db, dc = ra(), rb(), rc()
-        local ahead = math.min(math.max(1, p.reach or 1), n - i)
+        -- the notes it may glide to: the ones after it in the order; with p.starts only those that start later (more than p.gap ticks):
+        -- a note never connects to a note that sounds together with it or started before it (14 Dec 2026)
+        local cand = {}
+        for j = i + 1, n do
+            if not p.starts or p.starts[j] - p.starts[i] > (p.gap or 0) then cand[#cand + 1] = j end
+        end
+        local ahead = math.min(math.max(1, p.reach or 1), #cand)
         if ahead < 1 or dc * 100 < (p.skip or 0) or not shapes or #shapes == 0 then
             plan[i] = false
         else
-            plan[i] = { to = i + 1 + math.floor(da * ahead), shape = shapes[1 + math.floor(db * #shapes)] }
+            plan[i] = { to = cand[1 + math.floor(da * ahead)], shape = shapes[1 + math.floor(db * #shapes)] }
         end
     end
     return plan

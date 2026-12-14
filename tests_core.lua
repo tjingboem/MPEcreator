@@ -242,6 +242,16 @@ do
     local ok1 = true for i = 1, 11 do if r1[i].to ~= i + 1 then ok1 = false end end
     check(ok1, "AutoConnect: reach 1 = always the next note")
     check(plan(3, 3, 3, { shapes = { "straight" }, skip = 0 })[1].shape == "straight", "AutoConnect: only the allowed shapes")
+    -- chords: with the start times given, a note never glides to a note that starts together with it (within gap) or earlier
+    local starts = { 0, 0, 0, 480, 480, 960, 960, 960, 1440, 1440, 1920, 1920 }
+    local okc, ends_free = true, true
+    for seed = 1, 40 do
+        local pl = plan(seed, 2, 3, { skip = 0, starts = starts, gap = 10 })
+        for i, e in ipairs(pl) do if e and starts[e.to] <= starts[i] then okc = false end end
+        if pl[11] or pl[12] then ends_free = false end
+    end
+    check(okc, "AutoConnect: with start times, every target starts later than its note")
+    check(ends_free, "AutoConnect: the notes of the last chord have nothing later to glide to")
 end
 
 print(string.format("RESULT: %d passed, %d failed", pass, fail))

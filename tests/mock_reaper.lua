@@ -3294,5 +3294,23 @@ W.notes[1].sel = false; step(2)
 MPECREATOR_TEST.reset_boxes()
 end
 
+do
+-- (104) a note never glides to a note that starts together with it (14 Dec 2026): Connect! skips its own chord
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 0, e = 400, ch = 1, pitch = 48, sel = true }, { s = 0, e = 300, ch = 2, pitch = 67, sel = true }, { s = 600, e = 900, ch = 3, pitch = 60, sel = true } }
+want_tool = 6; step(8)
+MPECREATOR_TEST.glide_all(); step(8)
+local g = MPECREATOR_TEST.glide()
+local okt = g and #g.items == 2
+for _, it in ipairs(g and g.items or {}) do if it.B.s <= it.note.s then okt = false end end
+check(okt, "(104) Connect!: both notes of the chord glide to the later note, none to the other chord note (" .. tostring(g and #g.items) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+want_tool = 1; step(4)
+for _, n in ipairs(W.notes) do n.sel = false end; step(2)
+MPECREATOR_TEST.reset_boxes()
+end
+
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

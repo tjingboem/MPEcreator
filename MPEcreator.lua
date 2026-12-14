@@ -1959,7 +1959,14 @@ local function glide_items(take, notes)
         if not B then return nil, "Glide: there is no next note to glide to" end
         items[1] = glide_item(take, A, B)
     else
-        for i = 1, #notes - 1 do items[i] = glide_item(take, notes[i], notes[i + 1]) end
+        -- every note glides to the next note in the order that starts later (more than min_ticks): never to a note of its own chord or an earlier one
+        for i = 1, #notes - 1 do
+            local A = notes[i]
+            for j = i + 1, #notes do
+                if notes[j].s - A.s > S.min_ticks then items[#items + 1] = glide_item(take, A, notes[j]); break end
+            end
+        end
+        if #items == 0 then return nil, "Glide: no selected note starts later than another" end
     end
     return items
 end
@@ -3313,7 +3320,9 @@ local function frame()
                 else
                     local snap0 = take_snapshot(st.take)
                     ac_flatten(st.take)
-                    local plan = C.autoconnect_plan(#gnotes, { seed_a = used.a, seed_b = used.b, seed_c = used.c, reach = S.ac_reach, skip = S.ac_skip, shapes = shapes })
+                    local starts = {}
+                    for i, n in ipairs(gnotes) do starts[i] = n.s end
+                    local plan = C.autoconnect_plan(#gnotes, { seed_a = used.a, seed_b = used.b, seed_c = used.c, reach = S.ac_reach, skip = S.ac_skip, shapes = shapes, starts = starts, gap = S.min_ticks })
                     refresh_cache(st.take)
                     local items, targets = {}, {}
                     for i, e in ipairs(plan) do
