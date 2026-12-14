@@ -2247,6 +2247,13 @@ S.capture = function(take)
     add("settings: range %s, release hold %s (%s s), smoothing %s, Smooth button %s, tool %s, members only %s, snap %s, show release %s",
         f(S.range), f(S.hold_on), f(S.hold_s), f(S.smooth_amt), f(S.smooth_btn), f(S.tool), f(S.members_only), f(S.snap), f(S.show_release))
     add("note: start %d, end %d, channel %d, pitch %d (ticks of the item; one bend unit = %.3f cents)", note.s, note.e, note.ch + 1, note.pitch, S.range * 100 / 8192)
+    local others = {}
+    for _, n in ipairs(cache.notes) do
+        if n.ch == note.ch and not (n.s == note.s and n.pitch == note.pitch) and n.e >= note.s - 20000 and n.s <= note.e + 40000 then others[#others + 1] = string.format("%d-%d pitch %d", n.s, n.e, n.pitch) end
+    end
+    add("other notes on this channel nearby: %s", #others > 0 and table.concat(others, ", ") or "none")
+    local function ftc(t) return reaper.MIDI_GetPPQPosFromProjTime(take, reaper.MIDI_GetProjTimeFromPPQPos(take, t) + 1) - t end
+    add("ticks per second at the note end: %.0f; tail gap limit %.0f ticks", ftc(note.e), gap_ppq(take, note.e))
     local key = bkey(take, note)
     local c = boxes[key]
     add("box of your own: %s", c and string.format("lo %s hi %s At %s Ab %s locked %s", f(c.lo), f(c.hi), f(c.At), f(c.Ab), f(c.locked)) or "none (default box)")
@@ -3884,14 +3891,21 @@ local function frame()
             end
         elseif stroke.tool == 5 and stroke.kind == "move" then
             local P = pend
-            if P then
+            -- one direction only, chosen by how the drag starts (his rule 14 Dec 2026): mostly sideways = time only, mostly up/down = pitch only;
+            -- the choice is made once the pointer is 8 px from the press and holds until release
+            if not stroke.axis and (rxx - stroke.x0) ^ 2 + (ryy - stroke.y0) ^ 2 >= 64 then
+                stroke.axis = math.abs(rxx - stroke.x0) > math.abs(ryy - stroke.y0) and "x" or "y"
+            end
+            if P and stroke.axis then
                 local rh = mapper.view.rowHeight
-                P.dv = stroke.dv0 + (stroke.y0 - ryy) / (rh * C.RANGE) * 8192
-                local dt = stroke.dt0 + (mapper.ppq(rxx) - mapper.ppq(stroke.x0))
+                local mx, my = rxx, ryy
+                if stroke.axis == "x" then my = stroke.y0 else mx = stroke.x0 end
+                P.dv = stroke.dv0 + (stroke.y0 - my) / (rh * C.RANGE) * 8192
+                local dt = stroke.dt0 + (mapper.ppq(mx) - mapper.ppq(stroke.x0))
                 P.dt = math.max(P.b.floor + 20 - P.hi2, math.min(P.b.lim - P.hi2, math.floor(dt + 0.5)))      -- the part before the note start is cut; not into the next note
                 local tnow = reaper.time_precise()
                 if not stroke.pt or tnow - stroke.pt > 0.08 then stroke.pt = tnow; pend_preview(st.take, P) end
-                S.status = string.format("shift: %+.0f cents, %+.0f ticks (Apply to write)", P.dv / 8192 * C.RANGE * 100, P.dt)
+                S.status = stroke.axis == "x" and string.format("shift in time: %+.0f ticks (start again to move up or down)", P.dt) or string.format("shift in pitch: %+.0f cents (start again to move sideways)", P.dv / 8192 * C.RANGE * 100)
             end
         elseif stroke.tool == 5 and stroke.kind == "none" then
             -- nothing to drag
