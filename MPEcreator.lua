@@ -1162,8 +1162,33 @@ local function side_knots(P, side)             -- scale of one side over the NEW
     return k
 end
 local take_snapshot, restore_snapshot          -- the take as it was before a waiting edit wrote into it (defined below)
+S.dots_moved = function(P)          -- a dot changes the curve only once it has been dragged (a dot kept from the last step, or one just added, does not)
+    for _, d in ipairs(P.dots) do
+        if d.k0 == nil or math.abs(d.k - d.k0) > 1e-6 or math.abs(d.t2 - d.t20) > 1e-6 then return true end
+    end
+    return false
+end
+S.dots_at = function(P)          -- the dots of a box edit as ticks and sides, so they can stay on the box after the edit is a step of the history
+    if not (P and #P.dots > 0) then return nil end
+    local out = { key = P.key }
+    local lo, span = P.lo2 + (P.dt or 0), P.hi2 - P.lo2
+    for _, d in ipairs(P.dots) do out[#out + 1] = { ppq = lo + d.t2 * span, side = d.side } end
+    return out
+end
+S.put_dots = function(P)          -- the kept dots go onto the new box edit (amplitude x1: they change nothing until dragged)
+    local kd = S.keep_dots
+    S.keep_dots = nil
+    if not (kd and P and kd.key == P.key) then return end
+    local span = P.b.hi - P.b.lo
+    if span <= 0 then return end
+    for _, k in ipairs(kd) do
+        local u = (k.ppq - P.b.lo) / span
+        if u > 0.005 and u < 0.995 then P.dots[#P.dots + 1] = { u = u, t2 = u, k = 1, side = k.side, k0 = 1, t20 = u } end
+    end
+    table.sort(P.dots, function(a, b) return a.u < b.u end)
+end
 S.pend_changed = function(P)          -- has the edit that waits changed anything yet?
-    return (P.written or #P.dots > 0 or P.kt ~= 1 or P.kb ~= 1 or (P.dv or 0) ~= 0 or (P.dt or 0) ~= 0 or P.lo2 ~= P.b.lo or P.hi2 ~= P.b.hi) and true or false
+    return (P.written or S.dots_moved(P) or P.kt ~= 1 or P.kb ~= 1 or (P.dv or 0) ~= 0 or (P.dt or 0) ~= 0 or P.lo2 ~= P.b.lo or P.hi2 ~= P.b.hi) and true or false
 end
 local function new_pend(take, b)
     S.sess_begin(take)
@@ -1368,7 +1393,7 @@ local function apply_pend(take, keep_open)          -- keep_open: a canvas witho
         if relink_hook then relink_hook(take, P.b.note) end
         return
     end
-    if #P.dots == 0 and P.kt == 1 and P.kb == 1 and (P.dv or 0) == 0 and (P.dt or 0) == 0 and P.lo2 == P.b.lo and P.hi2 == P.b.hi then
+    if not S.dots_moved(P) and P.kt == 1 and P.kb == 1 and (P.dv or 0) == 0 and (P.dt or 0) == 0 and P.lo2 == P.b.lo and P.hi2 == P.b.hi then
         local c = boxes[P.key]          -- edit mode without any change: nothing is written, the box is only fixed (or kept open) as it is
         put_box({ lo = P.b.lo, hi = P.b.hi, At = c and c.At, Ab = c and c.Ab })
         S.status = keep_open and "edit mode" or "box applied"
@@ -3274,8 +3299,8 @@ local function frame()
     if S.reedit then          -- a selection was made or moved in edit mode: edit mode goes on, now on the selection
         if cur_box and S.tool ~= 6 then
             S.reedit = nil
-            if not pend then pend = new_pend(st.take, cur_box) end
-        elseif reaper.time_precise() > (S.reedit_until or 0) then S.reedit = nil end          -- (still no note: wait a moment for the new selection)
+            if not pend then pend = new_pend(st.take, cur_box); S.put_dots(pend) end
+        elseif reaper.time_precise() > (S.reedit_until or 0) then S.reedit = nil; S.keep_dots = nil end          -- (still no note: wait a moment for the new selection)
     end
     if S.tool == 4 and S.enabled and cur_box and not stroke and not cur_box.flat then
         local same_note = active and active.take == st.take and active.note.s == cur_box.note.s and active.note.pitch == cur_box.note.pitch
@@ -3651,7 +3676,8 @@ local function frame()
                 pend.label = "dot"
                 local u2 = math.max(0.02, math.min(0.98, bh.u2))
                 local u = pl(warp_knots(pend), u2, 2, 1)
-                pend.dots[#pend.dots + 1] = { u = u, t2 = u2, k = pl(side_knots(pend, bh.y), u2, 1, 2), side = bh.y }
+                local k = pl(side_knots(pend, bh.y), u2, 1, 2)
+                pend.dots[#pend.dots + 1] = { u = u, t2 = u2, k = k, side = bh.y, k0 = k, t20 = u2 }
                 stroke = { tool = 5, kind = "dot", i = #pend.dots, note = nb, pts = {}, x0 = rx, y0 = ry }
                 S.status = "dot added: drag it (up/down = amplitude, sideways = time)"
             else
@@ -3900,13 +3926,17 @@ local function frame()
                 S.sess_flush(st.take)
                 S.reedit = true; S.reedit_until = reaper.time_precise() + 1.5
             end
+        elseif pend and not S.pend_changed(pend) then          -- a dot only added (not dragged): nothing to write, it stays on the box
+            p = nil
         elseif pend then
             pend_preview(st.take, pend)
             pend_trial(st.take)
             S.status = string.format("box edit written to the pitch bends in %.0f ms, still waiting: Apply to finish, Cancel to take it back", S.t_trial or 0)
             p = nil
             if not S.test_handles and S.sess and S.pend_changed(pend) and stroke.kind ~= "none" then          -- every handle drag is a step of the history
+                local kd = S.dots_at(pend)
                 S.sess_flush(st.take)
+                S.keep_dots = kd          -- (the dots stay on the box for the next drag)
                 S.reedit = true; S.reedit_until = reaper.time_precise() + 1.5
                 S.status = string.format("step %d: %s (Undo goes back, the History page lists the steps)", S.sess.pos, S.sess.hist[S.sess.pos].name)
             end

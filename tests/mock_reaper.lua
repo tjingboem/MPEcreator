@@ -3127,7 +3127,7 @@ local cxm = (px(bx.lo) + px(bx.hi)) / 2
 mouse(cxm, py(60), SHIFTWIN); step(); mouse(cxm + 30, py(60) - 20, SHIFTWIN); step(); mouse(cxm + 30, py(60) - 20, 0); step(8)
 check(names99():find("shift", 1, true) ~= nil, "(99) a drag of the round handle is a step named shift (" .. names99() .. ")")
 bx = MPECREATOR_TEST.box()
-mouse(px(bx.hi) + 14, py(60), SHIFTWIN); step(); mouse(px(bx.hi) + 60, py(60), SHIFTWIN); step(); mouse(px(bx.hi) + 60, py(60), 0); step(8)
+mouse(px(bx.hi) + 14, py(60), SHIFTWIN); step(); mouse(px(bx.hi) - 40, py(60), SHIFTWIN); step(); mouse(px(bx.hi) - 40, py(60), 0); step(8)          -- (to the left: the box already reaches the next note)
 check(names99():find("stretch", 1, true) ~= nil, "(99) a drag of an edge handle is a step named stretch (" .. names99() .. ")")
 do local dx, dy = MPECREATOR_TEST.endpt()
   if dx then
@@ -3531,6 +3531,39 @@ local e1, e2 = ev[n3 - 1], ev[n3]
 check(b3.hi < b.hi - 80 and e1.ppq == b3.hi and e1.shape == 0 and math.abs((e1.m2 | (e1.m3 << 7)) - 8192) > 8, "(111) after shrinking, the curve ends at the new box end and holds (" .. b3.hi .. ": " .. e1.ppq .. " shape " .. tostring(e1.shape) .. ")")
 check((e2.m2 | (e2.m3 << 7)) == 8192 and e2.ppq == b3.hi + 3840, "(111) after shrinking, one jump 2 s after the new box end (" .. e2.ppq .. ")")
 S111.test_handles = true
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+end
+do
+-- (112) a dot on the box stays after its drag became a step of the history, and can be dragged again; a dot only added is no step (his report 14 Dec 2026)
+local S112 = MPECREATOR_TEST.S()
+MPECREATOR_TEST.reset_boxes(); MPECREATOR_TEST.write_now(false)
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 3, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+S112.test_handles = false
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+MPECREATOR_TEST.import({ entry = { kind = "curve", name = "x", points = { { t = 0, v = 0.7 }, { t = 0.5, v = 0.9 }, { t = 1, v = 0.7 } } } }); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+local b = MPECREATOR_TEST.box()
+local x = px(b.lo + 0.25 * (b.hi - b.lo))
+local ytop = py(60) - b.At / 8192 * 48 * ROWH
+mouse(x, ytop, SHIFTWIN); step(); mouse(x, ytop, 0); step(8)
+local n0 = #S112.sess.hist
+check(MPECREATOR_TEST.pend() and #MPECREATOR_TEST.pend().dots == 1 and n0 == 1, "(112) a click on the top line adds a dot; no step yet (" .. n0 .. " entries)")
+mouse(x, ytop - 14, SHIFTWIN); step(); mouse(x, ytop - 24, SHIFTWIN); step(); mouse(x, ytop - 44, SHIFTWIN); step(); mouse(x, ytop - 44, 0); step(8)
+local P = MPECREATOR_TEST.pend()
+check(#S112.sess.hist == n0 + 1 and S112.sess.hist[#S112.sess.hist].name == "dot", "(112) dragging the dot is a step named dot")
+check(P and #P.dots == 1 and P.dots[1].k == 1, "(112) the dot is still on the box after the step (" .. tostring(P and #P.dots) .. " dots)")
+local b2 = MPECREATOR_TEST.box()
+local g2 = b2.lo + P.dots[1].t2 * (b2.hi - b2.lo)
+check(math.abs(g2 - (b.lo + 0.25 * (b.hi - b.lo))) < 30, "(112) at the same time as before (" .. math.floor(g2) .. ")")
+local x2, y2 = px(g2), py(60) - b2.At / 8192 * 48 * ROWH - 14
+mouse(x2, y2, SHIFTWIN); step(); mouse(x2, y2 - 10, SHIFTWIN); step(); mouse(x2, y2 - 30, SHIFTWIN); step(); mouse(x2, y2 - 30, 0); step(8)
+check(#S112.sess.hist == n0 + 2, "(112) the kept dot can be dragged again: one more step (" .. #S112.sess.hist .. ")")
+S112.test_handles = true
 reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
 MPECREATOR_TEST.reset_boxes()
 MPECREATOR_TEST.write_now(true)

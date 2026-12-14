@@ -40,6 +40,7 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 
 ## Done
 
+- 14 Dec - Freehand - Edit, add a dot (cyan handle) on the box - it showed for a moment and disappeared (fixed: dots stay on the box after a step; a dot only added is no step; commit "dots stay")
 - 14 Dec - Freehand - drag the right handle of a box whose curve ends high - a line slid down to the middle of the pitch after the box (fixed: the end holds for the release time after the box, then jumps; stretch and shrink; commit "release hold after a box edit")
 - 14 Dec - Freehand - Edit, Import Latest, drag a box handle - the drag became a stroke and added a peak (fixed: the import becomes a step, the handle scales; commit "handle after import")
 - 14 Dec - Freehand - selection inside the white box - the red end point jumped to the selection edge; dragging it erased the curve after it (f407b52)
