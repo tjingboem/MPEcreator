@@ -3216,5 +3216,37 @@ W.notes[1].sel = false; step(2)
 MPECREATOR_TEST.reset_boxes()
 end
 
+do
+-- (102) one kind of connection for both modes (14 Dec 2026): a glide that arrives on its note's pitch is stored as the note's link
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.forget()
+MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 0, e = 400, ch = 1, pitch = 60, sel = true }, { s = 400, e = 900, ch = 2, pitch = 64, sel = false }, { s = 1000, e = 1400, ch = 3, pitch = 67, sel = true } }
+want_tool = 6; step(8)
+MPECREATOR_TEST.glide_all(); step(8)
+check(MPECREATOR_TEST.links() == 1, "(102) Connect!: the glide is stored as a connection (" .. MPECREATOR_TEST.links() .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+check(MPECREATOR_TEST.links() == 0, "(102) Cancel takes the connection back with the glide (" .. MPECREATOR_TEST.links() .. ")")
+MPECREATOR_TEST.glide_all(); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+check(MPECREATOR_TEST.links() == 1, "(102) Apply keeps it")
+-- the first note alone: Connect notes shows the glide to the note it is connected to (the third), not to the next note in time
+W.notes[3].sel = false; step(8)
+local _, gd = MPECREATOR_TEST.glide()
+check(gd and gd[1] and gd[1].B.s == 1000, "(102) one note selected: its connection decides where it glides to (" .. tostring(gd and gd[1] and gd[1].B.s) .. ")")
+-- Freehand sees the same connection: the red end point of the box gets the cyan ring
+want_tool = 1; step(8)
+local pl_ok = MPECREATOR_TEST.links() == 1
+check(pl_ok, "(102) in Freehand the note is still connected")
+-- Clear curve in Connect notes: a flat note is connected to nothing
+want_tool = 6; step(8)
+reaper.SetExtState("MPEcreator", "cmd", "flat_box", false); step(8)
+check(MPECREATOR_TEST.links() == 0, "(102) Clear curve in Connect notes forgets the connection (" .. MPECREATOR_TEST.links() .. ")")
+want_tool = 1; step(4)
+W.notes[1].sel = false; step(2)
+MPECREATOR_TEST.reset_boxes()
+end
+
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

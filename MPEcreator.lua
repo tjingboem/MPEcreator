@@ -1619,6 +1619,7 @@ restore_snapshot = function(take, snap)
     reaper.MIDI_SetAllEvts(take, snap.evs)
     reaper.GetSetMediaItemTakeInfo_String(take, PEXT, snap.mem, true)
     reaper.GetSetMediaItemTakeInfo_String(take, EXT, snap.rst, true)
+    PERS[take] = nil          -- the stored data (raw strokes, handles, connections) is read again from what was restored
     reaper.MIDI_Sort(take)
     -- the cache of that moment is still right (the tables are only ever replaced, never changed): no slow rebuild
     local _, h = reaper.MIDI_GetHash(take, false, "")
@@ -1944,8 +1945,12 @@ local function glide_items(take, notes)
     local items = {}
     if #notes == 1 then
         local A, B = notes[1], nil
-        for _, n in ipairs(cache.notes) do
-            if n.s > A.s and (not B or n.s < B.s) then B = n end
+        local lk = pers_load(take).link[A.s .. ":" .. A.pitch]          -- a connection it already has (Freehand or Connect notes): that note
+        if lk then for _, n in ipairs(cache.notes) do if n.s == lk.s and n.pitch == lk.p and n.s > A.s then B = n end end end
+        if not B then
+            for _, n in ipairs(cache.notes) do
+                if n.s > A.s and (not B or n.s < B.s) then B = n end
+            end
         end
         if not B then return nil, "Glide: there is no next note to glide to" end
         items[1] = glide_item(take, A, B)
@@ -1963,6 +1968,9 @@ local function clear_curve(take, cb)
         if #ns == 0 then S.status = "Clear curve: select a note (Shift+Win click)"; return end
         local removed = 0
         for _, n in ipairs(ns) do removed = removed + reset_note(take, n) end
+        local lk = pers_load(take).link
+        for _, n in ipairs(ns) do lk[n.s .. ":" .. n.pitch] = nil end          -- a flat note is connected to nothing
+        pers_save(take)
         glide = nil; written = nil
         S.status = string.format("Clear curve: %d notes flat, %d bends removed", #ns, removed)
         return
@@ -2389,6 +2397,19 @@ local function glide_trial(take)
         end
     end
     S.hold_on = hold_was; S.glide_writing = false
+    do          -- a glide that arrives on the pitch of its note is a connection, the same as one made in Freehand with the red end point (14 Dec 2026):
+        -- stored as a link of the note it leaves, so Freehand shows the cyan ring and keeps the end on that note. A glide that ends elsewhere is no
+        -- connection: an older one of that note is forgotten. AutoConnect starts from flat notes: their old connections go first.
+        local lk = pers_load(take).link
+        if G.ac then for _, n in ipairs(glide_notes(take)) do lk[n.s .. ":" .. n.pitch] = nil end end
+        for _, it in ipairs(G.items) do
+            if it.touched then
+                local k = it.note.s .. ":" .. it.note.pitch
+                if math.abs((it.gv or 0) - (it.tv or -99)) <= 8 then lk[k] = { s = it.B.s, p = it.B.pitch } else lk[k] = nil end
+            end
+        end
+        pers_save(take)
+    end
     G.written = any
     written = nil
     local _, h = reaper.MIDI_GetHash(take, false, "")

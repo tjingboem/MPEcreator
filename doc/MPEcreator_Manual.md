@@ -122,6 +122,7 @@ In Freehand and Points a small red dot sits on the right edge of the box, at the
 - **The connection stays.** When you press Apply, the connection is stored with the MIDI item, so it is still there when you open the project again. A cyan ring round the red end point shows that this end is connected. If you stretch or shift the box afterwards and press Apply, the end of the curve goes back onto the destination note by itself, without another Apply.
 - **Detaching.** Select the note with the connection, then Shift+Win+Alt and click the destination note. The connection is removed, the curve stays as it was written, and your first note stays selected.
 - **Good to know.** The destination note is not changed: it keeps its channel and its pitch. If you move the destination note or change its pitch, the curve does not follow; the status line says the destination is gone, and you can detach.
+- **One kind of connection for both modes.** A glide made in Connect notes that arrives on the pitch of its note is a connection too, stored the same way. Select that note in Freehand and its red end point has the cyan ring; select it alone in Connect notes and it glides to the note it is connected to (also one made in Freehand), not simply to the next note in time. A glide whose end spot you put elsewhere is no connection, and an older connection of that note is forgotten. Clear curve in Connect notes forgets the connections of the notes it makes flat. Cancel takes a connection back together with its curve.
 
 ## The buttons on the roll
 
@@ -263,7 +264,7 @@ Every selected note shows a red line over the note (with a > in its middle that 
 
 The neutral line of a selected note is as long as the note itself. After Apply a written connection is drawn to where its curve arrives.
 
-Drag the end spot up or down. Near the ring's pitch it clicks onto it. A plain click on the end spot puts it on the ring's pitch at once. When you let go, the line is written to the pitch bends of the note's channel (relative to that note's own pitch) and shown green. After the end of the glide the last pitch holds. Only a glide whose end spot you touch is written; the others stay as they are. With one note selected it glides to the next note in time, whether that one is selected or not.
+Drag the end spot up or down. Near the ring's pitch it clicks onto it. A plain click on the end spot puts it on the ring's pitch at once. When you let go, the line is written to the pitch bends of the note's channel (relative to that note's own pitch) and shown green. After the end of the glide the last pitch holds. Only a glide whose end spot you touch is written; the others stay as they are. With one note selected it glides to the next note in time, whether that one is selected or not; if the note is already connected (in Freehand or here), it glides to that note instead.
 
 In Connect notes there are no yellow lines (the glide is the red line; the yellow line returns when you choose another mode), and no white box. The grey curves are shown only for the notes that have no red line (the notes you have not selected), so you can still see what is written elsewhere.
 
