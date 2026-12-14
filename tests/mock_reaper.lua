@@ -465,8 +465,9 @@ step()
 mouse(px(100), py(60), SHIFTWIN); step()
 for i = 1, 10 do mouse(px(100 + i * 60), py(60) - i * 4, SHIFTWIN); step() end
 mouse(px(700), py(60) - 40, 0); step()
-check(W.notes[1].ch == 0 and W.notes[2].ch == 1 and W.notes[3].ch == 2, "notes of an MPE score keep their channels")
-check(#ccs_on(0) > 3, "the bends went to the note's own channel (index 0)")
+-- (his decision 14 Dec 2026: channel 1 is the manager channel, so even in an MPE score the note on it moves to a member channel)
+check(W.notes[1].ch == 3 and W.notes[2].ch == 1 and W.notes[3].ch == 2, "notes of an MPE score keep their channels, the channel-1 note moves to channel 4 (" .. W.notes[1].ch .. ")")
+check(#ccs_on(0) == 0 and #ccs_on(3) > 3, "the bends went to the moved note's channel (index 3), none on the manager channel")
 -- a take that is NOT MPE (a chord on one channel) still gets its notes spread
 W.ccs = {}
 W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = false }, { s = 0, e = 960, ch = 1, pitch = 64, sel = false } }
@@ -3140,6 +3141,79 @@ check(not S99.sess and not S99.in_edit, "(99) Apply ends the session")
 S99.test_handles = true
 MPECREATOR_TEST.reset_boxes()
 MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (100) a note on the manager channel (1) moves to a free member channel when it is edited, also through the session (strokes, steps, Apply)
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(false)
+local S100 = MPECREATOR_TEST.S()
+S100.test_handles = false
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 0, pitch = 60, sel = true }, { s = 1450, e = 1900, ch = 0, pitch = 64, sel = false }, { s = 600, e = 1000, ch = 0, pitch = 66, sel = false } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(700), py(60) - 25, SHIFTWIN); step()
+for i = 1, 10 do mouse(px(700 + i * 40), py(60) - 25 - i * 2, SHIFTWIN); step() end
+mouse(px(1100), py(60) - 45, 0); step(8)
+local bx = MPECREATOR_TEST.box()
+local cxm = (px(bx.lo) + px(bx.hi)) / 2
+mouse(cxm, py(60), SHIFTWIN); step(); mouse(cxm + 30, py(60) - 20, SHIFTWIN); step(); mouse(cxm + 30, py(60) - 20, 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+check(W.notes[1].ch ~= 0, "(100) the note moved off the manager channel (" .. tostring(W.notes[1].ch) .. ")")
+S100.test_handles = true
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (101) the channel check when a note is selected (14 Dec 2026): a single selected note gets a member channel at once, with its bends
+MPECREATOR_TEST.reset_boxes()
+local S101 = MPECREATOR_TEST.S()
+local function bend(ppq, ch, v) return { ppq = ppq, msg = 0xE0, ch = ch, m2 = v & 0x7F, m3 = v >> 7 } end
+-- (a) a channel-1 note in a single-channel take: moves to channel 2 (index 1) as soon as it is selected, its curve goes along
+W.ccs = { bend(479, 0, 8192), bend(600, 0, 9000), bend(900, 0, 9500) }
+W.notes = { { s = 480, e = 1440, ch = 0, pitch = 60, sel = false }, { s = 1500, e = 1900, ch = 0, pitch = 64, sel = false } }
+want_tool = 1; step(4)
+check(W.notes[1].ch == 0, "(101) nothing moves while no note is selected")
+W.notes[1].sel = true; step(4)
+check(W.notes[1].ch == 1, "(101) the selected channel-1 note moved to channel 2 (" .. W.notes[1].ch .. ")")
+check(#ccs_on(0) == 0 and #ccs_on(1) == 3, "(101) its bends went along (" .. #ccs_on(0) .. " left on 1, " .. #ccs_on(1) .. " on 2)")
+check((S101.status or ""):find("channel 1 to channel 2", 1, true) ~= nil, "(101) the status says so (" .. tostring(S101.status) .. ")")
+check(W.notes[2].ch == 0, "(101) the unselected note stays")
+-- (b) REAPER's Undo puts it back while it stays selected: it is not moved again
+W.notes[1].ch = 0; W.ccs = { bend(479, 0, 8192), bend(600, 0, 9000), bend(900, 0, 9500) }; step(4)
+check(W.notes[1].ch == 0, "(101) after an Undo of the move the note is not moved again while it stays selected")
+-- (c) deselected and selected again: checked again
+W.notes[1].sel = false; step(2); W.notes[1].sel = true; step(4)
+check(W.notes[1].ch == 1, "(101) selected again: moved again")
+-- (d) a note on a member channel with no overlap stays
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 4, pitch = 60, sel = false } }
+step(2); W.notes[1].sel = true; step(4)
+check(W.notes[1].ch == 4, "(101) a note on a member channel with nothing overlapping keeps it")
+-- (e) Never move notes: a channel-1 note stays
+S101.keep_channels = true
+W.notes = { { s = 480, e = 1440, ch = 0, pitch = 60, sel = false } }
+step(2); W.notes[1].sel = true; step(4)
+check(W.notes[1].ch == 0, "(101) with Never move notes the channel-1 note stays")
+S101.keep_channels = false
+-- (f) an MPE score that uses all member channels somewhere: the channel-1 note goes to a member channel that is quiet at that time
+W.ccs = {}
+W.notes = { { s = 4000, e = 4500, ch = 0, pitch = 60, sel = false }, { s = 4000, e = 4500, ch = 1, pitch = 64, sel = false } }
+for c = 2, 15 do W.notes[#W.notes + 1] = { s = (c - 2) * 100, e = (c - 2) * 100 + 90, ch = c, pitch = 40 + c, sel = false } end
+W.notes[#W.notes + 1] = { s = 4100, e = 4400, ch = 2, pitch = 70, sel = false }
+step(2); W.notes[1].sel = true; step(4)
+local ch1 = W.notes[1].ch
+check(ch1 ~= 0 and ch1 ~= 1 and ch1 ~= 2, "(101) MPE score: the channel-1 note went to a member channel that is free at that time (" .. ch1 .. ")")
+-- (g) Connect notes mode: the same check
+want_tool = 6; step(2)
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 0, pitch = 60, sel = false }, { s = 1500, e = 1900, ch = 0, pitch = 64, sel = false } }
+step(2); W.notes[1].sel = true; step(4)
+check(W.notes[1].ch == 1, "(101) in Connect notes mode the selected channel-1 note moves too (" .. W.notes[1].ch .. ")")
+want_tool = 1; step(2)
+W.notes[1].sel = false; step(2)
+MPECREATOR_TEST.reset_boxes()
 end
 
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))

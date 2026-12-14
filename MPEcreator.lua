@@ -426,8 +426,11 @@ local function choose_channel(take, note)
         used[n.ch] = true
         if i - 1 ~= note.idx and overlaps(note.s, note.e, n.s, n.e) then busy[n.ch] = true end
     end
-    -- a score that is already MPE (several channels, never two overlapping notes on one channel) keeps every note on its own channel
-    if S.keep_channels or cache.mpe_like then return note.ch end
+    -- a score that is already MPE (several channels, never two overlapping notes on one channel) keeps every note on its own channel, except a note on
+    -- channel 1: that is the manager channel, a bend there moves every sounding note (his decision 14 Dec 2026)
+    if S.keep_channels then return note.ch end
+    local mpe_ch1 = cache.mpe_like and S.members_only and note.ch == 0
+    if cache.mpe_like and not mpe_ch1 then return note.ch end
     if not S.members_only then
         if not busy[note.ch] then return note.ch end
         for ch = 0, 15 do if not busy[ch] then return ch end end
@@ -436,6 +439,19 @@ local function choose_channel(take, note)
     if note.ch >= 1 and not busy[note.ch] then return note.ch end
     for ch in pairs(cache.chan_used) do used[ch] = true end
     for ch = 1, 15 do if not used[ch] then return ch end end
+    if mpe_ch1 then          -- an MPE score uses many channels: a member channel with no note sounding at that time (2 ticks room on both sides)
+        local last = {}
+        for _, n in ipairs(cache.notes) do if n.ch >= 1 and n.e <= note.s - 2 then last[n.ch] = math.max(last[n.ch] or -1, n.e) end end
+        local best
+        for ch = 1, 15 do
+            local free = true
+            for i, n in ipairs(cache.notes) do
+                if i - 1 ~= note.idx and n.ch == ch and n.s < note.e + 2 and n.e + 2 > note.s then free = false break end
+            end
+            if free and (not best or (last[ch] or -1) < (last[best] or -1)) then best = ch end          -- the channel that was quiet longest
+        end
+        if best then return best end
+    end
     local over, list = 0, {}
     for i, n in ipairs(cache.notes) do if i - 1 ~= note.idx and n.ch == note.ch and overlaps(note.s, note.e, n.s, n.e) then over = over + 1 end end
     for ch = 0, 15 do if used[ch] then list[#list + 1] = tostring(ch + 1) end end
@@ -652,7 +668,18 @@ local function write_curve(take, note, events, label, lead)
     mark_managed(take, ch)
     reaper.Undo_BeginBlock2(0)
     reaper.MIDI_Sort(take)
-    if ch ~= note.ch then reaper.MIDI_SetNote(take, note.idx, nil, nil, nil, nil, ch, nil, nil, true) end
+    if ch ~= note.ch then
+        -- the note is looked up again after the sort (its index may have changed), by start, pitch and the channel it has now
+        local nidx = note.idx
+        local _, nn = reaper.MIDI_CountEvts(take)
+        for i = 0, nn - 1 do
+            local okn, _, _, s_, _, c_, p_ = reaper.MIDI_GetNote(take, i)
+            if okn and s_ == note.s and p_ == note.pitch and c_ == note.ch then nidx = i; break end
+        end
+        reaper.MIDI_SetNote(take, nidx, nil, nil, nil, nil, ch, nil, nil, true)
+        local okc, _, _, _, _, c2 = reaper.MIDI_GetNote(take, nidx)
+        if okc and c2 ~= ch then S.status = string.format("warning: the note did not move to channel %d (it is on %d)", ch + 1, c2 + 1) end
+    end
     -- delete this channel's pitch bends inside the note; remember whether one already sits just before it (the neutral reset)
     local has_reset = false
     -- The pitch must hold after note-off, or the release of the sound flips back to 0. So a neutral bend sitting exactly at note-off (left by
@@ -1607,6 +1634,7 @@ local function pstroke_trial(take)
     if not n or not out then S.status = S.lim_note or "nothing to write"; return false end
     local ch = write_curve(take, n, out, "pitch curve (stroke waiting)", lead)
     if not ch then S.status = "refused: no free member channel (2-16) left in this take; " .. (S.refuse_why or ""); return false end
+    S.chan_note = string.format("note channel %d -> %d%s", n.ch + 1, ch + 1, (cache.mpe_like and ch == n.ch and ch ~= 0) and ", the take looks like MPE: notes keep their channel" or "")
     local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
     if lead then
         pers_set(take, "raw", note_key(take, n), { hash = hashstr(C.serialize(note_bends(take, moved, ch))), raw = raw })
@@ -2150,6 +2178,47 @@ local function paste_box(take)
     S.status = string.format("Paste: the box was put on %d notes, still waiting: Apply to finish, Cancel to take it back", done)
 end
 
+-- Notes move to other channels and take their pitch bends along (reset, lead-in, curve and tail). plan = { { note = <note_info>, to = ch }, ... }.
+-- Used by Assign channels and by the channel check when a note is selected. One undo step. Returns the number of bends carried (-1: failed, undone).
+S.move_notes = function(take, plan, undo_name)
+    -- where each moving note's bends are, on its old channel (found before anything changes)
+    local ranges = {}
+    for _, pl_ in ipairs(plan) do
+        local n = pl_.note
+        local lim = chan_limit(n)
+        local lo = (find_leadin(take, n, n.ch) or n.s) - 1
+        local stop = math.min(lim, C.tail_chain(cache.ev[n.ch] or {}, n.e, lim, gap_ppq(take, n.e)) or n.e)
+        ranges[#ranges + 1] = { lo = lo, hi = stop, from = n.ch, to = pl_.to }
+    end
+    reaper.Undo_BeginBlock2(0)
+    for _, pl_ in ipairs(plan) do
+        reaper.MIDI_SetNote(take, pl_.note.idx, nil, nil, nil, nil, pl_.to, nil, nil, true)
+    end
+    reaper.MIDI_Sort(take)
+    local stream = read_stream(take)
+    local moved = 0
+    if stream then
+        for _, e in ipairs(stream.evs) do
+            for _, r in ipairs(ranges) do
+                if e.ppq >= r.lo and e.ppq <= r.hi and is_bend(e, r.from) then
+                    e.msg = string.char(0xE0 | r.to, e.msg:byte(2), e.msg:byte(3))
+                    moved = moved + 1
+                    break
+                end
+            end
+        end
+        local _, n0, c0, t0 = reaper.MIDI_CountEvts(take)
+        reaper.MIDI_SetAllEvts(take, stream_to_buf(stream.evs))
+        local _, n1, c1, t1 = reaper.MIDI_CountEvts(take)
+        if n1 ~= n0 or c1 ~= c0 or t1 ~= t0 then reaper.MIDI_SetAllEvts(take, stream.buf); moved = -1 end
+    end
+    reaper.MIDI_Sort(take)
+    for _, r in ipairs(ranges) do mark_managed(take, r.to) end
+    reaper.Undo_EndBlock2(0, undo_name, -1)
+    S.raw_key = nil
+    return moved
+end
+
 -- ---------- Assign channels: the selected notes get channels so that no release is cut off ----------
 -- A note keeps its channel while it needs it: from its start until its end plus the release time (the last pitch is held that long). A later
 -- note may take that channel only after that. The channels already used by the other notes of the take are respected. A note that changes
@@ -2211,41 +2280,7 @@ local function assign_channels(take, single_next, targets)          -- single_ne
         S.status = #failed > 0 and string.format("Assign channels: %d notes could not be placed (no free channel)", #failed) or "Assign channels: the notes are already on separate channels"
         return 0, #failed
     end
-    -- where each moving note's bends are, on its old channel (found before anything changes)
-    local ranges = {}
-    for _, pl_ in ipairs(plan) do
-        local n = pl_.note
-        local lim = chan_limit(n)
-        local lo = (find_leadin(take, n, n.ch) or n.s) - 1
-        local stop = math.min(lim, C.tail_chain(cache.ev[n.ch] or {}, n.e, lim, gap_ppq(take, n.e)) or n.e)
-        ranges[#ranges + 1] = { lo = lo, hi = stop, from = n.ch, to = pl_.to }
-    end
-    reaper.Undo_BeginBlock2(0)
-    for _, pl_ in ipairs(plan) do
-        reaper.MIDI_SetNote(take, pl_.note.idx, nil, nil, nil, nil, pl_.to, nil, nil, true)
-    end
-    reaper.MIDI_Sort(take)
-    local stream = read_stream(take)
-    local moved = 0
-    if stream then
-        for _, e in ipairs(stream.evs) do
-            for _, r in ipairs(ranges) do
-                if e.ppq >= r.lo and e.ppq <= r.hi and is_bend(e, r.from) then
-                    e.msg = string.char(0xE0 | r.to, e.msg:byte(2), e.msg:byte(3))
-                    moved = moved + 1
-                    break
-                end
-            end
-        end
-        local _, n0, c0, t0 = reaper.MIDI_CountEvts(take)
-        reaper.MIDI_SetAllEvts(take, stream_to_buf(stream.evs))
-        local _, n1, c1, t1 = reaper.MIDI_CountEvts(take)
-        if n1 ~= n0 or c1 ~= c0 or t1 ~= t0 then reaper.MIDI_SetAllEvts(take, stream.buf); moved = -1 end
-    end
-    reaper.MIDI_Sort(take)
-    for _, r in ipairs(ranges) do mark_managed(take, r.to) end
-    reaper.Undo_EndBlock2(0, "MPEcreator: assign channels", -1)
-    S.raw_key = nil
+    local moved = S.move_notes(take, plan, "MPEcreator: assign channels")
     S.status = string.format("Assign channels: %d notes moved, %d bends carried along%s", #plan, math.max(moved, 0), #failed > 0 and string.format("; %d notes could not be placed (no free channel)", #failed) or "")
     return #plan, #failed
 end
@@ -3102,6 +3137,34 @@ local function frame()
             end
         end
     end
+    do          -- the channel check: a newly selected single note gets a channel of its own (member channel 2-16) before anything is drawn on it.
+        -- The same for Freehand, Points and Connect notes: every mode writes pitch bends on the note's channel. Not while something of another
+        -- note waits (it is applied first) or a stroke is on; a note that was checked once is not checked again until it is deselected (so REAPER's
+        -- Undo of the move stays undone).
+        local cs = S.enabled and sel_note(st.take)
+        if not cs then S.chk_key = nil
+        else
+            local key = bkey(st.take, cs)
+            local other = (pend and pend.key ~= key) or (pstroke and pstroke.key ~= key) or paste or glide or stroke or conn or sel_fix
+            if S.chk_key ~= key and not other then
+                S.chk_key = key
+                S.refuse_why = nil
+                local to = choose_channel(st.take, cs)
+                if to and to ~= cs.ch then
+                    local why = cs.ch == 0 and "channel 1 is the manager channel" or "another note overlaps it on that channel"
+                    local moved = S.move_notes(st.take, { { note = cs, to = to } }, string.format("MPEcreator: note to channel %d", to + 1))
+                    refresh_cache(st.take)
+                    if moved < 0 then S.status = "the note could not be moved to another channel (the take was left as it was)"
+                    else
+                        S.status = string.format("note moved from channel %d to channel %d (%s)", cs.ch + 1, to + 1, why)
+                        if S.sess and S.sess.take == st.take then S.sess_push(st.take, string.format("channel %d -> %d", cs.ch + 1, to + 1)) end
+                    end
+                elseif not to then
+                    S.status = "this note has no channel of its own and none is free: " .. (S.refuse_why or "all member channels are in use")
+                end
+            end
+        end
+    end
     if conn then
         local sn = S.enabled and sel_note(st.take)
         if sn and S.tool == 1 and bkey(st.take, sn) ~= conn.key and (state & 16) ~= 0 and not conn.dest then
@@ -3834,7 +3897,7 @@ local function frame()
                 if pstroke and pstroke.key == key then pstroke.pts = stroke_merge(pstroke.pts, clean)
                 else pstroke = { take = st.take, key = key, hash = cache.hash, note = n, pts = clean, snap = S.sess_snap(st.take) } end
                 if pstroke_trial(st.take) then
-                    S.status = string.format("stroke written to the pitch bends in %.0f ms, still green: Apply to finish it, Cancel to take it back; draw again to redo a stretch", S.t_trial or 0)
+                    S.status = string.format("stroke written to the pitch bends in %.0f ms (%s), still green: Apply to finish it, Cancel to take it back; draw again to redo a stretch", S.t_trial or 0, S.chan_note or "")
                 end
                 stroke = nil
                 goto done
