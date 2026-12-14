@@ -3497,5 +3497,43 @@ MPECREATOR_TEST.reset_boxes()
 MPECREATOR_TEST.write_now(true)
 end
 
+do
+-- (111) stretching the box to the right: the new end holds for the release time and then jumps to neutral; the old jump does not stay (his report 14 Dec 2026)
+local S111 = MPECREATOR_TEST.S()
+MPECREATOR_TEST.reset_boxes(); MPECREATOR_TEST.write_now(false)
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 3, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+S111.test_handles = false
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+MPECREATOR_TEST.import({ entry = { kind = "curve", name = "x", points = { { t = 0, v = 0.0 }, { t = 1, v = 1.0 } } } }); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+local b = MPECREATOR_TEST.box()
+local x, y = px(b.hi) + 14, py(60)
+mouse(x, y, SHIFTWIN); step(); mouse(x + 10, y, SHIFTWIN); step(); mouse(x + 60, y, SHIFTWIN); step(); mouse(x + 60, y, 0); step(8)
+local ev = ccs_on(3)
+table.sort(ev, function(p, q) return p.ppq < q.ppq end)
+local lastb, jumps = nil, 0
+for _, c in ipairs(ev) do local v = (c.m2 | (c.m3 << 7)) - 8192; if math.abs(v) > 8 then lastb = c elseif c.ppq > 1440 then jumps = jumps + 1 end end
+local jp = ev[#ev].ppq
+check(lastb and lastb.ppq > 1500 and lastb.shape == 0, "(111) the new end of the curve holds (square) (" .. tostring(lastb and lastb.ppq) .. " shape " .. tostring(lastb and lastb.shape) .. ")")
+check(jumps == 1 and lastb and jp == lastb.ppq + 3840, "(111) one jump to neutral, 2 s after the new end (" .. jumps .. " jumps, at " .. jp .. ")")
+-- shrinking it again: the curve ends at the new box end, holds 2 s, jumps; nothing of the old end stays after it
+b = MPECREATOR_TEST.box()
+x = px(b.hi) + 14
+mouse(x, y, SHIFTWIN); step(); mouse(x - 10, y, SHIFTWIN); step(); mouse(x - 50, y, SHIFTWIN); step(); mouse(x - 50, y, 0); step(8)
+local b3 = MPECREATOR_TEST.box()
+ev = ccs_on(3)
+table.sort(ev, function(p, q) return p.ppq < q.ppq end)
+local n3 = #ev
+local e1, e2 = ev[n3 - 1], ev[n3]
+check(b3.hi < b.hi - 80 and e1.ppq == b3.hi and e1.shape == 0 and math.abs((e1.m2 | (e1.m3 << 7)) - 8192) > 8, "(111) after shrinking, the curve ends at the new box end and holds (" .. b3.hi .. ": " .. e1.ppq .. " shape " .. tostring(e1.shape) .. ")")
+check((e2.m2 | (e2.m3 << 7)) == 8192 and e2.ppq == b3.hi + 3840, "(111) after shrinking, one jump 2 s after the new box end (" .. e2.ppq .. ")")
+S111.test_handles = true
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+end
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

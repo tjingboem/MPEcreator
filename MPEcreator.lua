@@ -390,6 +390,7 @@ local function limited(take, note, events, drawn, forced, edge, keep_after, hold
         local ce = curve_end_of(take, note)
         if ce and (not tail or ce > tail) then tail = ce end
     end
+    local cut          -- set below when the old end and its release jump are replaced: the result stops there
     if hi and hi >= note.e - 1 then          -- an edit of a stretch that reaches note-off or past it (into the release tail):
         -- the whole chain of bends after note-off counts, neutral ones too (a curve that went back to the pitch line after the note is still
         -- the curve): write_curve deletes that whole chain, so all of it must be in the result (14 Dec 2026: the part after a selection vanished,
@@ -397,6 +398,21 @@ local function limited(take, note, events, drawn, forced, edge, keep_after, hold
         local lim = math.huge          -- (two ticks before the next note on the channel, as chan_limit, which is defined further down)
         for _, n2 in ipairs(cache.notes) do if n2.ch == note.ch and n2.s > note.e and n2.s - 2 < lim then lim = n2.s - 2 end end
         local chain = C.tail_chain(cache.ev[note.ch] or {}, note.e, lim, gap_ppq(take, note.e))
+        -- the release jump (back to neutral S.hold_s after the end of the curve, or one tick after it) belongs to the OLD end: it is left out, so the
+        -- new end holds and write_curve sets a new jump after it (14 Dec 2026: after a stretch the end slid down to the old jump instead)
+        if chain then
+            local j
+            for i, e in ipairs(existing) do if e.ppq == chain then j = i end end
+            local a, b = j and existing[j - 1], j and existing[j]
+            if a and b.ppq > note.e and math.abs(b.value - 8192) <= 8 and math.abs(a.value - 8192) > 8
+               and (b.ppq - a.ppq <= 1 or reaper.MIDI_GetProjTimeFromPPQPos(take, b.ppq) - reaper.MIDI_GetProjTimeFromPPQPos(take, a.ppq) >= S.hold_s * 0.9) then
+                local copy = {}
+                for i, e in ipairs(existing) do if i ~= j then copy[#copy + 1] = e end end
+                existing, chain = copy, math.max(a.ppq, math.ceil(note.e) - 1)
+                if a.ppq <= math.max(hi, (forced or S.bypass) and drawn and drawn[2] or hi) and events[#events] then cut = math.max(events[#events].ppq, math.ceil(note.e)) end          -- the old end is replaced: the new curve ends where the edit ends (a shrunk box), its end value holds from there
+                if tail and tail >= b.ppq then tail = nil end
+            end
+        end
         if chain and (not tail or chain > tail) then tail = chain end
     end
     S.lim_note = string.format("%s ticks %.0f-%.0f of note %.0f-%.0f; %d existing bends kept as base", (S.bypass or forced) and "only the stretch:" or "limited to", lo, hi, note.s, note.e, #existing)
@@ -407,7 +423,15 @@ local function limited(take, note, events, drawn, forced, edge, keep_after, hold
             if e.ppq > hi and e.ppq <= hold_to and math.abs(e.value - 8192) > 8 then hold = nil; break end
         end
     end
-    return C.limit_events(existing, events, note.s, note.e, lo, hi, edge or 60, tail, math.min(note.s, lo), hold)
+    local out = C.limit_events(existing, events, note.s, note.e, lo, hi, edge or 60, tail, math.min(note.s, lo), hold)
+    if cut and hold and hold > cut then cut = hold end          -- (a line that holds to the end of its canvas keeps that hold)
+    if cut and out then          -- (write_curve deletes the whole old tail chain, so nothing of the old end survives after the cut)
+        local kept = {}
+        for _, e in ipairs(out) do if e.ppq <= cut then kept[#kept + 1] = e end end
+        if kept[#kept] and kept[#kept].ppq < cut then kept[#kept + 1] = { ppq = cut, value = kept[#kept].value } end
+        out = kept
+    end
+    return out
 end
 
 -- CC events are kept in ppq order (after MIDI_Sort): the index of the first event at or after `ppq`, by binary search, so edits only touch
@@ -1184,7 +1208,9 @@ local function pend_events(P)
             put(ppq, v)
         end
     end
-    if chi < rhi then put(chi + 1, 8192); put(rhi, 8192) end
+    -- where the old box was and the new one is not: neutral, except after a box that reached note-off: there the end value holds (the release hold
+    -- and the jump back to neutral follow it, his rule 14 Dec 2026)
+    if chi < rhi and b.hi < b.note.e - 1 then put(chi + 1, 8192); put(rhi, 8192) end
     return out, rlo, rhi
 end
 local function box_events(b, lo2, hi2, ky)

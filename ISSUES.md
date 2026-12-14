@@ -18,6 +18,7 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 
 ### 2. Wrong result (it does something, but not what it should)
 
+
 - 13 Dec - Freehand - scale the box (top or bottom handle) - the start of the stroke stays attached to the middle of the pitch instead of scaling with the rest. A fix for the first and last bend is in (13 Dec), not yet confirmed in REAPER. (TODO.md: OPEN ISSUE 13 Dec)
 
 ### 3. Missing (something you expect is not there)
@@ -39,6 +40,7 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 
 ## Done
 
+- 14 Dec - Freehand - drag the right handle of a box whose curve ends high - a line slid down to the middle of the pitch after the box (fixed: the end holds for the release time after the box, then jumps; stretch and shrink; commit "release hold after a box edit")
 - 14 Dec - Freehand - Edit, Import Latest, drag a box handle - the drag became a stroke and added a peak (fixed: the import becomes a step, the handle scales; commit "handle after import")
 - 14 Dec - Freehand - selection inside the white box - the red end point jumped to the selection edge; dragging it erased the curve after it (f407b52)
 - 14 Dec - Freehand - Shift+Ctrl+Win drag in a default white box in edit mode - the selection became the white box (f407b52)
