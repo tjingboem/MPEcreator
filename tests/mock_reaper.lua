@@ -1040,6 +1040,7 @@ want_smooth = 0; step()
 
 do
 -- (24) a stroke can start exactly at the note start, at the pitch line (where the box's left edge is): it draws, the box does not move
+MPECREATOR_TEST.reset_boxes()          -- (no session or selection left by the tests before)
 W.ccs = {}
 W.notes = { { s = 0, e = 900, ch = 1, pitch = 60, sel = true } }
 want_tool = 1; want_smooth = 0; want_limit = false; step(8)
@@ -1060,6 +1061,7 @@ check(first and second and first.lo == second.lo, "...and the box did not move (
 end
 
 -- (25) the Smooth button next to Flat (top left of the roll) smooths the box content
+MPECREATOR_TEST.reset_boxes()          -- (no session or selection left by the tests before)
 W.ccs = {}
 W.notes = { { s = 0, e = 900, ch = 1, pitch = 60, sel = true } }
 want_tool = 1; want_smooth = 0; want_limit = false; step(8)
@@ -3309,6 +3311,70 @@ check(okt, "(104) Connect!: both notes of the chord glide to the later note, non
 reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
 want_tool = 1; step(4)
 for _, n in ipairs(W.notes) do n.sel = false end; step(2)
+MPECREATOR_TEST.reset_boxes()
+end
+
+do
+-- (105) the red end point belongs to the white box, not to a selection inside it (14 Dec 2026)
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(false)
+local S105 = MPECREATOR_TEST.S()
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(700), py(60) - 25, SHIFTWIN); step()
+for i = 1, 10 do mouse(px(700 + i * 40), py(60) - 25 - i * 2, SHIFTWIN); step() end
+mouse(px(1100), py(60) - 45, 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+S105.test_handles = false
+local outer = MPECREATOR_TEST.box()
+local ohi = outer.hi
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+mouse(px(800), py(60), SHIFTWIN | 4); step(); for i = 1, 6 do mouse(px(800 + i * 30), py(60), SHIFTWIN | 4); step() end; mouse(px(980), py(60), 0); step(8)
+check(MPECREATOR_TEST.box() and MPECREATOR_TEST.box().b.inner, "(105) a selection is shown inside the box")
+local ex, ey = MPECREATOR_TEST.endpt()          -- (roll coordinates: the roll starts at 100, 200 on the screen)
+ex, ey = ex + 100, ey + 200
+check(ex and math.abs(ex - px(ohi)) < 2, "(105) the red end point stays on the right edge of the white box (" .. tostring(ex) .. " vs " .. px(ohi) .. ")")
+local after = 0
+for _, c in ipairs(ccs_on(1)) do if c.ppq > 1000 then after = after + 1 end end
+mouse(ex, ey, SHIFTWIN); step(); mouse(ex, ey + 10, SHIFTWIN); step(); mouse(ex, ey + 20, SHIFTWIN); step(); mouse(ex, ey + 20, 0); step(8)
+check(not MPECREATOR_TEST.box().b.inner, "(105) a press on the end point ends the selection")
+local after2 = 0
+for _, c in ipairs(ccs_on(1)) do if c.ppq > 1000 then after2 = after2 + 1 end end
+check(after > 0 and after2 > 0, "(105) the curve after the selection stays (" .. after .. " -> " .. after2 .. " bends after tick 1000)")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
+S105.test_handles = true
+W.notes[1].sel = false; step(2)
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (106) in edit mode a Shift+Ctrl+Win drag inside a default white box (no box of your own) is a selection; the white box stays (14 Dec 2026)
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+local S106 = MPECREATOR_TEST.S()
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(700), py(60) - 25, SHIFTWIN); step()
+for i = 1, 16 do mouse(px(700 + i * 40), py(60) - 25 - i * 2, SHIFTWIN); step() end
+mouse(px(1340), py(60) - 45, 0); step(8)
+S106.test_handles = false
+local w0 = MPECREATOR_TEST.box()
+local wlo, whi = w0.lo, w0.hi
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+mouse(px(800), py(60), SHIFTWIN | 4); step(); for i = 1, 6 do mouse(px(800 + i * 30), py(60), SHIFTWIN | 4); step() end; mouse(px(980), py(60), 0); step(8)
+local b = MPECREATOR_TEST.box()
+check(b and b.b.inner and b.lo >= 790 and b.hi <= 990, "(106) the drag made a selection, not a new white box (" .. tostring(b and b.lo) .. "-" .. tostring(b and b.hi) .. ")")
+local ex = MPECREATOR_TEST.endpt()
+check(ex and math.abs(ex + 100 - px(whi)) < 2, "(106) the red end point stays on the white box")
+mouse(px(850), py(60), SHIFTWIN | 4); step(); mouse(px(850), py(60), 0); step(8)
+b = MPECREATOR_TEST.box()
+check(b and not b.b.inner and b.lo == wlo and b.hi == whi, "(106) a click ends the selection: the same white box is back (" .. tostring(b and b.lo) .. "-" .. tostring(b and b.hi) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
+S106.test_handles = true
+W.notes[1].sel = false; step(2)
 MPECREATOR_TEST.reset_boxes()
 end
 

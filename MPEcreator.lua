@@ -1061,7 +1061,7 @@ curve_end_of = function(take, note) local b = box_for(take, note, true); return 
 local box_memo = { key = nil, box = nil }
 local function end_isel()          -- the inner selection ends: the solid box it was made in is back
     if not isel then return end
-    boxes[isel.key] = isel.outer or nil
+    boxes[isel.key] = (isel.outer and not isel.outer.default) and isel.outer or nil          -- (a default box: no box of your own afterwards)
     isel = nil
     box_memo = { key = nil, box = nil }
 end
@@ -1735,8 +1735,14 @@ local function snap_pitch(take, mapper, n, ry)
     end
     return want, nil
 end
--- the end point of a box: the value of the curve at the right edge
+-- the end point of a box: the value of the curve at the right edge. The red end point always belongs to the white box (the canvas), never to a
+-- selection inside it (14 Dec 2026): with a selection, the box it was made in.
+S.endpt_box = function(b)
+    if b and b.inner and isel and isel.outer and isel.outer.lo then return { note = b.note, lo = isel.outer.lo, hi = isel.outer.hi } end
+    return b
+end
 local function endpt_xy(take, mapper, b)
+    b = S.endpt_box(b)
     refresh_cache(take)
     C.RANGE = S.range
     local v = C.value_at(cache.ev[b.note.ch] or {}, b.hi)
@@ -3534,6 +3540,7 @@ local function frame()
     if cur_box and S.tool == 1 and S.enabled and gesture and not stroke and inside and not btn and not lbtn and not S.bypass and (S.in_edit or S.test_handles) then
         local ex, ey, ev_ = endpt_xy(st.take, mapper, cur_box)
         if (rx - ex) ^ 2 + (ry - ey) ^ 2 <= (bh and 36 or 100) then eh = { x = ex, y = ey, v = ev_ } end          -- (where the dot and a box handle overlap, the handle wins unless the pointer is right on the dot)
+        if eh and cur_box.inner then end_isel(); cur_box = get_box(st.take) end          -- a press on the end point ends a selection first: the end point belongs to the white box
     end
     local preview = nil
     if gesture and S.snap then refresh_cache(st.take) end        -- the corners of all notes, read once per change of the take
@@ -3631,8 +3638,13 @@ local function frame()
             elseif S.bypass and cur_box and cur_box.note.s == note.s and cur_box.note.pitch == note.pitch then          -- step 7: a drag that starts inside a solid box selects a part of it
                 if pend then drop_pend(st.take); stroke.reedit = true end          -- (nothing has changed yet: the edit starts again on the selection)
                 local o = (isel and isel.key == bkey(st.take, note) and isel.outer) or (boxes[bkey(st.take, note)] and boxes[bkey(st.take, note)].locked and boxes[bkey(st.take, note)]) or nil
+                if not o and not cur_box.inner and S.in_edit then          -- in edit mode any white box is the canvas (14 Dec 2026): a drag inside it is a selection, also in a default box or one not
+                    local bk = boxes[bkey(st.take, note)]          -- yet fixed; when the selection ends that box comes back as it was (a default box stays a default box)
+                    o = bk and { lo = bk.lo, hi = bk.hi, At = bk.At, Ab = bk.Ab, locked = bk.locked, A = bk.A } or { lo = cur_box.lo, hi = cur_box.hi, At = cur_box.At, Ab = cur_box.Ab, default = true }
+                    if not o.lo then o.lo, o.hi = cur_box.lo, cur_box.hi end
+                end
                 local pp = mapper.ppq(rx)
-                if o and o.lo and pp >= o.lo and pp <= o.hi then stroke.inner = true; stroke.outer = { lo = o.lo, hi = o.hi, At = o.At, Ab = o.Ab, locked = o.locked } end
+                if o and o.lo and pp >= o.lo and pp <= o.hi then stroke.inner = true; stroke.outer = { lo = o.lo, hi = o.hi, At = o.At, Ab = o.Ab, locked = o.locked, default = o.default, A = o.A } end
                 local cur = isel and isel.key == bkey(st.take, note) and boxes[isel.key] or nil          -- a press on an edge of the existing selection moves that edge only
                 if cur and stroke.inner then
                     if math.abs(rx - mapper.x(cur.lo)) <= 8 and math.abs(rx - mapper.x(cur.lo)) <= math.abs(rx - mapper.x(cur.hi)) then stroke.edge = "l"

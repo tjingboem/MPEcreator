@@ -114,7 +114,7 @@ A box that has no curve takes its new size at once when you let go of a handle, 
 
 ### The red end point
 
-In Freehand and Points a small red dot sits on the right edge of the box, at the value of the curve there. It grows when the pointer comes near. Like the box handles, it only works in edit mode (press Edit first); outside edit mode you cannot move it or start a connection from it.
+In Freehand and Points a small red dot sits on the right edge of the box, at the value of the curve there. It grows when the pointer comes near. Like the box handles, it only works in edit mode (press Edit first); outside edit mode you cannot move it or start a connection from it. It belongs to the white box, the canvas: while a selection (cyan) is shown inside the box, the dot stays on the right edge of the white box, and pressing it ends the selection first.
 
 - **Moving it.** Drag it up or down: while you drag, thin red lines show the pitch of every other note, and the dot snaps to the nearest one. Let go and a line runs from the end of your curve to the dot, waiting for Apply. In Points the last handle is the end point.
 - **The box edge.** If you drag a box edge, it snaps onto the start or end of any note nearby (a thin red vertical line shows it), so a curve can end exactly where the next note starts.
@@ -217,10 +217,10 @@ Edit mode is one session on the take. It starts when you press Edit, or by itsel
 
 ### The selection
 
-- **Making a selection.** Press Edit first: a selection is made in edit mode only (outside it the status line says so). Edit mode goes on afterwards, now on the selection, and a click that ends the selection keeps it too. If the edit already has a change waiting, Apply or Cancel it first. In edit mode, Shift+Ctrl+Win and drag inside the box makes a selection: a cyan dashed box inside the white box. The white box stays, as high as the whole curve. The cyan border flashes, so it is not missed, and the title bar turns cyan. On a dashed box the same gesture still sets the box itself.
+- **Making a selection.** Press Edit first: a selection is made in edit mode only (outside it the status line says so). Edit mode goes on afterwards, now on the selection, and a click that ends the selection keeps it too. If the edit already has a change waiting, Apply or Cancel it first. In edit mode, Shift+Ctrl+Win and drag inside the box makes a selection: a cyan dashed box inside the white box. The white box stays, as high as the whole curve. The cyan border flashes, so it is not missed, and the title bar turns cyan. This holds for every white box, also the default box and a dashed one: the white box is the canvas, the selection is a window in it, and the white box never takes the size of the selection. To change the white box itself, drag its edge handles, or start the Shift+Ctrl+Win drag outside the white box.
 - **What it does.** Clear curve, Delete, Import, Copy and a Freehand stroke act only inside the selection. A stroke across the whole note changes only the selected stretch, and the curve outside it stays. Clear curve and Delete make the whole width of the selection flat, with hard edges, and Delete then ends the selection.
 - **Moving its edges.** Press with Shift+Ctrl+Win within about 8 pixels of the left or right cyan edge and drag: only that edge moves, the other stays. An edge stops at the white box, and it stays at least 4 ticks from the other edge. To make a new selection, press away from the two edges.
-- **Ending it.** A Shift+Ctrl+Win click ends the selection, and so does selecting another note. The solid box is then back as it was.
+- **Ending it.** A Shift+Ctrl+Win click ends the selection, and so does selecting another note or pressing the red end point. The white box is then back as it was (a default box stays a default box).
 
 ### Alt-smoothing
 
