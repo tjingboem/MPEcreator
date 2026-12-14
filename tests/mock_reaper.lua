@@ -49,6 +49,7 @@ R.MIDI_GetCC = function(_, i) local c = W.ccs[i + 1]; if not c then return false
 R.MIDI_DeleteCC = function(_, i) table.remove(W.ccs, i + 1) end
 R.MIDI_InsertCC = function(_, sel, mut, ppq, msg, ch, m2, m3) W.ccs[#W.ccs + 1] = { ppq = ppq, msg = msg, ch = ch, m2 = m2, m3 = m3 }; return true end
 R.MIDI_GetCCShape = function(_, i) local c = W.ccs[i + 1]; return true, c and c.shape or 0, 0 end
+R.RecursiveCreateDirectory = function(p) os.execute("mkdir -p '" .. p .. "'") return 1 end
 R.MIDI_SetCCShape = function(_, i, shape) W.ccs[i + 1].shape = shape end
 R.MIDI_Sort = function() table.sort(W.ccs, function(a, b) if a.ppq ~= b.ppq then return a.ppq < b.ppq end if a.ch ~= b.ch then return a.ch < b.ch end return (a.m2 | (a.m3 << 7)) < (b.m2 | (b.m3 << 7)) end) end
 R.MIDI_GetHash = function() local t = {} for _, c in ipairs(W.ccs) do t[#t + 1] = c.ppq .. c.ch .. c.m2 .. c.m3 end for _, n in ipairs(W.notes) do t[#t + 1] = "n" .. n.s .. "-" .. n.e .. "-" .. n.ch .. "-" .. n.pitch end return true, table.concat(t, ",") end
@@ -3564,6 +3565,59 @@ local x2, y2 = px(g2), py(60) - b2.At / 8192 * 48 * ROWH - 14
 mouse(x2, y2, SHIFTWIN); step(); mouse(x2, y2 - 10, SHIFTWIN); step(); mouse(x2, y2 - 30, SHIFTWIN); step(); mouse(x2, y2 - 30, 0); step(8)
 check(#S112.sess.hist == n0 + 2, "(112) the kept dot can be dragged again: one more step (" .. #S112.sess.hist .. ")")
 S112.test_handles = true
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+end
+do
+-- (113) Apply with a selection inside the white box: the selection is applied too and is gone; the white box is solid (his rule 14 Dec 2026)
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+local S113 = MPECREATOR_TEST.S()
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(700), py(60) - 25, SHIFTWIN); step()
+for i = 1, 16 do mouse(px(700 + i * 40), py(60) - 25 - i * 2, SHIFTWIN); step() end
+mouse(px(1340), py(60) - 45, 0); step(8)
+S113.test_handles = false
+local w0 = MPECREATOR_TEST.box()
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+mouse(px(800), py(60), SHIFTWIN | 4); step(); for i = 1, 6 do mouse(px(800 + i * 30), py(60), SHIFTWIN | 4); step() end; mouse(px(980), py(60), 0); step(8)
+check(MPECREATOR_TEST.box() and MPECREATOR_TEST.box().b.inner, "(113) setup: a selection is shown")
+mouse(px(820), py(60) + 20, SHIFTWIN); step(); for i = 1, 6 do mouse(px(820 + i * 25), py(60) + 20 - i * 3, SHIFTWIN); step() end; mouse(px(970), py(60) + 2, 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local b = MPECREATOR_TEST.box()
+check(b and not b.b.inner and b.b.locked and not S113.sess and not S113.in_edit, "(113) after Apply the selection is gone and the white box is solid (" .. tostring(b and b.lo) .. "-" .. tostring(b and b.hi) .. ", inner " .. tostring(b and b.b.inner) .. ", locked " .. tostring(b and b.b.locked) .. ")")
+check(b and b.lo <= w0.lo + 2 and b.hi >= w0.hi - 2, "(113) the white box is the whole box again, not the selection")
+S113.test_handles = true
+W.notes[1].sel = false; step(2)
+MPECREATOR_TEST.reset_boxes()
+end
+do
+-- (114) Capture: a file with the note, the box and the bends of every step of the session; the take does not change
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(false)
+local S114 = MPECREATOR_TEST.S()
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 3, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+S114.test_handles = false
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+MPECREATOR_TEST.import({ entry = { kind = "curve", name = "x", points = { { t = 0, v = 0.5 }, { t = 0.5, v = 0.9 }, { t = 1, v = 0.5 } } } }); step(8)
+local h0 = #W.ccs
+local d = os.tmpname(); os.remove(d)
+S114.capture_dir = d
+reaper.SetExtState("MPEcreator", "cmd", "capture", false); step(4)
+local fn = (MPECREATOR_TEST.status() or ""):match("captures/(%S+)")
+local fh = fn and io.open(d .. "/" .. fn)
+local txt = fh and fh:read("a") or ""
+if fh then fh:close() end
+check(txt:find("note: start 480, end 1440", 1, true) and txt:find("step 1 start", 1, true) and txt:find("take now", 1, true) and txt:find("stroke waiting", 1, true), "(114) the capture file has the note, the steps and the bends (" .. tostring(fn) .. ")")
+check(#W.ccs == h0, "(114) Capture changes nothing in the take")
+os.execute("rm -rf '" .. d .. "'")
+S114.capture_dir = nil
+S114.test_handles = true
 reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
 MPECREATOR_TEST.reset_boxes()
 MPECREATOR_TEST.write_now(true)

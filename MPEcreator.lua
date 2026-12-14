@@ -1741,6 +1741,17 @@ local function fix_box(take, note)
     boxes[key] = { lo = b.lo, hi = b.hi, At = b.At, Ab = b.Ab, locked = true }
     box_memo = { key = nil, box = nil }
 end
+S.isel_apply = function(take)          -- Apply with a selection inside the white box: the selection ends too, the white box is fixed (it fits the curve)
+    if not isel then return end
+    local key = isel.key
+    end_isel()
+    local c = boxes[key]
+    if c then c.locked = nil end
+    refresh_cache(take)
+    for _, n in ipairs(cache.notes) do
+        if bkey(take, n) == key then fix_box(take, find_note(take, n) or n) break end
+    end
+end
 local function apply_stroke(take)
     local n = find_note(take, pstroke.note)
     if not (n and pstroke.written) and not pstroke_trial(take) then pstroke = nil; return end
@@ -2218,9 +2229,73 @@ S.sess_apply = function(take)
     end
     local steps = #s.hist - 1
     S.sess = nil
+    S.isel_apply(take)
     written = nil
     S.status = steps > 0 and string.format("applied: %d step(s), the lines are final, the boxes fit them", steps) or "applied"
 end
+end
+-- Capture (History page): what the selected note's curve was at every step of the edit session, written to a text file in captures/, so a
+-- problem that cannot be repeated can still be looked at afterwards. Reads only; the take is not changed.
+S.capture = function(take)
+    local note = sel_note(take)
+    if not note then S.status = "Capture: select exactly one note"; return end
+    refresh_cache(take)
+    local L = {}
+    local function add(...) L[#L + 1] = string.format(...) end
+    local function f(v) return v == nil and "-" or tostring(v) end
+    add("MPEcreator capture %s", os.date("%Y-%m-%d %H:%M:%S"))
+    add("settings: range %s, release hold %s (%s s), smoothing %s, Smooth button %s, tool %s, members only %s, snap %s, show release %s",
+        f(S.range), f(S.hold_on), f(S.hold_s), f(S.smooth_amt), f(S.smooth_btn), f(S.tool), f(S.members_only), f(S.snap), f(S.show_release))
+    add("note: start %d, end %d, channel %d, pitch %d (ticks of the item; one bend unit = %.3f cents)", note.s, note.e, note.ch + 1, note.pitch, S.range * 100 / 8192)
+    local key = bkey(take, note)
+    local c = boxes[key]
+    add("box of your own: %s", c and string.format("lo %s hi %s At %s Ab %s locked %s", f(c.lo), f(c.hi), f(c.At), f(c.Ab), f(c.locked)) or "none (default box)")
+    local b = box_for(take, note)
+    if b then add("box shown: lo %s hi %s At %s Ab %s inner %s floor %s lim %s", f(b.lo), f(b.hi), f(b.At), f(b.Ab), f(b.inner), f(b.floor), f(b.lim)) end
+    if isel then add("selection: outer lo %s hi %s default %s", f(isel.outer and isel.outer.lo), f(isel.outer and isel.outer.hi), f(isel.outer and isel.outer.default)) end
+    if pend then
+        add("box edit waiting (%s): lo2 %s hi2 %s kt %s kb %s dv %s dt %s written %s, box lo %s hi %s At %s Ab %s", f(pend.label), f(pend.lo2), f(pend.hi2), f(pend.kt), f(pend.kb), f(pend.dv), f(pend.dt), f(pend.written), f(pend.b.lo), f(pend.b.hi), f(pend.b.At), f(pend.b.Ab))
+        for i, d in ipairs(pend.dots) do add("  dot %d: side %s u %.4f t2 %.4f k %.4f", i, f(d.side), d.u, d.t2, d.k) end
+    end
+    if pstroke then add("stroke waiting: %s, %d points, written %s", f(pstroke.label or "stroke"), #(pstroke.pts or {}), f(pstroke.written)) end
+    add("status: %s", f(S.status))
+    -- the bends of the note's channel around the note: value as offset from the pitch line (0 = no bend), s = held (square), l = line to the next
+    local function bends(ev, ch, n)
+        local out = {}
+        for _, e in ipairs(ev[ch] or {}) do
+            if e.ppq >= n.s - 200 and e.ppq <= n.e + 20000 then out[#out + 1] = string.format("%d:%d%s", e.ppq, e.value - 8192, e.square and "s" or "l") end
+        end
+        return #out > 0 and table.concat(out, " ") or "(none)"
+    end
+    local function find_in(notes)          -- the note in that step (its channel may differ)
+        for _, n in ipairs(notes or {}) do if n.s == note.s and n.pitch == note.pitch then return n end end
+    end
+    local sess = S.sess
+    if sess then
+        add("")
+        add("edit session: %d entries, now at %d", #sess.hist, sess.pos)
+        for i, e in ipairs(sess.hist) do
+            local sc = e.snap and e.snap.cache
+            local n = sc and find_in(sc.notes)
+            local bx = e.boxes and e.boxes[key]
+            add("step %d %s%s: channel %s; box %s", i, i == 1 and "start" or f(e.name), i == sess.pos and " (current)" or "", n and tostring(n.ch + 1) or "?",
+                bx and string.format("lo %s hi %s At %s Ab %s locked %s", f(bx.lo), f(bx.hi), f(bx.At), f(bx.Ab), f(bx.locked)) or "default")
+            add("  %s", n and bends(sc.ev, n.ch, n) or "(note not found in this step)")
+        end
+    else
+        add("")
+        add("no edit session")
+    end
+    add("")
+    add("take now (channel %d): %s", note.ch + 1, bends(cache.ev, note.ch, note))
+    local folder = S.capture_dir or (dir .. "captures")          -- (the mock test writes elsewhere)
+    reaper.RecursiveCreateDirectory(folder, 0)
+    local name = folder .. "/capture_" .. os.date("%Y%m%d_%H%M%S") .. ".txt"
+    local fh = io.open(name, "w")
+    if not fh then S.status = "Capture: could not write " .. name; return end
+    fh:write(table.concat(L, "\n"), "\n")
+    fh:close()
+    S.status = "Capture written: captures/" .. name:match("[^/\\]+$")
 end
 local function copy_box(take, cb)
     if not cb then S.status = "Copy: select exactly one note"; return end
@@ -3514,6 +3589,7 @@ local function frame()
                 cur_box = get_box(st.take); clear_curve(st.take, cur_box); active = nil
                 S.sess_push(st.take, "Clear curve")
             else S.status = "Clear curve: select exactly one note" end
+        elseif cmd == "capture" then S.capture(st.take)
         elseif cmd == "undo_hist" then S.sess_undo(st.take)
         elseif cmd == "redo_hist" then S.sess_redo(st.take)
         elseif cmd:sub(1, 5) == "hist_" then S.sess_goto(st.take, tonumber(cmd:sub(6)) or 1)
@@ -3540,6 +3616,7 @@ local function frame()
                 written = nil
                 S.status = erased and "box fixed: the curve outside it is erased (Undo brings it back)" or "box fixed: it keeps this size; press Edit to change it again"
             else S.status = "Apply arrived, but nothing is waiting" end
+            if S.tool ~= 6 and not stroke then S.isel_apply(st.take) end
         elseif cmd == "edit_box" then
             if S.tool == 6 or stroke or not cur_box then S.status = "Edit: select exactly one note (not in Connect notes)"
             elseif S.edit_changed then S.status = "something has changed: Apply or Cancel"
@@ -4522,13 +4599,16 @@ local function gui()
                 end
                 reaper.ImGui_EndChild(ctx)
             end
-            reaper.ImGui_SetCursorPos(ctx, 8, lst.y + lst.h + 6)
+            local cap = at("btn_capture", { x = 8, y = lst.y + lst.h + 6, w = 78, h = 19 })
+            if reaper.ImGui_Button(ctx, "Capture##hcapture", cap.w, cap.h) then reaper.SetExtState("MPEcreator", "cmd", "capture", false) end
+            tip("Writes the curve of the selected note at every step of this edit to a file in the captures folder, for Claude to look at. Press it right after something went wrong. Changes nothing.")
+            reaper.ImGui_SetCursorPos(ctx, 8, lst.y + lst.h + 32)
             reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), 0xD03030FF)
             reaper.ImGui_PushTextWrapPos(ctx, 352)
             reaper.ImGui_TextWrapped(ctx, S.status or "")
             reaper.ImGui_PopTextWrapPos(ctx)
             reaper.ImGui_PopStyleColor(ctx, 1)
-            reaper.ImGui_SetCursorPos(ctx, 8, lst.y + lst.h + 56)
+            reaper.ImGui_SetCursorPos(ctx, 8, lst.y + lst.h + 82)
             reaper.ImGui_Dummy(ctx, 344, 1)
         end
         if on_settings or S.test_both then settings_page() end
