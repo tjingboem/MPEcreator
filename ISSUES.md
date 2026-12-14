@@ -1,0 +1,47 @@
+# MPEcreator: issues
+
+One line per thing that went wrong or felt wrong. Write it the moment it happens, in your own words:
+
+    - date - mode - what I did - what I saw (screenshot name if there is one)
+
+Example:
+
+    - 14 Dec - Freehand - Smooth in a selection after the note - the curve after the selection was gone
+
+Put new lines under **New** at the bottom. Claude sorts them into the groups below, worst first, and moves them to **Done** with the commit when they are fixed and you have tried them in REAPER.
+
+## Open
+
+### 1. Loses work (a curve or a setting is gone)
+
+(none known)
+
+### 2. Wrong result (it does something, but not what it should)
+
+- 13 Dec - Freehand - scale the box (top or bottom handle) - the start of the stroke stays attached to the middle of the pitch instead of scaling with the rest. A fix for the first and last bend is in (13 Dec), not yet confirmed in REAPER. (TODO.md: OPEN ISSUE 13 Dec)
+
+### 3. Missing (something you expect is not there)
+
+- REAPER's own Undo (Ctrl+Z) after Apply takes back one step of the edit session, not the whole session in one go.
+
+### 4. Confusing (it works, but it is hard to know what to do)
+
+- The History page has no layout of its own in ReaLayout yet (the places are set in the code).
+
+### 5. Manual
+
+- The odt does not have the changes of 14 Dec yet: the channel check when a note is selected, one kind of connection for Freehand and Connect notes, the movable glide arrow, glides only to later notes, the white box as the canvas and the selection as a window in it (Shift+Ctrl+Win inside the box in edit mode makes a selection; a new box needs a drag that starts outside it). The md has them.
+- The odt chapters "The box" (A smaller box) and "Editing part of a note" (Shift+Ctrl+Win: make the box) still describe the old rule for Shift+Ctrl+Win.
+
+## New
+
+(write here)
+
+## Done
+
+- 14 Dec - Freehand - selection inside the white box - the red end point jumped to the selection edge; dragging it erased the curve after it (f407b52)
+- 14 Dec - Freehand - Shift+Ctrl+Win drag in a default white box in edit mode - the selection became the white box (f407b52)
+- 14 Dec - Freehand - stroke or Smooth in a selection after the note end - the curve after the selection was gone (87f5d3c)
+- 14 Dec - Freehand - Ctrl on an edge handle in edit mode - refused with "a box edit waits" (87f5d3c)
+- 14 Dec - Connect notes - AutoConnect - a note glided to a note of its own chord and ended in empty space (18a1f6f)
+- 13 Dec - Freehand - a channel-1 note stayed on channel 1 after drawing and Apply (ca26566)

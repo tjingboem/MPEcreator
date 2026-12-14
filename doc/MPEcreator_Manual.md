@@ -62,6 +62,89 @@ A curve is measured in piano roll rows from the middle of the note: one row up i
 8. Play the note. You hear the pitch follow your line.
 9. Press Ctrl+Z to take it back. Every edit is one step.
 
+## Shortcut card
+
+The gestures on one page. The base is **Shift+Win** with the left mouse button (in Settings you can choose Win, Ctrl+Alt or an F-key instead: then read that wherever Shift+Win stands). Click = press and let go without moving; drag = press and move. The details are in the chapters after this one.
+
+**Every mode**
+
+| You want to | Keys | Good to know |
+|---|---|---|
+| Select one note (its white box shows) | Shift+Win click on the note | Its channel is checked at once |
+| Press a button on the roll | Shift+Win click on the button | |
+| Take back an edit after Apply | Ctrl+Z | Ctrl+Shift+Z brings it back |
+
+**Edit mode (Freehand and Points)**
+
+| You want to | Keys | Good to know |
+|---|---|---|
+| Start edit mode | **Edit** button | A stroke, Import, Paste, Clear curve, Smooth and Delete start it by themselves |
+| Go back one step | **Undo** button | **Redo** shows up when there is a step to go forward to |
+| Go to any step | **History** button, click the step | |
+| Keep everything | **Apply** button | |
+| Throw the whole session away | **Cancel** button | |
+
+**The white box** (press Edit first)
+
+| You want to | Keys | Good to know |
+|---|---|---|
+| Stretch or squeeze the curve in time | Shift+Win drag the left or right edge handle | With Alt: both ends together |
+| Scale the part above or below the pitch line | Shift+Win drag the top or bottom handle | With Alt: both sides |
+| Shift the curve | Shift+Win drag the round handle in the middle | |
+| Add a dot | Shift+Win press on the top or bottom line, drag | |
+| Remove a dot | Shift+Alt+Win click on it | |
+| Move only the box, not the curve | Shift+Ctrl+Win drag an edge handle | Also outside edit mode |
+| Make a new white box | Shift+Ctrl+Win drag, starting outside the white box | |
+| Get the default box back | Shift+Ctrl+Win click | When no selection is shown |
+
+**The selection** (press Edit first)
+
+| You want to | Keys | Good to know |
+|---|---|---|
+| Make a selection in the white box | Shift+Ctrl+Win drag inside the white box | Stroke, Smooth, Clear curve, Delete, Import and Copy then act only inside it |
+| Move one of its edges | Shift+Ctrl+Win drag within 8 px of a cyan edge | |
+| End it | Shift+Ctrl+Win click | Selecting another note or pressing the red end point ends it too |
+
+**The red end point** (press Edit first)
+
+| You want to | Keys | Good to know |
+|---|---|---|
+| Move the end of the curve | Shift+Win drag the red dot up or down | It snaps onto the pitches of other notes |
+| Connect the end to a later note | Shift+Win+Alt on the red dot, then Shift+Win+Alt on the note | A cyan ring shows the connection |
+| Detach a connection | Select the note, then Shift+Win+Alt on the note it is connected to | The curve stays |
+
+**Freehand**
+
+| You want to | Keys | Good to know |
+|---|---|---|
+| Draw a curve | Shift+Win drag inside the white box | Green until Apply |
+| Smooth a part while drawing | Hold Alt during that part | Base Shift+Win or Win only |
+| Replace only a stretch | Draw over less than 90 % of a note that has a curve | The ends blend into the old curve |
+| Smooth the box or the selection | **Smooth** button | How much: the Smooth slider in Settings |
+
+**Points**
+
+| You want to | Keys | Good to know |
+|---|---|---|
+| Move a handle | Shift+Win drag it | |
+| Bend a segment | Shift+Win drag the curve between two handles | |
+| Add a handle | Shift+Win double-click the curve | |
+| Delete a handle | Shift+Alt+Win click it | Base Shift+Win or Win only |
+| Draw a new curve | Shift+Win drag away from the curve | |
+
+**Connect notes**
+
+| You want to | Keys | Good to know |
+|---|---|---|
+| Select the notes | Ctrl+click or a rectangle (REAPER); Shift+Win click one at a time for the order "sequence" | |
+| Connect them | **Connect!** button | Seeds, Reach, Unconnected and the shapes decide how |
+| Set where a glide ends | Shift+Win drag the end spot up or down | It clicks onto the ring |
+| End on the next note's pitch | Shift+Win click the end spot | |
+| Bend a glide | Shift+Win drag the arrow: up or down how much, sideways where | It clicks onto the middle and onto 2/3 |
+| Remove a glide | Shift+Win click the arrow | |
+| Give all glides one shape | A preset button | |
+| Make the notes flat | **Clear curve** | Their connections are forgotten too |
+
 ## The window
 
 The window has the size of its contents and is 360 pixels wide. Hover over a control and a tooltip tells what it does. The title bar shows the state of MPEcreator by its colour: **yellow** while MPEcreator is on, **blinking green** while something waits for Apply or Cancel (it blinks in step with the Apply button), **cyan** while a selection exists (see The selection). When ReaSnap opens the window, the title says **MPEcreator #1**, #2 and so on, so that you can tell several windows apart.
@@ -98,7 +181,7 @@ Select one note, and a white box appears around its curve. The box shows what Fr
 
 - **Scaling.** Drag an edge (the small squares mark them). The left and right edges change the time. Their square handles sit a little outside the box (14 px), so the line of the edge itself is free: you can start a stroke exactly at the start of the note. The top and bottom handles sit outside the box too (14 px above the top line and below the bottom line, in the middle), so the lines stay free for dots and for drawing. These two handles change the time: the content is stretched or squeezed, and the right edge may go past the end of the note, up to the next note on the channel. The top handle scales only the part of the curve above the pitch line, and the bottom handle only the part below it, so the box can be taller on one side. With Alt (held when you press the handle) both together: the two end handles then both move towards or away from the middle of the box, and the top or bottom handle scales both sides by the same factor. After Apply the box fits the curve: as high above and as deep below the pitch line as the curve goes (at least one row each). A yellow preview follows the drag and the status line shows the factors. Wider content overwrites what is under the new box, on purpose; the edges blend in. Where the old box was and the new one is not, the pitch goes back to neutral.
 - **A box without a curve** can be resized too. Nothing is written, the box just has that size.
-- **A smaller box.** Shift+Ctrl+Win and a drag in any tool makes the box cover only that stretch. A Shift+Ctrl+Win click without a drag gives the default box back.
+- **A smaller box.** In edit mode, Shift+Ctrl+Win and a drag that starts outside the white box makes a new box over that stretch; a drag inside the white box makes a selection (see The selection). A Shift+Ctrl+Win click without a drag gives the default box back.
 - **Dots: warping the content.** Press (Shift+Win) on the top or bottom line, and a dot is added there (the cyan dot is drawn 14 px outside the line, like the other handles; grab it there to move it again); keep the button down and drag it. The square in the middle of an edge scales the whole box; the rest of the line adds dots. (A double-click does not work: REAPER does its own thing with it and inserts a note.) Dragging a dot up or down sets how strong the content is at that moment (the top edge scales what lies above the pitch line, the bottom edge what lies below it, separately); the straight line between the dots is the scale over time, and the ends stay at 1. Dragging a dot sideways moves that moment in time: the content before and after it is stretched or squeezed, so it is a time warp. Shift+Alt+Win click on a dot removes it. The yellow preview shows the result, and the dots are cyan squares.
 - **Shifting: the round handle.** In the middle of the box is a round handle. It is small until you point at it: when the pointer comes near, it grows to its full size, and it stays big while you drag it and while an edit waits, like the red end point. Press it (Shift+Win) and drag: up or down moves the whole curve above or below the note's pitch line, sideways slides it later or earlier in time. The shape stays the same. While you drag, the box moves with the content, and the yellow preview shows the result. A shift always waits for Apply (and can be combined with scaling and dots first). After Apply the box takes the size that fits the moved content: it grows if the curve went out of it. Sliding to the left, the part that moves before the start of the note is cut off (the curve then starts at the note start); to the right it stops at the next note on the channel. A box without a curve has no handle. Because the handle sits in the middle of the box, a Freehand stroke must not start exactly there.
 - **Moving only the box (Ctrl).** Hold Ctrl as well (Shift+Win+Ctrl) when you press an edge handle and drag: only the box moves, the curve is not touched while you drag, and the box becomes dashed. The left and right handles set where the box begins and ends, the top and bottom handles give the box more room above or below the curve. The edge snaps onto the start or end of a note nearby when the snap is on (a thin red vertical line shows it). Use it to make room for a lead-in or tail before you draw, or to narrow the box to one stretch.
@@ -228,7 +311,7 @@ Tick **Only inside the time selection** in Settings and drag a time selection in
 
 ### Shift+Ctrl+Win: make the box
 
-Add Ctrl to your gesture and drag across a stretch of the note: the white box takes that size (it may start before the note, back to just after the previous note on the channel, and run on into the release, up to the next note on the channel). Nothing is written. The box is then the region the tools work in: Freehand replaces only what is inside the box (a stroke drawn wider than the box is cut at its edges) and Clear curve flattens only the box. A Shift+Ctrl+Win click without a drag gives the default box back. No time selection is needed. This is for small corrections.
+Press Edit, add Ctrl to your gesture and drag across a stretch of the note, starting outside the white box: the white box takes that size (it may start before the note, back to just after the previous note on the channel, and run on into the release, up to the next note on the channel). Nothing is written. The box is then the region the tools work in: Freehand replaces only what is inside the box (a stroke drawn wider than the box is cut at its edges) and Clear curve flattens only the box. A Shift+Ctrl+Win click without a drag gives the default box back. No time selection is needed. This is for small corrections.
 
 ### The edit session and its steps
 
@@ -352,7 +435,7 @@ Two keys have the same meaning in Freehand and Points. Connect notes has its own
 | | Shift+Win | Shift+Ctrl+Win | Shift+Alt+Win | Shift+Ctrl+Alt+Win |
 |---|---|---|---|---|
 | | the tool's action | make the box | the opposite | the opposite, in the box |
-| Freehand | draw the curve | drag across: make the box; in a solid box: make a selection; the next stroke replaces only what is inside | draw: the line is smoothed (by the slider) | draw: smoothed, only inside the box |
+| Freehand | draw the curve | drag starting outside the white box: make the box; drag inside it: make a selection; the next stroke replaces only what is inside | draw: the line is smoothed (by the slider) | draw: smoothed, only inside the box |
 | Points | click: handles; drag a handle or a segment; drag away to draw; double-click adds a handle | draw: only that stretch is replaced | click on a handle: delete it | the same as with Ctrl |
 
 And at special places:
@@ -362,7 +445,7 @@ And at special places:
 | Shift+Win+Alt | on the red end point | start a connection to a note |
 | Shift+Win+Alt | on a note, while a connection waits | make the connection |
 | Shift+Win+Alt | on the destination note of a connection, with the source note selected | detach it |
-| Shift+Ctrl+Win | drag inside a solid box | make a selection |
+| Shift+Ctrl+Win | drag inside the white box (edit mode) | make a selection |
 | Shift+Ctrl+Win | drag at an edge of a selection | move that edge |
 | Shift+Ctrl+Win | drag on an edge handle of the box | move only the box |
 | Shift+Ctrl+Win | click | end the selection, or give the default box back |
