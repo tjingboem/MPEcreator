@@ -1261,7 +1261,7 @@ stroke_at(600, 800, 20)
 local ps = MPECREATOR_TEST.pstroke()
 check(ps ~= nil and #ps.pts > 3, "a stroke waits (green), points: " .. tostring(ps and #ps.pts))
 check(first_nonneutral() ~= nil and first_nonneutral() >= 550, "the waiting stroke is already in the pitch bends (first bend " .. tostring(first_nonneutral()) .. ")")
-stroke_at(700, 1000, 40)
+stroke_at(760, 1000, 40)          -- (not on the top handle of the box: that is a handle drag now)
 ps = MPECREATOR_TEST.pstroke()
 local lo, hi = math.huge, -math.huge
 local hasold, hasnew = false, false
@@ -3466,6 +3466,33 @@ for _, c in ipairs(ccs_on(1)) do if c.ppq > last109 and c.ppq < 3000 then last10
 check(last109 >= 1490 and math.abs(v109(1300) - 8192) < 10, "(109) after Smooth the curve after the selection is still there (last bend at " .. last109 .. ", " .. math.floor(v109(1300)) .. " at 1300; " .. tostring(MPECREATOR_TEST.status()) .. ")")
 reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
 S109.test_handles = true
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (110) Edit, Import, then drag a box handle: it scales the imported curve, it is no stroke (his report 14 Dec 2026)
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(false)
+local S110 = MPECREATOR_TEST.S()
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 3, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+S110.test_handles = false
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+MPECREATOR_TEST.import({ entry = { kind = "curve", name = "x", points = { { t = 0, v = 0.5 }, { t = 0.3, v = 0.8 }, { t = 0.6, v = 0.2 }, { t = 1, v = 0.5 } } } }); step(8)
+local b = MPECREATOR_TEST.box()
+check(MPECREATOR_TEST.pstroke() ~= nil, "(110) setup: the import waits")
+local nb0 = #ccs_on(3)
+local cm = py(60)
+local ty = cm - b.At / 8192 * 48 * ROWH - 14
+local hx = (px(b.lo) + px(b.hi)) / 2
+mouse(hx, ty, SHIFTWIN); step(); mouse(hx, ty - 10, SHIFTWIN); step(); mouse(hx, ty - 40, SHIFTWIN); step(); mouse(hx, ty - 40, 0); step(8)
+local b2 = MPECREATOR_TEST.box()
+check(b2.At > b.At * 2 and b2.lo == b.lo and b2.hi == b.hi, "(110) the top handle scaled the imported curve (" .. b.At .. " -> " .. b2.At .. "), no stroke: " .. tostring(MPECREATOR_TEST.status()))
+check(S110.sess and S110.sess.hist[2] and S110.sess.hist[2].name:find("import", 1, true) ~= nil, "(110) the import is a step of the session before the scaling")
+S110.test_handles = true
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
 MPECREATOR_TEST.reset_boxes()
 MPECREATOR_TEST.write_now(true)
 end

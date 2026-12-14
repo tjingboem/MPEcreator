@@ -39,6 +39,7 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 
 ## Done
 
+- 14 Dec - Freehand - Edit, Import Latest, drag a box handle - the drag became a stroke and added a peak (fixed: the import becomes a step, the handle scales; commit "handle after import")
 - 14 Dec - Freehand - selection inside the white box - the red end point jumped to the selection edge; dragging it erased the curve after it (f407b52)
 - 14 Dec - Freehand - Shift+Ctrl+Win drag in a default white box in edit mode - the selection became the white box (f407b52)
 - 14 Dec - Freehand - stroke or Smooth in a selection after the note end - the curve after the selection was gone (87f5d3c)

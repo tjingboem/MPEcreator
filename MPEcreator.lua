@@ -3543,6 +3543,16 @@ local function frame()
     local bh = cur_box and S.tool ~= 6 and gesture and not stroke and inside and not btn and not lbtn and box_hit(mapper, cur_box, rx, ry) or nil          -- (no box in Glide mode)
     if S.bypass and bh and not (bh.kind == "edge" and not bh.line) then bh = nil end
     if bh and not S.in_edit and not S.bypass and not S.test_handles then bh = nil end          -- a solid box is not in edit mode: its handles do nothing until Edit is pressed (Ctrl edge handles still move only the box)
+    if pstroke and bh and S.sess and not S.test_handles and (bh.kind == "move" or not bh.line) then
+        -- a handle of the box while a stroke or an import waits (14 Dec 2026, his report: Edit, Import, drag a handle to scale it): the waiting
+        -- stroke becomes a step of the session, and the press goes on as a handle drag on the box as it is now
+        S.sess_flush(st.take)
+        refresh_cache(st.take)
+        cur_box = get_box(st.take)
+        bh = cur_box and box_hit(mapper, cur_box, rx, ry) or nil
+        if bh and bh.line and bh.kind ~= "move" then bh = nil end
+        if not bh then stroke = { tool = 5, kind = "none", note = cur_box and cur_box.note, pts = {}, x0 = rx, y0 = ry }; S.status = "the stroke was kept as a step; the box changed under the pointer, press the handle again" end
+    end
     if pstroke and bh and (bh.kind == "move" or bh.line) then bh = nil end          -- while a stroke waits the box cannot be edited: the round handle and the lines are free for the next stroke (only the square handles refuse)          -- Ctrl: only the edge handles (they move the box alone)
 
     local eh = nil          -- the red end point on the right edge of the box (Freehand)
@@ -3580,6 +3590,7 @@ local function frame()
         S.status = "end point: drag it up or down near the pitch of a note"
     elseif bh and pstroke and not cur_box.flat then
         S.status = "a stroke is waiting: Apply or Cancel it first"
+        stroke = { tool = 5, kind = "none", note = cur_box.note, pts = {}, x0 = rx, y0 = ry }          -- the press is used up (it went on as a stroke when the pointer left the handle)
     elseif bh and S.bypass then
         if pend and S.pend_changed(pend) and not cur_box.flat then
             S.status = "a box edit waits: Apply or Cancel it first"
