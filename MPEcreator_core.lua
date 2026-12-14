@@ -532,14 +532,17 @@ end
 -- goes on while the next event is at most `gap` ticks after the previous one, stops after a neutral jump (a neutral bend right after a bent one),
 -- and never passes `lim`. Returns the ppq of the last event of the tail, or nil when there is none.
 function M.tail_chain(events, note_e, lim, gap)
-    local prev, last, prev_neutral = note_e, nil, true
+    local prev, last, prev_neutral, prev_sq = note_e, nil, true, nil
     for _, e in ipairs(events) do
         if e.ppq >= note_e then
             if e.ppq > lim or e.ppq - prev > gap then break end
             local neutral = math.abs(e.value - 8192) <= 8
             last = e.ppq
-            if neutral and not prev_neutral and e.ppq - prev <= 1 then break end      -- the jump back to neutral ends the tail
-            prev, prev_neutral = e.ppq, neutral
+            -- the jump back to neutral ends the tail: a neutral bend one tick after a bent one that HOLDS (square). A curve that only crosses the
+            -- pitch line has a sloped (linear) bend before it and goes on (14 Dec 2026: a curve crossing the line at note-off lost its tail).
+            -- Events without shape information (square == nil) keep the old rule.
+            if neutral and not prev_neutral and e.ppq - prev <= 1 and prev_sq ~= false then break end
+            prev, prev_neutral, prev_sq = e.ppq, neutral, e.square
         end
     end
     return last

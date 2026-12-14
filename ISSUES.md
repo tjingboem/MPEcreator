@@ -21,7 +21,6 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 
 - 13 Dec - Freehand - scale the box (top or bottom handle) - the start of the stroke stays attached to the middle of the pitch instead of scaling with the rest. A fix for the first and last bend is in (13 Dec). 14 Dec: it happens now and then, not yet known when, so it cannot be repeated yet. When it happens: History page, Capture, and say the file name. (TODO.md: OPEN ISSUE 13 Dec)
 
-- 14 Dec - Freehand - a curve drawn past the note end - part of it shows white instead of yellow/green (two screenshots). White = the script does not count that part as the note's curve, so Clear curve or an edit may leave it behind. Cause not found yet (not repeated in the mock); waiting for a Capture of such a note.
 
 ### 3. Missing (something you expect is not there)
 
@@ -42,6 +41,7 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 
 ## Done
 
+- 14 Dec - Freehand - a curve drawn past the note end - part of it showed white (fixed: the curve crossed the pitch line with two bends one tick apart, which looked like the jump back to neutral; capture_20261214_151335; commit "white line")
 - 14 Dec - Freehand - the round handle moved the curve in pitch and time at once (changed: one drag goes one way, chosen by how it starts; commit "round handle one way")
 - 14 Dec - Freehand - Apply with a selection inside the white box - the selection stayed (fixed: Apply applies it and ends it, the white box is solid; commit "Apply ends the selection")
 - 14 Dec - Freehand - Edit, add a dot (cyan handle) on the box - it showed for a moment and disappeared (fixed: dots stay on the box after a step; a dot only added is no step; commit "dots stay")

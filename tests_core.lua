@@ -191,6 +191,9 @@ local tl2 = { { ppq = 1000, value = 9300 }, { ppq = 9000, value = 9500 } }
 check(C.tail_chain(tl2, 960, math.huge, gap) == 1000, "a gap of more than the allowed time ends the tail")
 check(C.tail_chain({ { ppq = 100, value = 9000 } }, 960, math.huge, gap) == nil, "no events after note-off = no tail")
 check(C.tail_chain({ { ppq = 1000, value = 8192 }, { ppq = 1500, value = 9000 } }, 960, math.huge, gap) == 1500, "a neutral event that is not a jump (a gap before it) does not end the tail")
+-- a curve that crosses the pitch line (a sloped bend, then one within 8 of neutral one tick later) is no jump: the tail goes on (his capture 14 Dec 2026)
+local cross = { { ppq = 1000, value = 8183, square = false }, { ppq = 1001, value = 8184, square = false }, { ppq = 1100, value = 8300, square = false }, { ppq = 1200, value = 8300, square = true }, { ppq = 1201, value = 8192, square = false } }
+check(C.tail_chain(cross, 960, math.huge, gap) == 1201, "a crossing of the pitch line one tick apart does not end the tail; the jump after the held end does")
 
 
 do
