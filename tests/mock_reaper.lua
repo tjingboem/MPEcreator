@@ -3243,6 +3243,17 @@ check(pl_ok, "(102) in Freehand the note is still connected")
 want_tool = 6; step(8)
 reaper.SetExtState("MPEcreator", "cmd", "flat_box", false); step(8)
 check(MPECREATOR_TEST.links() == 0, "(102) Clear curve in Connect notes forgets the connection (" .. MPECREATOR_TEST.links() .. ")")
+-- Freehand: Clear curve and Delete forget the connection too
+for _, cmd in ipairs({ "flat_box", "delete_box" }) do
+    want_tool = 6; W.notes[3].sel = true; step(8)
+    MPECREATOR_TEST.glide_all(); step(8)
+    reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+    W.notes[3].sel = false; want_tool = 1; step(8)
+    local before = MPECREATOR_TEST.links()
+    reaper.SetExtState("MPEcreator", "cmd", cmd, false); step(8)
+    reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+    check(before == 1 and MPECREATOR_TEST.links() == 0, "(102) Freehand " .. cmd .. " forgets the connection (" .. before .. " -> " .. MPECREATOR_TEST.links() .. ")")
+end
 want_tool = 1; step(4)
 W.notes[1].sel = false; step(2)
 MPECREATOR_TEST.reset_boxes()

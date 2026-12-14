@@ -1978,6 +1978,10 @@ local function clear_curve(take, cb)
     if not cb then S.status = "Clear curve: select exactly one note"; return end
     local n = find_note(take, cb.note)
     if not n then return end
+    local function unlink()          -- Freehand too: a cleared curve no longer arrives anywhere, its connection is forgotten (his decision 14 Dec 2026)
+        local lk = pers_load(take).link
+        if lk[n.s .. ":" .. n.pitch] then lk[n.s .. ":" .. n.pitch] = nil; pers_save(take) end
+    end
     local custom = partial_box(take, n)
     if not (custom and custom.lo) then
         local rlo = time_range(take, n)
@@ -1986,11 +1990,13 @@ local function clear_curve(take, cb)
             local out = limited(take, n, { { ppq = n.s, value = 8192 }, { ppq = math.max(n.s, math.ceil(n.e) - 1), value = 8192 } }, nil, false)
             local ch = out and write_curve(take, n, out, "flat", false)
             written = nil
+            if ch then unlink() end
             S.status = ch and "Clear curve: flat inside the time selection" or (S.lim_note or "nothing to change here")
             return
         end
     end
     flat_box(take, cb)
+    unlink()
 end
 -- ---------- Copy and paste of the box (Freehand and Points) ----------
 -- Copy takes the bends inside the white box of the one selected note (positions relative to the box start). Paste puts them, at their own size and
