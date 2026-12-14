@@ -390,6 +390,15 @@ local function limited(take, note, events, drawn, forced, edge, keep_after, hold
         local ce = curve_end_of(take, note)
         if ce and (not tail or ce > tail) then tail = ce end
     end
+    if hi and hi >= note.e - 1 then          -- an edit of a stretch that reaches note-off or past it (into the release tail):
+        -- the whole chain of bends after note-off counts, neutral ones too (a curve that went back to the pitch line after the note is still
+        -- the curve): write_curve deletes that whole chain, so all of it must be in the result (14 Dec 2026: the part after a selection vanished,
+        -- after a stroke and after Smooth)
+        local lim = math.huge          -- (two ticks before the next note on the channel, as chan_limit, which is defined further down)
+        for _, n2 in ipairs(cache.notes) do if n2.ch == note.ch and n2.s > note.e and n2.s - 2 < lim then lim = n2.s - 2 end end
+        local chain = C.tail_chain(cache.ev[note.ch] or {}, note.e, lim, gap_ppq(take, note.e))
+        if chain and (not tail or chain > tail) then tail = chain end
+    end
     S.lim_note = string.format("%s ticks %.0f-%.0f of note %.0f-%.0f; %d existing bends kept as base", (S.bypass or forced) and "only the stretch:" or "limited to", lo, hi, note.s, note.e, #existing)
     local hold          -- a line drawn inside a canvas whose rest is empty stops where you stopped: its last value holds to the end of the canvas
     if hold_to and keep_after and (S.bypass or forced) and hold_to >= hi - 2 then
@@ -3572,10 +3581,12 @@ local function frame()
     elseif bh and pstroke and not cur_box.flat then
         S.status = "a stroke is waiting: Apply or Cancel it first"
     elseif bh and S.bypass then
-        if pend and not cur_box.flat then
+        if pend and S.pend_changed(pend) and not cur_box.flat then
             S.status = "a box edit waits: Apply or Cancel it first"
         else
-            stroke = { tool = 5, kind = "boxedge", edge = bh, box = cur_box, note = cur_box.note, pts = {}, x0 = rx, y0 = ry, bypass = true }
+            local re = pend ~= nil          -- an unchanged edit (edit mode itself) does not refuse: it starts again on the moved box
+            if pend then drop_pend(st.take) end
+            stroke = { tool = 5, kind = "boxedge", edge = bh, box = cur_box, note = cur_box.note, pts = {}, x0 = rx, y0 = ry, bypass = true, reedit = re or nil }
             S.status = "box edge: only the box moves, the curve stays (Ctrl)"
         end
     elseif bh then
@@ -3840,6 +3851,7 @@ local function frame()
         if not S.test_handles and S.sess and pstroke then S.sess_flush(st.take) end          -- the end point is a step of the history at once
         stroke = nil
     elseif stroke and not gesture and stroke.tool == 5 and stroke.kind == "boxedge" then
+        if stroke.reedit then S.reedit = true; S.reedit_until = reaper.time_precise() + 1.5 end          -- (edit mode goes on, on the moved box)
         stroke = nil
         S.status = "box set: tools now work inside it (Apply erases the curve outside it)"
         elseif stroke and not gesture and stroke.tool == 5 then

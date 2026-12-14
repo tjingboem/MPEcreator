@@ -3378,5 +3378,97 @@ W.notes[1].sel = false; step(2)
 MPECREATOR_TEST.reset_boxes()
 end
 
+do
+-- (107) a stroke inside a selection keeps the curve after the selection (his screenshot 14 Dec 2026: the connection line after it was purged)
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+local S107 = MPECREATOR_TEST.S()
+W.notes = { { s = 240, e = 720, ch = 1, pitch = 60, sel = true }, { s = 720, e = 1000, ch = 2, pitch = 60, sel = false }, { s = 1500, e = 1800, ch = 3, pitch = 64, sel = false } }
+W.ccs = {}
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(260), py(60) - 25, SHIFTWIN); step()
+for i = 1, 10 do mouse(px(260 + i * 40), py(60) - 25 - i, SHIFTWIN); step() end
+mouse(px(700), py(60) - 35, 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local ex, ey = MPECREATOR_TEST.endpt()
+local ALT = SHIFTWIN | 16
+mouse(ex + 100, ey + 200, ALT); step(); mouse(ex + 100, ey + 200, 0); step(4)
+mouse(px(1560), py(64), ALT); step(); W.notes[1].sel = false; W.notes[3].sel = true; mouse(px(1560), py(64), 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local b0 = MPECREATOR_TEST.box()
+local function v107(t) local e = {}; for _, c in ipairs(ccs_on(1)) do e[#e + 1] = { ppq = c.ppq, value = c.m2 | (c.m3 << 7) } end; return math.floor(require("MPEcreator_core").value_at(e, t) + 0.5) end          -- (the curve between its bends: straight)
+local before = v107(1400)
+S107.test_handles = false
+MPECREATOR_TEST.write_now(false)          -- (as in REAPER: the stroke waits, green)
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+mouse(px(800), py(60) + 12, SHIFTWIN | 4); step(); for i = 1, 6 do mouse(px(800 + i * 70), py(60) + 12, SHIFTWIN | 4); step() end; mouse(px(1220), py(60) + 12, 0); step(8)
+mouse(px(820), py(60) - 15, SHIFTWIN); step()
+for i = 1, 10 do mouse(px(820 + i * 38), py(60) - 15 - i * 2, SHIFTWIN); step() end
+mouse(px(1200), py(60) - 40, 0); step(8)
+local function after107() local k = 0; for _, c in ipairs(ccs_on(1)) do if c.ppq > 1230 then k = k + 1 end end return k end
+check(v107(1400) and before and math.abs(v107(1400) - before) < 60, "(107) the curve after the selection stays (" .. tostring(before) .. " -> " .. tostring(v107(1400)) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+S107.test_handles = true
+MPECREATOR_TEST.reset_boxes()
+end
+
+do
+-- (108) his steps (way 2 of the manual example): the box is widened with Ctrl (the curve after the note is neutral), a selection, a stroke in it:
+-- the neutral curve after the selection stays (it was deleted: the tail kept by `limited` counted only bent events, write_curve deleted the whole tail)
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+local S108 = MPECREATOR_TEST.S()
+W.notes = { { s = 240, e = 720, ch = 1, pitch = 60, sel = true }, { s = 720, e = 1500, ch = 2, pitch = 56, sel = false }, { s = 1500, e = 1800, ch = 3, pitch = 64, sel = false } }
+local function bend(ppq, v) return { ppq = ppq, msg = 0xE0, ch = 1, m2 = v & 0x7F, m3 = v >> 7 } end
+W.ccs = { bend(239, 8192), bend(400, 9000), bend(600, 8500), bend(719, 8192), bend(1100, 8192), bend(1498, 8192) }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+S108.test_handles = false
+MPECREATOR_TEST.write_now(false)
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+local b = MPECREATOR_TEST.box()
+local hy = py(60) + ((b.Ab or 0) - (b.At or 0)) / 8192 * 48 * ROWH / 2          -- the edge handles sit halfway between the top and the bottom of the box
+mouse(px(b.hi) + 14, hy, SHIFTWIN | 4); step(); mouse(px(b.hi) + 100, hy, SHIFTWIN | 4); step(); mouse(px(1498) + 14, hy, SHIFTWIN | 4); step(); mouse(px(1498) + 14, hy, 0); step(8)
+b = MPECREATOR_TEST.box()
+check(MPECREATOR_TEST.box() and MPECREATOR_TEST.box().hi > 1400, "(108) Ctrl on the edge handle in edit mode moves the box (it was refused: 'a box edit waits')")
+mouse(px(800), py(60) + 12, SHIFTWIN | 4); step(); for i = 1, 6 do mouse(px(800 + i * 70), py(60) + 12, SHIFTWIN | 4); step() end; mouse(px(1220), py(60) + 12, 0); step(8)
+mouse(px(820), py(60) - 15, SHIFTWIN); step()
+for i = 1, 10 do mouse(px(820 + i * 38), py(60) - 15 - i * 2, SHIFTWIN); step() end
+mouse(px(1200), py(60) - 40, 0); step(8)
+local last = 0
+for _, c in ipairs(ccs_on(1)) do if c.ppq > last then last = c.ppq end end
+local function v108(t) local e = {}; for _, c in ipairs(ccs_on(1)) do e[#e + 1] = { ppq = c.ppq, value = c.m2 | (c.m3 << 7) } end; return require("MPEcreator_core").value_at(e, t) end
+check(last >= 1490 and math.abs(v108(1300) - 8192) < 10, "(108) the curve after the selection stays as it was, at the pitch line, up to the box edge (last bend at " .. last .. ", " .. math.floor(v108(1300)) .. " at 1300)")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
+S108.test_handles = true
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (109) Smooth inside a selection in the release tail keeps the curve after the selection (his screenshot 14 Dec 2026: it was gone)
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(false)
+local S109 = MPECREATOR_TEST.S()
+W.notes = { { s = 240, e = 720, ch = 1, pitch = 60, sel = true }, { s = 720, e = 1500, ch = 2, pitch = 56, sel = false }, { s = 1500, e = 1800, ch = 3, pitch = 64, sel = false } }
+local function bend(ppq, v) return { ppq = ppq, msg = 0xE0, ch = 1, m2 = v & 0x7F, m3 = v >> 7 } end
+W.ccs = { bend(239, 8192), bend(400, 9000), bend(600, 8500), bend(719, 8192), bend(900, 8192), bend(1000, 9200), bend(1050, 8300), bend(1100, 9100), bend(1150, 8192), bend(1300, 8192), bend(1498, 8192) }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+S109.test_handles = false
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+mouse(px(850), py(60) + 12, SHIFTWIN | 4); step(); for i = 1, 6 do mouse(px(850 + i * 50), py(60) + 12, SHIFTWIN | 4); step() end; mouse(px(1200), py(60) + 12, 0); step(8)
+check(MPECREATOR_TEST.box() and MPECREATOR_TEST.box().b.inner, "(109) setup: a selection in the release tail (" .. tostring(MPECREATOR_TEST.box() and (MPECREATOR_TEST.box().lo .. "-" .. MPECREATOR_TEST.box().hi)) .. ")")
+want_smooth = 50; step()
+reaper.SetExtState("MPEcreator", "cmd", "smooth_box", false); step(8)
+want_smooth = 0; step()
+local function v109(t) local e = {}; for _, c in ipairs(ccs_on(1)) do e[#e + 1] = { ppq = c.ppq, value = c.m2 | (c.m3 << 7) } end; return require("MPEcreator_core").value_at(e, t) end
+local last109 = 0
+for _, c in ipairs(ccs_on(1)) do if c.ppq > last109 and c.ppq < 3000 then last109 = c.ppq end end
+check(last109 >= 1490 and math.abs(v109(1300) - 8192) < 10, "(109) after Smooth the curve after the selection is still there (last bend at " .. last109 .. ", " .. math.floor(v109(1300)) .. " at 1300; " .. tostring(MPECREATOR_TEST.status()) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
+S109.test_handles = true
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+end
+
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

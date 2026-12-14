@@ -504,6 +504,7 @@ function M.limit_events(existing, new_events, note_s, note_e, lo, hi, edge, tail
     for _, e in ipairs(existing) do if e.ppq >= first and e.ppq <= last then at[e.ppq] = true end end
     for _, e in ipairs(new_events) do if e.ppq >= lo and e.ppq < hi then at[e.ppq] = true end end
     if hold_to and hold_to >= hi then at[hold_to] = true; at[hi] = true end          -- the drawn line ends inside an empty canvas: its last value holds to the canvas end
+    if hold_to and hold_to >= hi and hold_to + 1 <= last then at[hold_to + 1] = true end          -- ...and right after it the old curve goes on as it was (no slope into it)
     local ticks = {}
     for t in pairs(at) do ticks[#ticks + 1] = t end
     table.sort(ticks)

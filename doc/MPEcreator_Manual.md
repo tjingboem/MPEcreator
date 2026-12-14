@@ -124,6 +124,31 @@ In Freehand and Points a small red dot sits on the right edge of the box, at the
 - **Good to know.** The destination note is not changed: it keeps its channel and its pitch. If you move the destination note or change its pitch, the curve does not follow; the status line says the destination is gone, and you can detach.
 - **One kind of connection for both modes.** A glide made in Connect notes that arrives on the pitch of its note is a connection too, stored the same way. Select that note in Freehand and its red end point has the cyan ring; select it alone in Connect notes and it glides to the note it is connected to (also one made in Freehand), not simply to the next note in time. A glide whose end spot you put elsewhere is no connection, and an older connection of that note is forgotten. Clear curve (in both modes) and Delete forget the connection of the note they clear. Cancel takes a connection back together with its curve.
 
+### Example: from the end of a stroke to a later note
+
+Three notes: the first has a stroke, the second starts where the first ends, the third starts later. You want the end of the first note's curve to go to the third note, without scaling the stroke you drew. There are two ways.
+
+**A straight line to the third note (a connection).**
+
+1. Select the first note and press **Edit**.
+2. Press Shift+Win+Alt on the red end point. The dot flashes.
+3. Press Shift+Win+Alt on the third note.
+4. Press **Apply**.
+
+The right edge of the white box moves to the start of the third note. The stroke stays as it is up to its last bend, and a straight line runs from there to the pitch of the third note. The stroke is not scaled. The cyan ring shows the connection; if you move the box later, the end goes back onto that note.
+
+**A line you draw yourself.**
+
+1. Select the first note and press **Edit**.
+2. Hold Ctrl and drag the right edge handle (the orange square) to the start of the third note. With Ctrl only the box moves, the stroke is not scaled, and the edge snaps onto the start of the note.
+3. Shift+Ctrl+Win and drag inside the white box, from the old end of the stroke to the new edge: a selection.
+4. Draw the stroke inside the selection, from the old end point to the pitch of the third note. Only the selected stretch changes; the stroke before it stays.
+5. Press **Apply**.
+
+To keep the end on the third note afterwards, make a connection on top of it (the first way): it moves only the end point, and what you drew stays.
+
+**The second note's channel.** A curve cannot run past a note on its own channel: the box and the connection stop two ticks before it. The second note starts exactly where the first ends; notes that only touch are not moved to another channel, only notes that overlap. Select the second note to see its channel in the status line. If it is on the same channel as the first, the white box stops there.
+
 ## The buttons on the roll
 
 In the top left corner of the roll, fixed, MPEcreator draws buttons. Press them with the base gesture (Shift+Win and click), like everything else in the roll.
