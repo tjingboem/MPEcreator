@@ -12,7 +12,7 @@ MPEcreator is a script for REAPER. It was written and tried on **Linux** with KD
 - **Points**: a curve with handles, which you move, bend, add and delete.
 - **Connect notes**: connect one note to another, as a legato: the pitch of the first note bends to the pitch where the second note starts, so the two flow into each other (a portamento, by contrast, moves one pitch to another without playing the second note). Select several notes and press **Connect!**: the notes are connected by chance, with seeds you can keep or roll again (AutoConnect), and you shape each glide with presets or with the arrow handle on its red line.
 
-Freehand and Points work on the **white box** around a selected note: in it you stretch, shift, scale and warp the curve, you draw, you import curves from ReaCat and ReaNvelopes, and nothing is final until you press **Apply**. Buttons on the piano roll itself (Apply, Cancel, Clear curve, Smooth, Copy, Paste, Delete, Undo) do the work, and five lane buttons show the CC74, Pressure, Velocity and Lift lanes under the roll.
+Freehand and Points work on the **white box** around a selected note: in it you stretch, shift, scale and warp the curve, you draw, you import curves from ReaCat and ReaNvelopes, and nothing is final until you press **Apply**. Buttons on the piano roll itself (Edit, Apply, Cancel, Clear curve, Smooth, Copy, Paste, Undo) do the work, and five lane buttons show the CC74, Pressure, Velocity and Lift lanes under the roll.
 
 A vibrato is not a tool of MPEcreator: use the LFO of the instrument, an envelope or REAPER's own LFO, or import a vibrato curve from ReaCat or ReaNvelopes.
 
@@ -78,7 +78,7 @@ The gestures on one page. The base is **Shift+Win** with the left mouse button (
 
 | You want to | Keys | Good to know |
 |---|---|---|
-| Start edit mode | **Edit** button | A stroke, Import, Paste, Clear curve, Smooth and Delete start it by themselves |
+| Start edit mode | **Edit** button | A stroke, Import, Paste, Clear curve and Smooth start it by themselves |
 | Go back one step | **Undo** button | **Redo** shows up when there is a step to go forward to |
 | Go to any step | **History** button, click the step | |
 | Keep everything | **Apply** button | |
@@ -101,7 +101,7 @@ The gestures on one page. The base is **Shift+Win** with the left mouse button (
 
 | You want to | Keys | Good to know |
 |---|---|---|
-| Make a selection in the white box | Shift+Ctrl+Win drag inside the white box | Stroke, Smooth, Clear curve, Delete, Import and Copy then act only inside it |
+| Make a selection in the white box | Shift+Ctrl+Win drag inside the white box | Stroke, Smooth, Clear curve, Import and Copy then act only inside it |
 | Move one of its edges | Shift+Ctrl+Win drag within 8 px of a cyan edge | |
 | End it | Shift+Ctrl+Win click | Selecting another note or pressing the red end point ends it too |
 
@@ -205,7 +205,7 @@ In Freehand and Points a small red dot sits on the right edge of the box, at the
 - **The connection stays.** When you press Apply, the connection is stored with the MIDI item, so it is still there when you open the project again. A cyan ring round the red end point shows that this end is connected. If you stretch or shift the box afterwards and press Apply, the end of the curve goes back onto the destination note by itself, without another Apply.
 - **Detaching.** Select the note with the connection, then Shift+Win+Alt and click the destination note. The connection is removed, the curve stays as it was written, and your first note stays selected.
 - **Good to know.** The destination note is not changed: it keeps its channel and its pitch. If you move the destination note or change its pitch, the curve does not follow; the status line says the destination is gone, and you can detach.
-- **One kind of connection for both modes.** A glide made in Connect notes that arrives on the pitch of its note is a connection too, stored the same way. Select that note in Freehand and its red end point has the cyan ring; select it alone in Connect notes and it glides to the note it is connected to (also one made in Freehand), not simply to the next note in time. A glide whose end spot you put elsewhere is no connection, and an older connection of that note is forgotten. Clear curve (in both modes) and Delete forget the connection of the note they clear. Cancel takes a connection back together with its curve.
+- **One kind of connection for both modes.** A glide made in Connect notes that arrives on the pitch of its note is a connection too, stored the same way. Select that note in Freehand and its red end point has the cyan ring; select it alone in Connect notes and it glides to the note it is connected to (also one made in Freehand), not simply to the next note in time. A glide whose end spot you put elsewhere is no connection, and an older connection of that note is forgotten. Clear curve (in both modes) forgets the connection of the note they clear. Cancel takes a connection back together with its curve.
 
 ### Example: from the end of a stroke to a later note
 
@@ -237,19 +237,18 @@ To keep the end on the third note afterwards, make a connection on top of it (th
 In the top left corner of the roll, fixed, MPEcreator draws buttons. Press them with the base gesture (Shift+Win and click), like everything else in the roll.
 
 - **Edit, Apply and Cancel.** **Edit** and **Apply** are the first two buttons, always there in Freehand and Points. Edit starts edit mode; it blinks while you are in edit mode and have changed nothing. Apply is dim outside edit mode and blinks once something has changed; it makes the edit final and ends edit mode. **Cancel** appears when something has changed and puts the take back as it was.
-- **Clear curve.** Makes the content of the box flat. If the box is the whole note, it also removes the release tail. A smaller box is made flat only inside. In Connect notes it makes every selected note flat. See Clear curve below.
+- **Clear curve.** Every pitch bend inside the white box goes and the curve is flat there, exactly as wide as the box: also before the note start (back to the end of the previous note on the same channel) and in the release tail. With a selection in the white box, only inside the selection. Outside it nothing changes, and the box stays where it is. It first cancels whatever waits (a stroke, thinned points). In Connect notes it makes every selected note flat. (Delete was the same button and is gone.)
 - **Smooth.** Smooths the line inside the box with the value of the Smooth button (%) in Settings. See The raw stroke is kept, under Freehand.
 - **Copy and Paste.** Copy takes the bends inside the box of the one selected note. Paste puts them at the start of every selected note, at their own size, not stretched to the note. What lies past the end of a note becomes its release tail. Each pasted note gets a box of that size. The paste waits for Apply or Cancel, like a stroke.
-- **Delete.** For when you decide not to edit here after all. It cancels whatever waits, makes the curve flat (inside a box of your own, otherwise the whole note), and forgets a box you made yourself. The default box stays, because it always follows the selected note.
 - **Undo.** If something waits (a green curve, a paste, a glide, thinned points), Undo works like Cancel. Otherwise it is REAPER's own Undo, one step back per click.
 - **In Connect notes** you see Apply and Cancel while a glide waits, plus Clear curve, Undo and the five curve presets (Straight, Slow start, Slow end, S-curve, Reverse S).
 - **Other ways.** The small scripts MPEcreator_ApplyBox.lua, MPEcreator_CancelBox.lua and MPEcreator_FlatBox.lua can be put in the MIDI Editor section of the Action List with a shortcut of your choice.
 
 ### Clear curve
 
-All of these change the line, so they start edit mode by themselves: Clear curve, Smooth, Paste, Delete and importing a ReaCat shape, like a Freehand stroke. Copy and the red dot need no edit. If you select another note while the edit goes on, the edit goes on with that note, so Edit, Copy, select the other note, Paste works.
+All of these change the line, so they start edit mode by themselves: Clear curve, Smooth, Paste and importing a ReaCat shape, like a Freehand stroke. Copy and the red dot need no edit. If you select another note while the edit goes on, the edit goes on with that note, so Edit, Copy, select the other note, Paste works.
 
-Clear curve is a button on the roll, not a tool. Select a note and press it. Freehand and Points: it makes the box of the selected note flat. A box you made yourself is made flat only inside; without one, all the pitch bends of the note are deleted, on its channel, and so is the release tail after it (as far as the chain of its bends goes: it ends at the neutral jump, after a pause of more than 2 seconds, or at the next note on that channel). One neutral bend is put just before the note starts, so the note starts at its own pitch and the channel is clean. Bends of other notes, and the next note's own reset, stay. With "Only inside the time selection" ticked and a time selection that touches the note, only that range is made flat. Connect notes: it makes every selected note flat and drops a waiting glide. Undo brings everything back in one step.
+Clear curve is a button on the roll, not a tool. Select a note and press it. Freehand and Points: every pitch bend of the note's channel inside the white box goes, and the curve is flat over exactly the width of the box (or of the selection, if there is one). That includes the part before the note start, back to the end of the previous note on that channel, and the release tail, up to two ticks before the next note on that channel. Outside the box nothing changes: where the old curve goes on, it starts again right at the box edge. If nothing of the curve is left after the box, its leftover jump back to neutral goes too. The box stays where you put it, so you see what was cleared. Bends of other notes, and the next note's own reset, stay. With "Only inside the time selection" ticked and a time selection that touches the note, only that range is made flat. Connect notes: it makes every selected note flat and drops a waiting glide. Undo brings everything back in one step.
 
 ### The lane buttons: CC74, Pressure, Velocity, Lift
 
@@ -315,7 +314,7 @@ Press Edit, add Ctrl to your gesture and drag across a stretch of the note, star
 
 ### The edit session and its steps
 
-Edit mode is one session on the take. It starts when you press Edit, or by itself with the first action: a Freehand stroke, an import, Paste, Clear curve, Smooth or Delete. Everything you do until you press **Apply** belongs to the session, on one note or on several: selecting another note does not end it.
+Edit mode is one session on the take. It starts when you press Edit, or by itself with the first action: a Freehand stroke, an import, Paste, Clear curve or Smooth. Everything you do until you press **Apply** belongs to the session, on one note or on several: selecting another note does not end it.
 
 - **Steps.** Every finished action is a step: a run of strokes, an import, a paste, Clear curve, a box edit. The **Undo** button goes back one step and stays in the session; **Redo** (it shows up when there is a step to go forward to) goes forward again. If you do something new after going back, the steps ahead are dropped. The session keeps the last 50 steps.
 - **The History page.** The **History** button, left of Settings, opens a page with the steps of the session, in order, the current one marked. Click any step and the take goes there, back or forward. A step that waits for Apply shows in green at the end. The page has Undo, Redo, Apply and Cancel too, and the red status line, and the "<" button takes you back to the main page. Without a session the page says so. The **Capture** button under the list writes the curve of the selected note at every step of the session, with the box and the settings, to a text file in the `captures` folder next to the script. Press it right after something went wrong that you cannot repeat; it changes nothing.
@@ -326,7 +325,7 @@ Edit mode is one session on the take. It starts when you press Edit, or by itsel
 ### The selection
 
 - **Making a selection.** Press Edit first: a selection is made in edit mode only (outside it the status line says so). Edit mode goes on afterwards, now on the selection, and a click that ends the selection keeps it too. If the edit already has a change waiting, Apply or Cancel it first. In edit mode, Shift+Ctrl+Win and drag inside the box makes a selection: a cyan dashed box inside the white box. The white box stays, as high as the whole curve. The cyan border flashes, so it is not missed, and the title bar turns cyan. This holds for every white box, also the default box and a dashed one: the white box is the canvas, the selection is a window in it, and the white box never takes the size of the selection. To change the white box itself, drag its edge handles, or start the Shift+Ctrl+Win drag outside the white box.
-- **What it does.** Clear curve, Delete, Import, Copy and a Freehand stroke act only inside the selection. A stroke across the whole note changes only the selected stretch, and the curve outside it stays. Clear curve and Delete make the whole width of the selection flat, with hard edges, and Delete then ends the selection.
+- **What it does.** Clear curve, Import, Copy and a Freehand stroke act only inside the selection. A stroke across the whole note changes only the selected stretch, and the curve outside it stays. Clear curve makes the whole width of the selection flat, with hard edges; the selection stays.
 - **Moving its edges.** Press with Shift+Ctrl+Win within about 8 pixels of the left or right cyan edge and drag: only that edge moves, the other stays. An edge stops at the white box, and it stays at least 4 ticks from the other edge. To make a new selection, press away from the two edges.
 - **Ending it.** A Shift+Ctrl+Win click ends the selection, and so does selecting another note or pressing the red end point. The white box is then back as it was (a default box stays a default box). Apply ends it too: what you did in the selection is applied, the selection is gone, and the white box is fixed (solid) around the whole curve.
 

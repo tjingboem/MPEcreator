@@ -909,6 +909,71 @@ local function reset_note(take, note)
     S.t_write = (reaper.time_precise() - t0) * 1000
     return removed
 end
+-- Clear curve (his rule 16 Dec 2026): every pitch bend of the note's channel inside [lo, hi] goes and the curve is flat there, exactly as wide as the
+-- white box (or the selection), also before the note start (back to the end of the previous note on the channel) and in the tail (up to two ticks
+-- before the next note on the channel). Outside the range nothing changes: the old curve goes on right after it (hard edges). Returns the number
+-- of bends removed, or nil when the range is empty.
+S.flat_range = function(take, note, lo, hi)
+    refresh_cache(take)
+    local ch = note.ch
+    local lower, lim = 0, math.huge
+    for _, n in ipairs(cache.notes) do
+        if n.ch == ch and n.e <= note.s and n.e + 1 > lower then lower = n.e + 1 end
+        if n.ch == ch and n.s > note.e and n.s - 2 < lim then lim = n.s - 2 end
+    end
+    lower = math.min(lower, math.max(0, note.s - 1))
+    lo, hi = math.max(math.floor(lo), lower), math.min(math.floor(hi + 0.5), lim)
+    if hi - lo < 1 then return nil end
+    local ev = cache.ev[ch] or {}
+    local function val(t)          -- the old curve at tick t (a held value stays until the next event)
+        local a, b
+        for _, e in ipairs(ev) do if e.ppq <= t then a = e else b = e; break end end
+        if not a then return 8192 end
+        if a.square or not b then return a.value end
+        return a.value + (b.value - a.value) * (t - a.ppq) / (b.ppq - a.ppq)
+    end
+    local at, before_own, after_bent = {}, false, false
+    for _, e in ipairs(ev) do
+        at[e.ppq] = true
+        if e.ppq >= lower and e.ppq < lo then before_own = true end
+        if e.ppq > hi and e.ppq <= lim and math.abs(e.value - 8192) > 8 then after_bent = true end
+    end
+    local del_hi = hi
+    if not after_bent then          -- nothing bent of the curve after the range: its leftover neutral events (the jump after the release hold) go too
+        local ce = C.tail_chain(ev, note.e, lim, gap_ppq(take, note.e))
+        if ce and ce > hi then del_hi = ce end
+    end
+    mark_managed(take, ch)
+    reaper.Undo_BeginBlock2(0)
+    reaper.MIDI_Sort(take)
+    local removed = 0
+    local a, b = cc_lower_bound(take, lo), cc_lower_bound(take, del_hi + 1)
+    for i = b - 1, a, -1 do
+        local ok, _, _, _, cmsg, cch = reaper.MIDI_GetCC(take, i)
+        if ok and cmsg == 0xE0 and cch == ch then reaper.MIDI_DeleteCC(take, i); removed = removed + 1 end
+    end
+    local function put(t, v)
+        v = math.max(0, math.min(16383, math.floor(v + 0.5)))
+        reaper.MIDI_InsertCC(take, false, false, t, 0xE0, ch, v & 0x7F, v >> 7, true)
+    end
+    local bent_before = before_own and math.abs(val(lo - 1) - 8192) > 8
+    if bent_before and lo - 1 >= lower and not at[lo - 1] then put(lo - 1, val(lo - 1)) end          -- the old curve up to the edge
+    if bent_before or (note.s > 0 and lo <= note.s - 1) then put(lo, 8192) end          -- flat from the edge (also the neutral reset before note-on)
+    if after_bent then
+        put(hi, 8192)
+        if not at[hi + 1] then put(hi + 1, val(hi + 1)) end          -- ...and the old curve from the other edge on
+    end
+    reaper.MIDI_Sort(take)
+    -- joined by straight lines: a one-tick step at each edge, flat in between (no held value that the tail rule would take for the end of the curve)
+    a, b = cc_lower_bound(take, lo - 1), cc_lower_bound(take, hi + 2)
+    for i = a, b - 1 do
+        local ok, _, _, _, cmsg, cch = reaper.MIDI_GetCC(take, i)
+        if ok and cmsg == 0xE0 and cch == ch then reaper.MIDI_SetCCShape(take, i, 1, 0, true) end
+    end
+    reaper.MIDI_Sort(take)
+    reaper.Undo_EndBlock2(0, "MPEcreator: clear curve", -1)
+    return removed
+end
 
 -- The curve of a note as it now stands in the take, for the yellow line: its bends from the first one (a lead-in before the note, or the note start)
 -- through the release tail, up to the next note on the channel.
@@ -1267,7 +1332,7 @@ local function box_geom(mapper, b, P)
     return g
 end
 -- the buttons above the white box: Apply and Cancel while an edit waits, Flat always (pressed with the base gesture, like everything else)
-local BTN = { { "edit_box", "Edit", 46, false }, { "apply_box", "Apply", 52, true }, { "cancel_box", "Cancel", 56, true }, { "flat_box", "Clear curve", 80, false, false, true }, { "redo_raw", "Smooth", 60, false }, { "copy_box", "Copy", 44, false }, { "paste_box", "Paste", 50, false }, { "delete_box", "Delete", 52, false }, { "undo_box", "Undo", 46, false, false, true }, { "redo_hist", "Redo", 46, false, false, false },
+local BTN = { { "edit_box", "Edit", 46, false }, { "apply_box", "Apply", 52, true }, { "cancel_box", "Cancel", 56, true }, { "flat_box", "Clear curve", 80, false, false, true }, { "redo_raw", "Smooth", 60, false }, { "copy_box", "Copy", 44, false }, { "paste_box", "Paste", 50, false }, { "undo_box", "Undo", 46, false, false, true }, { "redo_hist", "Redo", 46, false, false, false },
               { "gp_straight", "Straight", 66, false, true }, { "gp_ease_in", "Slow start", 78, false, true }, { "gp_ease_out", "Slow end", 70, false, true },
               { "gp_s_curve", "S-curve", 64, false, true }, { "gp_s_reverse", "Reverse S", 78, false, true } }          -- 5th field: the Glide curve presets (shown only in Glide mode)
 local function box_buttons(mapper, b, P, roll_w, waiting)
@@ -2069,6 +2134,13 @@ local function clear_curve(take, cb)
     local function unlink()          -- Freehand too: a cleared curve no longer arrives anywhere, its connection is forgotten (his decision 14 Dec 2026)
         local lk = pers_load(take).link
         if lk[n.s .. ":" .. n.pitch] then lk[n.s .. ":" .. n.pitch] = nil; pers_save(take) end
+    end
+    if not S.limit then          -- the white box, or the selection in it: flat over exactly that width (his rule 16 Dec 2026)
+        local removed = S.flat_range(take, n, cb.lo, cb.hi)
+        written = nil
+        if removed then unlink() end
+        S.status = removed and string.format("Clear curve: flat inside the %s (%d bends removed)", cb.inner and "selection" or "white box", removed) or "Clear curve: nothing to clear here"
+        return
     end
     local custom = partial_box(take, n)
     if not (custom and custom.lo) then
@@ -3581,6 +3653,7 @@ local function frame()
     if cmd == "" and btn_cmd then cmd = btn_cmd end
     if cmd ~= "" then
         reaper.DeleteExtState("MPEcreator", "cmd", false)
+        if cmd == "delete_box" then cmd = "flat_box" end          -- (Delete and Clear curve are one button now: Clear curve, his decision 16 Dec 2026)
         if cmd == "undo_box" and not stroke then
             if S.sess and S.tool ~= 6 then cmd = "undo_hist"          -- in an edit: one step back
             elseif paste or glide or pstroke or pend or (active and active.reduced) then cmd = "cancel_box"      -- something waits: Undo is Cancel
@@ -3593,7 +3666,8 @@ local function frame()
             elseif cur_box then
                 S.sess_begin(st.take); S.sess_flush(st.take)
                 if pstroke then cancel_stroke(st.take) end
-                cur_box = get_box(st.take); clear_curve(st.take, cur_box); active = nil
+                if active and active.reduced then reduce_cancel() end
+                cur_box = get_box(st.take); clear_curve(st.take, cur_box); active = nil          -- (the box stays where it is)
                 S.sess_push(st.take, "Clear curve")
             else S.status = "Clear curve: select exactly one note" end
         elseif cmd == "capture" then S.capture(st.take)
@@ -3631,23 +3705,6 @@ local function frame()
             else
                 pend = new_pend(st.take, cur_box)          -- box and line in edit mode: dashed box, green line, until Apply
                 S.status = "edit mode: change the line or the box; Apply fixes it"
-            end
-        elseif cmd == "delete_box" then
-            if S.tool == 6 or stroke or not cur_box then S.status = "Delete: select exactly one note (not in Connect notes)"
-            else
-                -- anything that waits is cancelled, the curve (inside a box of your own, else the whole note) is made flat and the box you made is forgotten
-                S.sess_begin(st.take); S.sess_flush(st.take)
-                if active and active.reduced then reduce_cancel() end
-                cur_box = get_box(st.take)
-                if cur_box then
-                    local key = bkey(st.take, cur_box.note)
-                    clear_curve(st.take, cur_box)
-                    active = nil
-                    boxes[key] = nil
-                    cur_box = get_box(st.take)
-                end
-                S.sess_push(st.take, "Delete")
-                S.status = "Delete: the curve is flat and a box of your own is forgotten"
             end
         elseif cmd == "copy_box" then
             if S.tool ~= 6 and not stroke then copy_box(st.take, cur_box) end

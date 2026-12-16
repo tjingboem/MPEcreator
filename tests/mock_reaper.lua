@@ -1856,7 +1856,7 @@ check(b55 and b55.hi == 1200, "(55) the box edge snapped onto the start of the n
 end
 
 do
--- (56) Delete: waiting things are cancelled, the curve is gone and the box of your own is forgotten
+-- (56) Clear curve (Delete is gone, 16 Dec 2026): the curve inside the box of your own is flat and the box stays
 MPECREATOR_TEST.write_now(true)
 W.ccs = {}
 MPECREATOR_TEST.reset_boxes(); W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
@@ -1871,19 +1871,23 @@ for i = 1, 8 do mouse(px(300 + i * 25), py(60), SHIFTWIN | 4); step() end
 mouse(px(500), py(60), 0); step(8)
 local small56 = MPECREATOR_TEST.box()
 check(small56 and small56.hi - small56.lo < 400, "(56) setup: a box of your own (" .. tostring(small56 and (small56.hi - small56.lo)) .. " ticks)")
-local dlx = MPECREATOR_TEST.S().last_buttons.Delete
-mouse(LEFT + dlx, TOP + 14, SHIFTWIN); step(); mouse(LEFT + dlx, TOP + 14, 0); step(8)          -- a click on the Delete button on the roll (Apply is there while the box is dashed)
-check(MPECREATOR_TEST.show_box() == true, "(56) the box stays on after Delete")
+check(MPECREATOR_TEST.S().last_buttons.Delete == nil, "(56) there is no Delete button any more")
+local dlx = MPECREATOR_TEST.S().last_buttons["Clear curve"]
+mouse(LEFT + dlx, TOP + 14, SHIFTWIN); step(); mouse(LEFT + dlx, TOP + 14, 0); step(8)          -- a click on the Clear curve button on the roll
+check(MPECREATOR_TEST.show_box() == true, "(56) the box stays on after Clear curve")
 MPECREATOR_TEST.show_box(true); step(4)
 local after56 = MPECREATOR_TEST.box()
 local still = false
 for _, c in ipairs(W.ccs) do if c.msg == 0xE0 and c.ppq >= small56.lo + 70 and c.ppq <= small56.hi - 70 and math.abs((c.m2 | (c.m3 << 7)) - 8192) > 100 then still = true end end
 check(not still, "(56) the curve inside the box is gone")
-check(after56 and after56.hi - after56.lo > 600, "(56) the box of your own is forgotten (" .. tostring(after56 and (after56.hi - after56.lo)) .. " ticks)")
+check(after56 and after56.lo == small56.lo and after56.hi == small56.hi, "(56) the box of your own stays where it was (" .. tostring(after56 and after56.lo) .. "-" .. tostring(after56 and after56.hi) .. ")")
+local outside = false
+for _, c in ipairs(W.ccs) do if c.msg == 0xE0 and c.ppq > small56.hi + 2 and c.ppq < 900 and math.abs((c.m2 | (c.m3 << 7)) - 8192) > 100 then outside = true end end
+check(outside, "(56) the curve after the box stays")
 end
 
 do
--- (56b) Delete in other situations: default box with an applied curve; a waiting import
+-- (56b) Clear curve in other situations: default box with an applied curve; a waiting import
 MPECREATOR_TEST.write_now(false)
 for _, case in ipairs({ "applied", "waiting" }) do
     W.ccs = {}
@@ -1895,18 +1899,18 @@ for _, case in ipairs({ "applied", "waiting" }) do
     if case == "applied" then reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8) end
     local had = false
     for _, c in ipairs(W.ccs) do if c.msg == 0xE0 and math.abs((c.m2 | (c.m3 << 7)) - 8192) > 100 then had = true end end
-    local dx = MPECREATOR_TEST.S().last_buttons.Delete          -- (after Apply the box is solid: the Edit button takes the first place)          -- (Apply and Cancel push the other buttons to the right while something waits)
+    local dx = MPECREATOR_TEST.S().last_buttons["Clear curve"]          -- (after Apply the box is solid: the Edit button takes the first place)          -- (Apply and Cancel push the other buttons to the right while something waits)
     mouse(LEFT + dx, TOP + 14, SHIFTWIN); step(); mouse(LEFT + dx, TOP + 14, 0); step(8)
     MPECREATOR_TEST.show_box(true); step(4)
     local still = false
     for _, c in ipairs(W.ccs) do if c.msg == 0xE0 and math.abs((c.m2 | (c.m3 << 7)) - 8192) > 100 then still = true end end
-    check(had and not still, "(56b) Delete with " .. case .. " curve and default box: " .. tostring(MPECREATOR_TEST.status()))
+    check(had and not still, "(56b) Clear curve with " .. case .. " curve and default box: " .. tostring(MPECREATOR_TEST.status()))
 end
 MPECREATOR_TEST.write_now(true)
 end
 
 do
--- (56c) Delete in Points: the handles go with the curve
+-- (56c) Clear curve in Points: the handles go with the curve
 MPECREATOR_TEST.write_now(true)
 W.ccs = {}
 MPECREATOR_TEST.reset_boxes(); W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
@@ -1917,13 +1921,13 @@ mouse(px(900), py(60) - 40, 0); step(8)
 want_tool = 4; step(8)
 local a56 = MPECREATOR_TEST.active()
 check(a56 and #a56.ctl > 2, "(56c) setup: handles shown (" .. tostring(a56 and #a56.ctl) .. ")")
-local dlx2 = MPECREATOR_TEST.S().last_buttons.Delete
+local dlx2 = MPECREATOR_TEST.S().last_buttons["Clear curve"]
 mouse(LEFT + dlx2, TOP + 14, SHIFTWIN); step(); mouse(LEFT + dlx2, TOP + 14, 0); step(10)
 MPECREATOR_TEST.show_box(true); step(6)
 local b56 = MPECREATOR_TEST.active()
 local mx = 0
 if b56 then for _, h in ipairs(b56.ctl) do mx = math.max(mx, math.abs(h.value - 8192)) end end
-check((not b56) or mx < 100, "(56c) after Delete the handles are flat (largest " .. mx .. ", " .. tostring(b56 and #b56.ctl) .. " handles)")
+check((not b56) or mx < 100, "(56c) after Clear curve the handles are flat (largest " .. mx .. ", " .. tostring(b56 and #b56.ctl) .. " handles)")
 want_tool = 1; step(4)
 end
 
@@ -3652,6 +3656,44 @@ P = MPECREATOR_TEST.pend()
 check(P and P.dv > 0 and P.dt == 0, "(115) a drag that starts up moves only in pitch (dt " .. tostring(P and P.dt) .. ", dv " .. tostring(P and P.dv) .. ")")
 mouse(xc + 15, cy - 40, 0); step(8)
 S115.test_handles = true
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+end
+do
+-- (116) Clear curve clears exactly the white box: also bends before the note start (his report 16 Dec 2026: two points before the note stayed), not
+-- the tail of the previous note on the channel; the box stays
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(false)
+local S116 = MPECREATOR_TEST.S()
+W.ccs = {}
+W.notes = { { s = 0, e = 200, ch = 3, pitch = 55, sel = false }, { s = 600, e = 1200, ch = 3, pitch = 60, sel = true } }
+local function cc(p, v) table.insert(W.ccs, { ppq = p, msg = 0xE0, ch = 3, m2 = v & 0x7F, m3 = v >> 7, shape = 1 }) end
+cc(250, 8500); cc(300, 8500)          -- the previous note's tail
+cc(520, 8700); cc(560, 8650)          -- stray bends before the note
+cc(599, 8192); cc(700, 9000); cc(900, 9200); cc(1100, 8900)
+table.sort(W.ccs, function(a, b) return a.ppq < b.ppq end)
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+S116.test_handles = false
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+local b = MPECREATOR_TEST.box()
+local x, y = px(b.lo) - 14, py(60)
+mouse(x, y, SHIFTWIN | 4); step(); for k = 1, 8 do mouse(x - k * 10, y, SHIFTWIN | 4); step() end; mouse(x - 90, y, 0); step(8)
+local b1 = MPECREATOR_TEST.box()
+check(b1.lo < 520 and b1.lo > 300, "(116) setup: the white box starts before the stray bends (" .. b1.lo .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "flat_box", false); step(8)
+local stray, prev, ours = 0, 0, 0
+for _, c in ipairs(ccs_on(3)) do
+    local v = (c.m2 | (c.m3 << 7)) - 8192
+    if c.ppq >= 250 and c.ppq <= 300 and v ~= 0 then prev = prev + 1 end
+    if c.ppq >= b1.lo and c.ppq < 600 and math.abs(v) > 8 then stray = stray + 1 end          -- (left of the box the old line stays as it was)
+    if c.ppq >= 600 and math.abs(v) > 8 then ours = ours + 1 end
+end
+check(stray == 0 and ours == 0, "(116) every bend inside the box is gone, also before the note (" .. stray .. " before, " .. ours .. " on the note)")
+check(prev == 2, "(116) the previous note's tail stays (" .. prev .. ")")
+local b2 = MPECREATOR_TEST.box()
+check(b2.lo == b1.lo and b2.hi == b1.hi, "(116) the box stays where it was (" .. b2.lo .. "-" .. b2.hi .. ")")
+S116.test_handles = true
 reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
 MPECREATOR_TEST.reset_boxes()
 MPECREATOR_TEST.write_now(true)

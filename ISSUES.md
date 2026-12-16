@@ -32,6 +32,7 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 
 ### 5. Manual
 
+- The odt still has the Delete button (16 Dec: Delete and Clear curve are one button, Clear curve, flat over exactly the white box; the md has it).
 - The odt does not have the changes of 14 Dec yet: the channel check when a note is selected, one kind of connection for Freehand and Connect notes, the movable glide arrow, glides only to later notes, the white box as the canvas and the selection as a window in it (Shift+Ctrl+Win inside the box in edit mode makes a selection; a new box needs a drag that starts outside it). The md has them.
 - The odt chapters "The box" (A smaller box) and "Editing part of a note" (Shift+Ctrl+Win: make the box) still describe the old rule for Shift+Ctrl+Win.
 
@@ -41,6 +42,7 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 
 ## Done
 
+- 16 Dec - Freehand - Delete with the white box widened before the note left two bends there and the box jumped back; Clear curve looked redundant (changed: one button, Clear curve, flat over exactly the white box or the selection, the box stays; Delete is gone; commit "one Clear curve button")
 - 14 Dec - Freehand - a curve drawn past the note end - part of it showed white (fixed: the curve crossed the pitch line with two bends one tick apart, which looked like the jump back to neutral; capture_20261214_151335; commit "white line")
 - 14 Dec - Freehand - the round handle moved the curve in pitch and time at once (changed: one drag goes one way, chosen by how it starts; commit "round handle one way")
 - 14 Dec - Freehand - Apply with a selection inside the white box - the selection stayed (fixed: Apply applies it and ends it, the white box is solid; commit "Apply ends the selection")
