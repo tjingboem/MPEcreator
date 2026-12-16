@@ -19,6 +19,7 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 ### 2. Wrong result (it does something, but not what it should)
 
 
+- 16 Dec - any mode - move a note to another channel by hand (right-click in REAPER), close after a note on that channel that has a curve - the earlier note's held pitch (release time, e.g. 2 s) carries into the moved note: no reset to 0 just before it, and the jump back to 0 lands inside it. Found by Claude reading the code (his question), not seen yet. When MPEcreator writes a curve and the next note on the channel is already there, it is right: the hold stops and the reset goes in one tick before that note (write_curve: `lim`, `next_reset`). Only a note that arrives on the channel later is not handled. Fix proposed, not built; ON HOLD on his word until he works with many notes (ReaMaskM items). Corrections #61.
 - 13 Dec - Freehand - scale the box (top or bottom handle) - the start of the stroke stays attached to the middle of the pitch instead of scaling with the rest. A fix for the first and last bend is in (13 Dec). 14 Dec: it happens now and then, not yet known when, so it cannot be repeated yet. When it happens: History page, Capture, and say the file name. (TODO.md: OPEN ISSUE 13 Dec)
 
 
