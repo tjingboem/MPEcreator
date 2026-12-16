@@ -3210,6 +3210,11 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             if btn_font then pcall(reaper.JS_LICE_DrawText, ov.bm, btn_font, bt.label, #bt.label, bt.x + 6, bt.y + 3, bt.x + bt.w, bt.y + bt.h) end
         end
     end
+    do          -- nothing is drawn over the CC lanes under the notes (his screenshot 16 Dec 2026: connections spilled into the Pitch lane): the lanes'
+                -- heights come from the take (VELLANE lines; each height includes its divider), so the note area ends st.h - their sum
+        local lh = mapper.view and mapper.view.lanesHeight or 0
+        if lh > 0 and lh < st.h then reaper.JS_LICE_FillRect(ov.bm, 0, st.h - lh, st.w, lh, 0, 1, "COPY") end
+    end
     reaper.JS_Composite(st.roll, 0, 0, st.w, st.h, ov.bm, 0, 0, st.w, st.h, true)
     reaper.JS_Window_InvalidateRect(st.roll, 0, 0, st.w, st.h, false)
     if box_view and (box_view.waiting or box_view.P or box_view.b.inner or conn) and reaper.JS_Window_Update then reaper.JS_Window_Update(st.roll) end          -- the flashing Apply button must repaint also while the mouse rests
