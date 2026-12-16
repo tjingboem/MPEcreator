@@ -4802,7 +4802,7 @@ local function gui()
         if on_settings or S.test_both then settings_page() end
         if on_history or S.test_both then history_page() end
         if not on_settings and not on_history then
-            local pushed_f = status_font and (pcall(reaper.ImGui_PushFont, ctx, status_font, 18))
+            local pushed_f = status_font and (pcall(reaper.ImGui_PushFont, ctx, status_font, 15))
             reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), 0xD03030FF)
             local pad = 12
             local ww, wh = reaper.ImGui_GetWindowWidth(ctx), reaper.ImGui_GetWindowHeight(ctx)
@@ -4830,7 +4830,7 @@ local function gui()
                         end
                         lines_[#lines_ + 1] = cur
                     end
-                    local lh = reaper.ImGui_GetTextLineHeightWithSpacing and reaper.ImGui_GetTextLineHeightWithSpacing(ctx) or 18
+                    local lh = reaper.ImGui_GetTextLineHeight and (reaper.ImGui_GetTextLineHeight(ctx) - 1) or 14          -- lines close together (no item spacing), so four fit in the box
                     for k, l in ipairs(lines_) do
                         reaper.ImGui_SetCursorPos(ctx, sx + (sw - tw(l)) / 2, sy + (k - 1) * lh)
                         reaper.ImGui_Text(ctx, l)

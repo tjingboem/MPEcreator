@@ -201,3 +201,5 @@ Manual build (11 Dec 2026): `python3 tools/make_manual.py doc/MPEcreator_Manual.
 - 16 Dec 2026 (his word after the one-size fix: "much better"; size 350 x 400): `S.win_w, S.win_h` near `S.lay =`. The layout is 360 wide, so at load every x and width of every part (and seps) is squeezed into the window (8 .. win_w - 8; Settings 8 .. win_w - 22, clear of the scrollbar). Settings and History scroll (NoScrollbar only on the main page). History defaults: list 334 x 240, buttons moved left; the History button fallback x 214 w 61. If he lays out again in ReaLayout at 350 wide, the squeeze does nothing harmful (k = 1 when L.width is 350).
 - 16 Dec 2026 (his request): the red status box (and its grey X) sits at the Connect notes place (LAY.connect.status) in Freehand and Points too; the freehand status element of the layout is not used.
 - 16 Dec 2026: Freehand/Points also draw the separator lines of the Connect notes part (the one above the red status box).
+- 16 Dec 2026: the lines of the red status text are closer (line height = text height - 2, no item spacing).
+- 16 Dec 2026: red status text 15 px (was 18), line height text height - 1: four lines fit the box.
