@@ -1400,7 +1400,7 @@ local function box_buttons(mapper, b, P, roll_w, waiting)
 end
 -- the lane buttons in the top right corner of the roll: they show another lane under the piano roll (REAPER's own "CC: Set CC lane to ..." actions;
 -- a script cannot set the lane in any other way). Lift (the note-off velocity) has no such action: it loads a lane preset (Settings: slot number).
-local LANE_BTN = { { "lane_pitch", "Pitch", 40366, 44 }, { "lane_slide", "CC74", 40312, 44 }, { "lane_press", "Pressure", 40368, 66 },
+local LANE_BTN = { { "lane_chan", "Ch?", nil, 36 }, { "lane_pitch", "Pitch", 40366, 44 }, { "lane_slide", "CC74", 40312, 44 }, { "lane_press", "Pressure", 40368, 66 },
                    { "lane_vel", "Velocity", 40237, 64 }, { "lane_lift", "Lift", nil, 38 } }
 local function lane_buttons(roll_w)
     local total = 0
@@ -1413,6 +1413,7 @@ local function lane_buttons(roll_w)
     end
     return out
 end
+S.lane_buttons = lane_buttons          -- (for the mock test)
 local function lane_button_at(roll_w, x, y)
     for _, bt in ipairs(lane_buttons(roll_w)) do
         if x >= bt.x and x < bt.x + bt.w and y >= bt.y and y < bt.y + bt.h then return bt end
@@ -3069,9 +3070,23 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
         end)
     end
     for _, bt in ipairs(lane_buttons(st.w)) do          -- the lane buttons (always there)
-        reaper.JS_LICE_FillRect(ov.bm, bt.x, bt.y, bt.w, bt.h, 0xFF8C8C8C, 1, "COPY")
-        reaper.JS_LICE_FillRect(ov.bm, bt.x + 1, bt.y + 1, bt.w - 2, bt.h - 2, 0xFF2B2B2B, 1, "COPY")
+        local held = bt.cmd == "lane_chan" and S.ch_list ~= nil
+        reaper.JS_LICE_FillRect(ov.bm, bt.x, bt.y, bt.w, bt.h, held and 0xFFFFD040 or 0xFF8C8C8C, 1, "COPY")
+        reaper.JS_LICE_FillRect(ov.bm, bt.x + 1, bt.y + 1, bt.w - 2, bt.h - 2, held and 0xFF5A4A10 or 0xFF2B2B2B, 1, "COPY")
         if btn_font then pcall(reaper.JS_LICE_DrawText, ov.bm, btn_font, bt.label, #bt.label, bt.x + 5, bt.y + 3, bt.x + bt.w, bt.y + bt.h) end
+    end
+    if S.ch_list and btn_font then          -- Ch? held: the channel number under every selected note, yellow on a dark plate
+        local rh = mapper.view.rowHeight
+        reaper.JS_LICE_SetFontColor(btn_font, 0xFFFFD040)
+        for _, n in ipairs(S.ch_list) do
+            local x, y = math.floor(mapper.x(n.s)), math.floor(mapper.y(n.pitch) + rh / 2 + 2)
+            if x > -40 and x < st.w and y > -20 and y < st.h then
+                local txt = "ch " .. (n.ch + 1)
+                reaper.JS_LICE_FillRect(ov.bm, x, y, 8 * #txt + 6, 18, 0xFF202020, 0.85, "COPY")
+                pcall(reaper.JS_LICE_DrawText, ov.bm, btn_font, txt, #txt, x + 3, y + 1, x + 8 * #txt + 6, y + 18)
+            end
+        end
+        reaper.JS_LICE_SetFontColor(btn_font, 0xFFFFFFFF)
     end
     if edge_snap_x then reaper.JS_LICE_Line(ov.bm, math.floor(edge_snap_x), 0, math.floor(edge_snap_x), st.h, 0xFFE03030, 0.7, "COPY", true) end
     if endpt_view then          -- the red end point on the right edge of the box; the pitch lines of the other notes only while it is dragged
@@ -3696,8 +3711,22 @@ local function frame()
     local btn_cmd = nil
     if btn and not btn_was then btn_cmd = btn.cmd end
     if btn_cmd == "apply_box" and S.tool ~= 6 and not S.in_edit then btn_cmd = nil end          -- Apply is dim until you are in edit mode
-    if lbtn and not lbtn_was then lane_req = lbtn end
+    if lbtn and lbtn.cmd == "lane_chan" then          -- Ch? (16 Dec 2026): a momentary button, the channel of each selected note shows under it while held
+        if not lbtn_was then stroke = { tool = 5, kind = "none", chanbtn = true, pts = {}, x0 = rx, y0 = ry } end          -- the press is used up (no stroke when the pointer slides off)
+    elseif lbtn and not lbtn_was then lane_req = lbtn end
     lbtn_was = lbtn ~= nil
+    S.ch_list = nil
+    if stroke and stroke.chanbtn then
+        local l, i = {}, -1
+        while true do
+            i = reaper.MIDI_EnumSelNotes(st.take, i)
+            if not i or i < 0 or #l >= 200 then break end
+            local n = note_info(st.take, i)
+            if n then l[#l + 1] = n end
+        end
+        S.ch_list = l
+        S.status = #l == 0 and "Ch?: no note selected" or string.format("Ch?: %d selected note(s)", #l)
+    end
     btn_was = btn ~= nil
     local cmd = reaper.GetExtState("MPEcreator", "cmd")
     if cmd == "" and btn_cmd then cmd = btn_cmd end

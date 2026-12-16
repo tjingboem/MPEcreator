@@ -254,6 +254,8 @@ Clear curve is a button on the roll, not a tool. Select a note and press it. Fre
 
 MPE has more than the pitch. In the top right corner of the roll there are five small buttons that show another lane under the piano roll: **Pitch**, **CC74** (Slide), **Pressure** (Press), **Velocity** (Strike) and **Lift** (the note-off velocity). Press them with Shift+Win and a click, like the other buttons on the roll. You then draw in that lane with REAPER's own tools; MPEcreator does not draw these curves.
 
+**Ch?**, left of Pitch, is not a lane button: hold it (Shift+Win and keep the button down) and the channel number of every selected note shows in yellow under the note, as long as you hold it. Let go and the numbers go. It changes nothing.
+
 Pitch, CC74, Pressure and Velocity use REAPER's own actions "CC: Set CC lane to ...", so they need nothing from you. REAPER has no such action for the note-off velocity, so **Lift** loads a **lane preset**. Make it once: show the Off velocity lane in the MIDI editor (right-click the lane label), then use REAPER's action "Save CC/velocity lane preset..." and give it a name. Then set the **Lift: lane preset number** slider in Settings to the position of that preset in the list (1 to 10). Loading a preset also changes the other lanes to what was saved in it.
 
 ## Freehand

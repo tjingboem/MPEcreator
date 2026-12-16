@@ -3721,5 +3721,27 @@ local d = drawn and drawn[1]
 check(d and d.gx == 400 and math.abs(d.gv - d.tv) <= 2, "(117) after Apply the line is drawn to the arrival, not back to the note end (" .. tostring(d and d.gx) .. ")")
 want_tool = 1; step(8)
 end
+
+do
+-- (118) Ch? (left of Pitch): a momentary button; while it is held the channel of every selected note is listed (drawn under the note); no stroke
+W.log = {}; W.ccs = {}
+W.notes = { { s = 0, e = 400, ch = 2, pitch = 60, sel = true }, { s = 500, e = 900, ch = 5, pitch = 64, sel = true }, { s = 1000, e = 1200, ch = 7, pitch = 67, sel = false } }
+want_tool = 1; step(6)
+local bt
+for _, b in ipairs(MPECREATOR_TEST.S().lane_buttons(WIDTH)) do if b.cmd == "lane_chan" then bt = b end end
+check(bt ~= nil, "(118) the Ch? button exists")
+local cx, cy = LEFT + bt.x + 10, TOP + bt.y + 10
+mouse(cx, cy, SHIFTWIN); step(2)
+local l = MPECREATOR_TEST.S().ch_list
+local chs = {}
+for _, n in ipairs(l or {}) do chs[#chs + 1] = n.ch + 1 end
+check(l and #l == 2 and chs[1] == 3 and chs[2] == 6, "(118) while held: the two selected notes with their channels (" .. table.concat(chs, ",") .. ")")
+mouse(cx - 300, cy + 200, SHIFTWIN); step(2)
+check(MPECREATOR_TEST.S().ch_list ~= nil and #W.ccs == 0, "(118) sliding off the button while held draws nothing")
+mouse(cx - 300, cy + 200, 0); step(3)
+check(MPECREATOR_TEST.S().ch_list == nil and #W.ccs == 0, "(118) released: the numbers go, nothing was written")
+local joined = table.concat(W.log, ",")
+check(not joined:find("cmd 42"), "(118) Ch? runs no lane action (" .. joined .. ")")
+end
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

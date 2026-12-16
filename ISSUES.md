@@ -36,6 +36,7 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 - The odt still has the Delete button (16 Dec: Delete and Clear curve are one button, Clear curve, flat over exactly the white box; the md has it).
 - The odt does not have the changes of 14 Dec yet: the channel check when a note is selected, one kind of connection for Freehand and Connect notes, the movable glide arrow, glides only to later notes, the white box as the canvas and the selection as a window in it (Shift+Ctrl+Win inside the box in edit mode makes a selection; a new box needs a drag that starts outside it). The md has them.
 - The odt still says the red line of Connect notes runs over the note to its end (16 Dec: a connection always arrives at the start of the later note, also with a gap or an overlap; the md has it).
+- The odt does not have the Ch? button (16 Dec: left of Pitch on the roll; held, it shows the channel of every selected note under the note). The md has it.
 - The odt does not have the colours of the channels (16 Dec: written and faint curves in the colour of the note's channel, from REAPER's default note color map; Settings checkbox "Curves in the colours of the channels"). The md has it: section "Colours of the channels" under The faint preview, and a Settings bullet.
 - The odt chapters "The box" (A smaller box) and "Editing part of a note" (Shift+Ctrl+Win: make the box) still describe the old rule for Shift+Ctrl+Win.
 
