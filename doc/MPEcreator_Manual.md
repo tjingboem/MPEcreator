@@ -363,6 +363,8 @@ Changing one seed never changes what the other two decide: with another seed B t
 
 **Waiting, Apply and Cancel.** The glides are written at once and wait. Apply makes them final, Cancel takes them all back. Before you press Apply you can still drag an end spot, bend a glide with its arrow, or press a preset button on the roll. Pressing Connect! again first takes the waiting glides back and then makes a new plan from the original notes, so nothing piles up.
 
+**The history of Connect notes.** Every Connect! (named with its seeds, for example "Connect! 1442 / 2296 / 4310"), every shape preset, every drag of an end spot or an arrow and Clear curve is a step. So you can try several seed combinations and go back to the one you liked. The steps are on the **History** page; the **Undo** button on the roll goes one step back, Redo on the History page one forward, and a click on a step goes there. Going to a step brings its connections back as waiting ones (red lines and arrows), and you can go on dragging from there; a change made there drops the steps that came after it. A new Connect! always starts from the original notes, not from the step you are on. **Apply** keeps the step you are on, **Cancel** brings the take back to how it was before the first Connect!. Selecting other notes, leaving Connect notes, or changing the MIDI outside MPEcreator ends the history; what is written stays.
+
 ### The red line
 
 Every selected note shows a red line (with a > in it that shows the direction of the glide) from the start of the note to the start of the note it connects to, with red spots:

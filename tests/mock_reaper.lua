@@ -2735,6 +2735,42 @@ do
     check(g and g.ac and g.written, "(119) Connect! then connects with the new seeds")
     reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
 end
+-- (120) Connect notes keeps a history: each Connect!, shape and Clear curve is a step; going to a step brings its connections back as waiting ones
+do
+    local S_ = MPECREATOR_TEST.S()
+    local function snap() local o = {} for _, c in ipairs(W.ccs) do o[#o + 1] = c.ppq .. ":" .. c.ch .. ":" .. (c.m2 | (c.m3 << 7)) end table.sort(o) return table.concat(o, " ") end
+    local function cmd(c) reaper.SetExtState("MPEcreator", "cmd", c, false); step(6) end
+    local orig = snap()
+    MPECREATOR_TEST.autoconnect(11, 22, 33, 3, 0); step(8)
+    local sA = snap()
+    MPECREATOR_TEST.autoconnect(12, 23, 34, 3, 0); step(8)
+    local sB = snap()
+    MPECREATOR_TEST.preset("s_curve"); step(8)
+    local sC = snap()
+    local gs = S_.gsess
+    check(gs and #gs.hist == 4 and gs.pos == 4 and sA ~= sB and sB ~= sC, "(120) three steps after the start (" .. tostring(gs and #gs.hist) .. ")")
+    cmd("hist_2")
+    check(snap() == sA and MPECREATOR_TEST.glide() and MPECREATOR_TEST.glide().written and S_.gsess and S_.gsess.pos == 2, "(120) step 2 brings the first Connect! back, waiting")
+    cmd("undo_box")
+    check(snap() == orig and MPECREATOR_TEST.glide() == nil and S_.gsess and S_.gsess.pos == 1, "(120) Undo goes back to the start")
+    cmd("redo_hist"); cmd("redo_hist")
+    check(snap() == sB and S_.gsess.pos == 3, "(120) Redo twice: the second Connect!")
+    MPECREATOR_TEST.preset("ease_in"); step(8)
+    check(S_.gsess and #S_.gsess.hist == 4 and S_.gsess.pos == 4 and S_.gsess.hist[4].name == "shape ease_in", "(120) a new step drops the steps ahead (" .. tostring(S_.gsess and S_.gsess.hist[4].name) .. ")")
+    cmd("hist_2")
+    cmd("apply_box")
+    check(snap() == sA and MPECREATOR_TEST.glide() == nil and S_.gsess == nil, "(120) Apply keeps the step you are on and ends the history")
+    W.ccs = {}; for _, n in ipairs(W.notes) do n.sel = true end; step(4)
+    MPECREATOR_TEST.autoconnect(11, 22, 33, 3, 0); step(8)
+    MPECREATOR_TEST.autoconnect(12, 23, 34, 3, 0); step(8)
+    cmd("cancel_box")
+    check(snap() == "" and MPECREATOR_TEST.glide() == nil and S_.gsess == nil, "(120) Cancel goes back to before the first Connect!")
+    MPECREATOR_TEST.autoconnect(11, 22, 33, 3, 0); step(8)
+    W.notes[1].sel = false; step(6)
+    check(S_.gsess == nil, "(120) selecting other notes ends the history")
+    for _, n in ipairs(W.notes) do n.sel = true end
+    W.ccs = {}; step(4)
+end
 -- the shape buttons toggle the allowed shapes
 do
     local S = MPECREATOR_TEST.S()

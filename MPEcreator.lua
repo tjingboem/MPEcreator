@@ -2726,6 +2726,79 @@ local function glide_trial(take)
     G.hash = h
     return true
 end
+-- the history of Connect notes (16 Dec 2026, his request): every Connect!, shape preset, end spot or arrow drag and Clear curve is a step
+-- (the take as a snapshot + a copy of the waiting connections). Going to a step brings its connections back as waiting ones. A new step
+-- drops the steps ahead. Apply keeps the step you are on, Cancel goes back to the take before the first Connect!. Selecting other notes,
+-- a change of the MIDI from outside, another take or leaving Connect notes ends it (what is written stays). In S: the main chunk is at its limit.
+do
+    local function gcopy(G)
+        if not G then return nil end
+        local c = {}
+        for k, v in pairs(G) do c[k] = v end
+        c.items = {}
+        for i, it in ipairs(G.items or {}) do local t = {}; for k, v in pairs(it) do t[k] = v end; c.items[i] = t end
+        if G.targets then c.targets = {}; for k, v in pairs(G.targets) do c.targets[k] = v end end
+        return c
+    end
+    local function mhash(take) local _, h = reaper.MIDI_GetHash(take, false, ""); return h end
+    S.gsess_push = function(take, name, orig)
+        local s = S.gsess
+        if not s or s.take ~= take then
+            local snap0 = orig or (glide and glide.snap)
+            if not snap0 then return end
+            s = { take = take, hist = { { name = "start", snap = snap0 } }, pos = 1 }
+            S.gsess = s
+        end
+        for i = #s.hist, s.pos + 1, -1 do s.hist[i] = nil end
+        local snap = take_snapshot(take)
+        if not snap then return end
+        s.hist[#s.hist + 1] = { name = name, snap = snap, glide = gcopy(glide) }
+        if #s.hist > 50 then table.remove(s.hist, 2) end
+        s.pos = #s.hist
+        s.hash = mhash(take)
+        s.key = glide_sig(glide_notes(take))
+    end
+    S.gsess_goto = function(take, i)
+        local s = S.gsess
+        if not s then return end
+        i = math.max(1, math.min(#s.hist, i))
+        s.pos = i
+        local e = s.hist[i]
+        restore_snapshot(take, e.snap)
+        refresh_cache(take)
+        glide = gcopy(e.glide)
+        if glide then glide.hash = mhash(take) end
+        s.hash = mhash(take)
+        written = nil
+        S.status = string.format("history: step %d of %d (%s)", i, #s.hist, i == 1 and "start" or e.name)
+    end
+    S.gsess_undo = function(take)
+        local s = S.gsess
+        if not s then return end
+        if s.pos <= 1 then S.status = "nothing to undo in these connections"; return end
+        S.gsess_goto(take, s.pos - 1)
+    end
+    S.gsess_redo = function(take)
+        local s = S.gsess
+        if not s then return end
+        if s.pos >= #s.hist then S.status = "nothing to redo"; return end
+        S.gsess_goto(take, s.pos + 1)
+    end
+    S.gsess_cancel = function(take)
+        local s = S.gsess
+        if not s then return end
+        restore_snapshot(take, s.hist[1].snap)
+        refresh_cache(take)
+        glide, written, S.gsess = nil, nil, nil
+        S.status = "cancelled: the take is as it was before the first Connect!"
+    end
+    S.gsess_apply = function(take)
+        if glide and glide.ac and glide.written then S.rs.write_item(take) end
+        local steps = S.gsess and (S.gsess.pos - 1) or 0
+        glide, written, S.gsess = nil, nil, nil
+        S.status = string.format("applied: the connections of step %d are final", steps + 1)
+    end
+end
 cancel_stroke = function(take)
     if pstroke and pstroke.snap and pstroke.written then restore_snapshot(take, pstroke.snap); S.status = "cancelled: the take is as it was" end
     pstroke = nil
@@ -3550,6 +3623,7 @@ local function frame()
         end
     end
     if paste and ((paste.hash ~= cache.hash and not stroke) or S.tool == 6) then paste = nil end          -- the MIDI changed (or Connect notes opened): the paste stays as it is
+    if S.tool_prev == 6 and S.tool ~= 6 then S.gsess = nil end
     if S.tool_prev == 6 and S.tool ~= 6 and glide then if glide.ac and glide.written then S.rs.write_item(st.take) end; glide = nil; S.status = "the glide was applied (you left Connect notes)" end          -- a waiting glide stays in the take
     if S.tool_prev == 1 and S.tool ~= 1 and pstroke and not stroke then apply_stroke(st.take) end          -- a waiting Freehand stroke or import: applied
     S.tool_prev = S.tool
@@ -3598,7 +3672,7 @@ local function frame()
                 for _, it in ipairs(items) do it.touched = true; it.gv = it.tv end          -- every end spot onto the next note's pitch
                 local okg = glide_trial(st.take)
                 refresh_cache(st.take)          -- (this frame's checks compare with the take as it is now)
-                if okg then S.status = string.format("Connect!: %d glides written%s, still waiting: Apply to finish, Cancel to take them back", #items, glide.moved and " (notes moved to free channels)" or "") end
+                if okg then S.gsess_push(st.take, "Connect! (each note to the next)"); S.status = string.format("Connect!: %d glides written%s, still waiting: Apply to finish, Cancel to take them back", #items, glide.moved and " (notes moved to free channels)" or "") end
             end
         end
     end
@@ -3645,6 +3719,7 @@ local function frame()
                         local okg = glide_trial(st.take)
                         refresh_cache(st.take)
                         if not okg then restore_snapshot(st.take, snap0); refresh_cache(st.take) end
+                        if okg then S.gsess_push(st.take, string.format("Connect! %d / %d / %d", used.a, used.b, used.c), snap0) end
                         if okg then S.status = string.format("Connect!: %d connections, seeds %d / %d / %d (notes, shapes, unconnected), waiting: Apply to finish, Cancel to take them back", #items, used.a, used.b, used.c)
                         else glide = nil end
                     end
@@ -3670,6 +3745,7 @@ local function frame()
                 end
                 local okg = glide_trial(st.take)
                 refresh_cache(st.take)
+                if okg then S.gsess_push(st.take, "shape " .. tostring(name)) end
                 if okg then S.status = string.format("glide preset on %d glides, still waiting: Apply to finish, Cancel to take them back", #items) end
             end
         end
@@ -3709,6 +3785,8 @@ local function frame()
             glide = nil
             S.status = "the glide was dropped (the notes or their MIDI changed)"
         end
+        local gs = S.gsess
+        if gs and not stroke and (gs.take ~= st.take or gs.key ~= glide_sig(gnotes) or gs.hash ~= cache.hash) then S.gsess = nil end          -- other notes or a change from outside: the history ends
         glide_draw = glide and glide.items or nil
         if not glide_draw and not stroke then
             local items, why = glide_items(st.take, gnotes)
@@ -3752,14 +3830,15 @@ local function frame()
         reaper.DeleteExtState("MPEcreator", "cmd", false)
         if cmd == "delete_box" then cmd = "flat_box" end          -- (Delete and Clear curve are one button now: Clear curve, his decision 16 Dec 2026)
         if cmd == "undo_box" and not stroke then
-            if S.sess and S.tool ~= 6 then cmd = "undo_hist"          -- in an edit: one step back
+            if S.tool == 6 and S.gsess then cmd = "undo_hist"          -- Connect notes with a history: one step back
+            elseif S.sess and S.tool ~= 6 then cmd = "undo_hist"          -- in an edit: one step back
             elseif paste or glide or pstroke or pend or (active and active.reduced) then cmd = "cancel_box"      -- something waits: Undo is Cancel
             else reaper.Main_OnCommand(40029, 0); S.status = "Undo (REAPER's own Undo)"; cmd = "" end
         end
         if cmd == "" then
         elseif cmd == "flat_box" then
             if stroke then
-            elseif S.tool == 6 then clear_curve(st.take, nil)
+            elseif S.tool == 6 then clear_curve(st.take, nil); if S.gsess then S.gsess_push(st.take, "Clear curve") end
             elseif cur_box then
                 S.sess_begin(st.take); S.sess_flush(st.take)
                 if pstroke then cancel_stroke(st.take) end
@@ -3768,6 +3847,13 @@ local function frame()
                 S.sess_push(st.take, "Clear curve")
             else S.status = "Clear curve: select exactly one note" end
         elseif cmd == "capture" then S.capture(st.take)
+        elseif S.tool == 6 and (cmd == "undo_hist" or cmd == "redo_hist" or cmd:sub(1, 5) == "hist_") then
+            if stroke then
+            elseif cmd == "undo_hist" then S.gsess_undo(st.take)
+            elseif cmd == "redo_hist" then S.gsess_redo(st.take)
+            else S.gsess_goto(st.take, tonumber(cmd:sub(6)) or 1) end
+        elseif cmd == "apply_box" and S.gsess and S.tool == 6 and not stroke then S.gsess_apply(st.take)
+        elseif cmd == "cancel_box" and S.gsess and S.tool == 6 and not stroke then S.gsess_cancel(st.take)
         elseif cmd == "undo_hist" then S.sess_undo(st.take)
         elseif cmd == "redo_hist" then S.sess_redo(st.take)
         elseif cmd:sub(1, 5) == "hist_" then S.sess_goto(st.take, tonumber(cmd:sub(6)) or 1)
@@ -4212,7 +4298,8 @@ local function frame()
                 local it = stroke.item
                 it.sv, it.gv, it.bd, it.ua = 8192, 8192, 0, GLIDE_U
             elseif not stroke.moved then stroke.item.gv = stroke.item.tv end          -- a click puts the end spot on the next note's start pitch
-            if glide_trial(st.take) then S.status = "glide written to the pitch bends, still waiting: Apply to finish, Cancel to take it back" end
+            local gname = stroke.kind == "bend" and (stroke.moved and "bend" or "glide removed") or (stroke.moved and "end spot" or "end spot onto the next note")
+            if glide_trial(st.take) then S.gsess_push(st.take, gname); S.status = "glide written to the pitch bends, still waiting: Apply to finish, Cancel to take it back" end
         end
         stroke = nil
     elseif stroke and not gesture and stroke.tool == 4 then
@@ -4753,14 +4840,14 @@ local function gui()
             tip("Back to the main page")
             local tt = at("lbl_title", { x = 50, y = 33 })
             reaper.ImGui_Text(ctx, "History")
-            local sess = S.sess
+            local sess = S.tool == 6 and S.gsess or S.sess          -- Connect notes has its own history (the connections)
             local function cmd_btn(id, label, hid, d, cmd, enabled)
                 local e = at(id, d)
                 if not enabled then reaper.ImGui_BeginDisabled(ctx) end
                 if reaper.ImGui_Button(ctx, label .. hid, e.w, e.h) then reaper.SetExtState("MPEcreator", "cmd", cmd, false) end
                 if not enabled then reaper.ImGui_EndDisabled(ctx) end
             end
-            local waiting = (pstroke or paste or pend) and true or false
+            local waiting = S.tool ~= 6 and (pstroke or paste or pend) and true or false
             cmd_btn("btn_undo", "Undo", "##hundo", { x = 112, y = 30, w = 50, h = 19 }, "undo_box", sess and (sess.pos > 1 or waiting))
             cmd_btn("btn_redo", "Redo", "##hredo", { x = 166, y = 30, w = 48, h = 19 }, "redo_hist", sess and sess.pos < #sess.hist and not waiting)
             cmd_btn("btn_apply", "Apply", "##happly", { x = 218, y = 30, w = 56, h = 19 }, "apply_box", sess ~= nil)
@@ -4768,7 +4855,9 @@ local function gui()
             local lst = HL.list or { x = 8, y = 62, w = S.win_w - 16, h = 240 }
             reaper.ImGui_SetCursorPos(ctx, lst.x, lst.y)
             if reaper.ImGui_BeginChild(ctx, "##histlist", lst.w, lst.h) then
-                if not sess then
+                if not sess and S.tool == 6 then
+                    reaper.ImGui_TextWrapped(ctx, "No connections are waiting. Press Connect! on the main page: every Connect!, shape, end spot or arrow drag then shows here as a step.")
+                elseif not sess then
                     reaper.ImGui_TextWrapped(ctx, "No edit is going on. Draw a stroke, import a curve, press Clear curve or press Edit on the main page: the steps of the edit then show here.")
                 else
                     for i = 1, #sess.hist do
