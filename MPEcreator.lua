@@ -4638,6 +4638,7 @@ local function gui()
             tip("Connect notes (red line): select notes (Shift+Win click); a red line runs over each note.\nDrag the red end spot; click it, or drag it near the ring, to snap it to the pitch where the next curve starts.\nThe curve presets are the buttons at the top of the roll. Apply or Cancel.")
             if label("lbl_connect", "Connect notes") then S.tool = 6 end
             lines(LAY.common.seps); lines(part.seps)
+            if part ~= LAY.connect then lines(LAY.connect.seps) end          -- the line above the red status box, at the Connect notes place in every mode
             if S.tool ~= 6 then
                 local pts = S.tool == 4
                 reaper.ImGui_BeginDisabled(ctx, pts)          -- smoothing belongs to Freehand strokes; Points has handles
@@ -4808,7 +4809,7 @@ local function gui()
             local msg = S.status or ""
             do
                 -- the main page has the size of its contents: the red line sits where the layout puts it; a last item at the bottom right fixes the window size
-                local e = part.status
+                local e = LAY.connect.status or part.status          -- one place in both modes: where Connect notes has it (his choice)
                 local sy = e and e.y or 194
                 local sx, sw, sh = e and e.x or 8, e and e.w or 344, e and e.h or 66
                 reaper.ImGui_SetCursorPos(ctx, sx, sy)
