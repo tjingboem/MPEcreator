@@ -357,11 +357,11 @@ The randomness is split in three, each with its own seed from 0 to 9999, so that
 
 Changing one seed never changes what the other two decide: with another seed B the same notes glide to the same notes, only with other shapes. The same seeds always give the same connections. A seed of 0 means a new random seed every time; the seeds that were really used are shown in the status line. Type them in the fields to get the same result again.
 
-**Dice.** The Dice button next to a seed gives that seed a new value and makes a new plan at once. **Dice all** does the same for the three seeds together. Use the single Dice buttons to vary one aspect while you keep the others.
+**Dice.** The Dice button next to a seed gives that seed a new value; **Dice all** gives the three seeds new values together. Dice only changes the numbers: nothing is connected until you press **Connect!**. Use the single Dice buttons to vary one aspect while you keep the others.
 
 **Reach and Unconnected.** **Reach** is how many notes ahead a glide may go: at 1 every glide goes to the next note, at 3 to one of the next three. **Unconnected (%)** is the share of the notes that get no glide at all, 0 connects every note but the last. The **five shape buttons** (Straight, Slow start, Slow end, S-curve, Reverse S; hover for the name) decide which shapes seed B chooses from: a red button is allowed. Allow at least one. All these settings and the three seeds are remembered.
 
-**Waiting, Apply and Cancel.** The glides are written at once and wait. Apply makes them final, Cancel takes them all back. Before you press Apply you can still drag an end spot, bend a glide with its arrow, or press a preset button on the roll. Pressing Connect! again, or a Dice button, first takes the waiting glides back and then makes a new plan from the original notes, so nothing piles up.
+**Waiting, Apply and Cancel.** The glides are written at once and wait. Apply makes them final, Cancel takes them all back. Before you press Apply you can still drag an end spot, bend a glide with its arrow, or press a preset button on the roll. Pressing Connect! again first takes the waiting glides back and then makes a new plan from the original notes, so nothing piles up.
 
 ### The red line
 

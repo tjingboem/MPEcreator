@@ -140,7 +140,7 @@ do
             for _, sh in ipairs(S.ac_list) do if d.shapes[sh[1]] then t[#t + 1] = sh[1] end end
             for k, v in pairs({ ac_a = d.a, ac_b = d.b, ac_c = d.c, ac_reach = d.reach, ac_skip = d.skip }) do reaper.SetExtState("MPEcreator", k, tostring(v), true) end
             reaper.SetExtState("MPEcreator", "ac_shapes", table.concat(t, ","), true)
-            S.status = string.format("AutoConnect settings restored by ReaSnap: seeds %d / %d / %d, reach %d, %d%% unconnected", d.a, d.b, d.c, d.reach, d.skip)
+            S.status = string.format("Connect! settings restored by ReaSnap: seeds %d / %d / %d, reach %d, %d%% unconnected", d.a, d.b, d.c, d.reach, d.skip)
         end
     end
     -- piece 5: Close All (only an instance that ReaSnap launched has a project identity); checked about four times a second
@@ -3606,7 +3606,7 @@ local function frame()
         S.ac_req = false
         if not stroke then
             local gnotes = glide_notes(st.take)
-            if #gnotes < 2 then S.status = "AutoConnect: select two or more notes"
+            if #gnotes < 2 then S.status = "Connect!: select two or more notes"
             else
                 -- a waiting AutoConnect or Connect is taken back first, so the new plan starts from the original notes and channels (Dice = Cancel + plan again)
                 if glide and glide.snap and glide.written then restore_snapshot(st.take, glide.snap) end
@@ -3619,7 +3619,7 @@ local function frame()
                 end
                 local shapes = {}
                 for _, sh in ipairs(S.ac_list) do if S.ac_shapes[sh[1]] then shapes[#shapes + 1] = sh[1] end end
-                if #shapes == 0 then S.status = "AutoConnect: tick at least one shape"
+                if #shapes == 0 then S.status = "Connect!: tick at least one shape"
                 else
                     local snap0 = take_snapshot(st.take)
                     ac_flatten(st.take)
@@ -3639,13 +3639,13 @@ local function frame()
                         end
                     end
                     S.ac_used = { used.a, used.b, used.c }
-                    if #items == 0 then restore_snapshot(st.take, snap0); S.status = string.format("AutoConnect: no connection came out (seeds %d / %d / %d): try other seeds or skip fewer notes", used.a, used.b, used.c)
+                    if #items == 0 then restore_snapshot(st.take, snap0); S.status = string.format("Connect!: no connection came out (seeds %d / %d / %d): try other seeds or skip fewer notes", used.a, used.b, used.c)
                     else
                         glide = { items = items, key = glide_sig(gnotes), hash = cache.hash, targets = targets, ac = true, snap = snap0 }
                         local okg = glide_trial(st.take)
                         refresh_cache(st.take)
                         if not okg then restore_snapshot(st.take, snap0); refresh_cache(st.take) end
-                        if okg then S.status = string.format("AutoConnect: %d glides, seeds %d / %d / %d (notes, shapes, unconnected), waiting: Apply to finish, Cancel to take them back", #items, used.a, used.b, used.c)
+                        if okg then S.status = string.format("Connect!: %d connections, seeds %d / %d / %d (notes, shapes, unconnected), waiting: Apply to finish, Cancel to take them back", #items, used.a, used.b, used.c)
                         else glide = nil end
                     end
                 end
@@ -4676,7 +4676,8 @@ local function gui()
                     end)
                     label("lbl_seed" .. sd[1], "")
                     put("btn_dice" .. sd[1], function(e)
-                        if reaper.ImGui_Button(ctx, "Dice##" .. key, e.w, e.h) then S[key] = math.floor(reaper.time_precise() * 1000 + #key * 31) % 9999 + 1; save_ac(); S.ac_req = true end
+                        if reaper.ImGui_Button(ctx, "Dice##" .. key, e.w, e.h) then S[key] = math.floor(reaper.time_precise() * 1000 + #key * 31) % 9999 + 1; save_ac() end
+                        tip("A new seed " .. sd[1] .. ". Nothing is connected until you press Connect!")
                     end)
                 end
                 put("sld_reach", function(e) width(e.w); local cr, rv = slider_int("##reach", S.ac_reach, 1, 8); if cr then S.ac_reach = rv; save_ac() end; tip("How many notes ahead a connection may go.") end)
@@ -4728,8 +4729,9 @@ local function gui()
                     if reaper.ImGui_Button(ctx, "Dice all", e.w, e.h) then
                         local t = math.floor(reaper.time_precise() * 1000)
                         S.ac_seed_a, S.ac_seed_b, S.ac_seed_c = t % 9999 + 1, (t * 7 + 13) % 9999 + 1, (t * 13 + 29) % 9999 + 1
-                        save_ac(); S.ac_req = true
+                        save_ac()          -- only new seeds; Connect! makes the connections (his rule, 16 Dec 2026)
                     end
+                    tip("Three new seeds. Nothing is connected until you press Connect!")
                 end)
                 put("rad_pitch", function() if reaper.ImGui_RadioButton(ctx, "##pitch", S.glide_order == "pitch") then S.glide_order = "pitch"; reaper.SetExtState("MPEcreator", "glide_order", "pitch", true) end end)
                 tip("Order of the connections: by pitch for notes that start together.")

@@ -164,6 +164,7 @@ R.ImGui_CalcTextSize = function() return 100, 12 end; R.ImGui_GetFrameHeight = f
 local click_settings = false
 click_history, click_history_back, click_hbtn = false, false, nil
 click_connect = false
+click_btn = nil
 click_shape = nil
 R.ImGui_GetItemRectMin = function() return 0, 0 end; R.ImGui_GetItemRectMax = function() return 44, 24 end
 R.ImGui_Button = function(_, label)
@@ -171,6 +172,7 @@ R.ImGui_Button = function(_, label)
     if (label == "History" and click_history) or (label == "<##hback" and click_history_back) then click_history, click_history_back = false, false; return true end
     if label:match("^[%a]+##h[%a]+$") and click_hbtn == label then click_hbtn = nil; return true end
     if label == "Connect!" and click_connect then click_connect = false; return true end
+    if click_btn and label == click_btn then click_btn = nil; return true end
     if click_shape and label == "##shape" .. click_shape then click_shape = nil; return true end
     return label == "Connect notes" and want_tool == 6
 end
@@ -2719,6 +2721,20 @@ click_connect = true; step(10)
 local gc = MPECREATOR_TEST.glide()
 check(gc and gc.ac and gc.written, "(90) the Connect! button makes the connections with the seeds that are set")
 reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+-- (119) Dice all and Dice only change the seeds; Connect! makes the connections
+do
+    local S_ = MPECREATOR_TEST.S()
+    local a0 = S_.ac_seed_a
+    click_btn = "Dice all"; step(10)
+    check(MPECREATOR_TEST.glide() == nil and #W.ccs == 0 and S_.ac_seed_a ~= a0, "(119) Dice all gives new seeds and connects nothing")
+    local b0 = S_.ac_seed_b
+    click_btn = "Dice##ac_seed_b"; step(10)
+    check(MPECREATOR_TEST.glide() == nil and #W.ccs == 0 and S_.ac_seed_b ~= b0, "(119) Dice gives a new seed and connects nothing")
+    click_connect = true; step(10)
+    local g = MPECREATOR_TEST.glide()
+    check(g and g.ac and g.written, "(119) Connect! then connects with the new seeds")
+    reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+end
 -- the shape buttons toggle the allowed shapes
 do
     local S = MPECREATOR_TEST.S()

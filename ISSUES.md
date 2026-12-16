@@ -33,6 +33,7 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 
 ### 5. Manual
 
+- The odt says Dice and Dice all make a new plan at once (16 Dec: they only change the seeds, Connect! makes the connections; the md has it).
 - The odt still has the Delete button (16 Dec: Delete and Clear curve are one button, Clear curve, flat over exactly the white box; the md has it).
 - The odt does not have the changes of 14 Dec yet: the channel check when a note is selected, one kind of connection for Freehand and Connect notes, the movable glide arrow, glides only to later notes, the white box as the canvas and the selection as a window in it (Shift+Ctrl+Win inside the box in edit mode makes a selection; a new box needs a drag that starts outside it). The md has them.
 - The odt still says the red line of Connect notes runs over the note to its end (16 Dec: a connection always arrives at the start of the later note, also with a gap or an overlap; the md has it).

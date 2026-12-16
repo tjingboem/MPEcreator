@@ -203,3 +203,5 @@ Manual build (11 Dec 2026): `python3 tools/make_manual.py doc/MPEcreator_Manual.
 - 16 Dec 2026: Freehand/Points also draw the separator lines of the Connect notes part (the one above the red status box).
 - 16 Dec 2026: the lines of the red status text are closer (line height = text height - 2, no item spacing).
 - 16 Dec 2026: red status text 15 px (was 18), line height text height - 1: four lines fit the box.
+- 16 Dec 2026: the red messages of the AutoConnect (Connect!, Dice, Dice all) say "Connect!:" instead of "AutoConnect:" (the button is called Connect!; he was confused by the old name), "N connections" instead of "N glides".
+- 16 Dec 2026 (his rule): Dice and Dice all only change the seeds (and save them); only Connect! makes the connections (S.ac_req). Mock test 119 (click_btn hook). Manual md changed; his odt says Dice makes a plan at once (ISSUES group 5).
