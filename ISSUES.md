@@ -46,6 +46,7 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 
 ## Done
 
+- 16 Dec - window - switching Freehand / Connect notes, or going to Settings, made the whole window vanish a moment and jump (fixed: one size for every page, 350 x 400, the layout squeezed to fit; Settings and History scroll; commit "window 350 x 400")
 - 16 Dec - Freehand - Delete with the white box widened before the note left two bends there and the box jumped back; Clear curve looked redundant (changed: one button, Clear curve, flat over exactly the white box or the selection, the box stays; Delete is gone; commit "one Clear curve button")
 - 14 Dec - Freehand - a curve drawn past the note end - part of it showed white (fixed: the curve crossed the pitch line with two bends one tick apart, which looked like the jump back to neutral; capture_20261214_151335; commit "white line")
 - 14 Dec - Freehand - the round handle moved the curve in pitch and time at once (changed: one drag goes one way, chosen by how it starts; commit "round handle one way")

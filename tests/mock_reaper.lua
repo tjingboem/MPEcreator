@@ -154,7 +154,7 @@ R.ImGui_PushStyleVar = function() end; R.ImGui_PopStyleVar = function() end; R.I
 R.ImGui_SetCursorPos = function() end; R.ImGui_GetWindowDrawList = function() return 1 end; R.ImGui_DrawList_AddLine = function() end; R.ImGui_IsItemClicked = function() return false end
 R.ImGui_EndCombo = function() end; R.ImGui_BeginDisabled = function() end; R.ImGui_EndDisabled = function() end; R.ImGui_Dummy = function() end
 R.ImGui_GetTextLineHeightWithSpacing = function() return 20 end
-R.ImGui_WindowFlags_AlwaysAutoResize = function() return 64 end; R.ImGui_Cond_Always = function() return 1 end
+R.ImGui_WindowFlags_AlwaysAutoResize = function() return 64 end; R.ImGui_WindowFlags_NoResize = function() return 2 end; R.ImGui_WindowFlags_NoScrollbar = function() return 8 end; R.ImGui_SetNextWindowPos = function() end; R.ImGui_Cond_Always = function() return 1 end
 for _, nme in ipairs({ "Col_CheckMark", "Col_FrameBg", "Col_FrameBgHovered", "Col_FrameBgActive", "Col_Button", "Col_ButtonHovered", "Col_ButtonActive" }) do R["ImGui_" .. nme] = function() return 1 end end
 R.ImGui_SetNextItemWidth = function() end; R.ImGui_OpenPopup = function() end; R.ImGui_BeginPopup = function() return false end
 R.ImGui_InputInt = function(_, label, v) return false, v end

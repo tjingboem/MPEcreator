@@ -54,6 +54,24 @@ local saved_range = tonumber(reaper.GetExtState("MPEcreator", "range")) or tonum
 S.lift_preset = tonumber(reaper.GetExtState("MPEcreator", "lift_preset")) or 1
 -- AutoConnect (Connect notes): three seeds (0 = a new random one each time), reach, the share of notes that stay unconnected, and the allowed shapes
 S.lay = require("MPEcreator_layout")          -- where the widgets of the main page sit (made from a ReaLayout layout by tools/make_layout_lua.py)
+-- the window is 350 x 400 (his size, 16 Dec 2026); the layout was drawn 360 wide, so every x and width is squeezed into the window once here
+-- (from the left padding of 8 to 8 from the right edge; on Settings also clear of the scrollbar, that page scrolls)
+S.win_w, S.win_h = 350, 400
+do
+    local L = S.lay
+    local function squeeze(part, right)
+        if type(part) ~= "table" then return end
+        local k = (right - 8) / ((L.width or 360) - 16)
+        local function one(e) if type(e) == "table" and e.x then e.x = 8 + (e.x - 8) * k; if e.w then e.w = e.w * k end end end
+        for key, e in pairs(part) do
+            if key == "seps" then for _, l in ipairs(e) do one(l) end elseif key ~= "width" then one(e) end
+        end
+        part.width = S.win_w
+    end
+    squeeze(L.common, S.win_w - 8); squeeze(L.freehand, S.win_w - 8); squeeze(L.connect, S.win_w - 8)
+    squeeze(L.history, S.win_w - 8); squeeze(L.settings, S.win_w - 8 - 14)
+    L.width = S.win_w
+end
 S.ac_list = { { "straight", "Straight" }, { "ease_in", "Slow start" }, { "ease_out", "Slow end" }, { "s_curve", "S-curve" }, { "s_reverse", "Reverse S" } }
 do
     local function num(k, d) local v = tonumber(reaper.GetExtState("MPEcreator", k)); return v or d end
@@ -4440,11 +4458,24 @@ local function gui()
         end
         reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), (waiting and not light) and 0xFFFFFFFF or 0x202020FF); pushed = pushed + 1
     end
-    -- the main page is as small as its contents (it follows the chosen system); the Settings page keeps the size above and scrolls
-    local flags = reaper.ImGui_WindowFlags_AlwaysAutoResize()
+    -- ONE size for every page and mode, 350 x 400 (S.win_w, S.win_h): a native window that changes size is rebuilt by REAPER/ReaImGui on Linux
+    -- (it vanished for a moment and came back), so the size never changes. Settings (and History when its list is long) scroll.
+    local flags = reaper.ImGui_WindowFlags_NoResize()
+    if not on_settings and not on_history then flags = flags | reaper.ImGui_WindowFlags_NoScrollbar() end
+    do
+        local key = S.page .. (S.tool == 6 and "c" or "f")
+        if S.win_key and S.win_key ~= key then S.win_hold = 6 end
+        S.win_key = key
+        if S.win_pos and (S.win_hold or 0) > 0 then
+            reaper.ImGui_SetNextWindowPos(ctx, S.win_pos[1], S.win_pos[2], reaper.ImGui_Cond_Always())
+            S.win_hold = S.win_hold - 1
+        end
+        reaper.ImGui_SetNextWindowSize(ctx, S.win_w, S.win_h, reaper.ImGui_Cond_Always())
+    end
     local visible, open = reaper.ImGui_Begin(ctx, S.rs.number and ("MPEcreator #" .. S.rs.number .. "###MPEcreator_rs") or "MPEcreator", true, flags)
     if pushed > 0 then reaper.ImGui_PopStyleColor(ctx, pushed) end
     if visible then
+        if (S.win_hold or 0) == 0 then S.win_pos = { reaper.ImGui_GetWindowPos(ctx) } end
         do          -- "tjingboem productions" in grey at the right of the title bar, like the other tools
             local label = "tjingboem productions"
             local dl = reaper.ImGui_GetForegroundDrawList(ctx)
@@ -4566,7 +4597,7 @@ local function gui()
                 bottom = reaper.ImGui_GetCursorPosY(ctx) - 12
             end
             reaper.ImGui_SetCursorPos(ctx, 8, bottom + 11)
-            reaper.ImGui_Dummy(ctx, SET.width - 16, 1)
+            reaper.ImGui_Dummy(ctx, SET.width - 16 - 14, 1)
         end
         if not on_settings and not on_history then
             if S.tool == 2 or S.tool == 3 then S.tool = 1 end
@@ -4579,7 +4610,7 @@ local function gui()
                 if reaper.ImGui_Button(ctx, "Settings", e.w, e.h) then S.page = "settings" end
                 reaper.ImGui_PopStyleColor(ctx, n)
             end)
-            if not LAY.common.btn_history then LAY.common.btn_history = { x = 222, y = 27, w = 63, h = 19 } end          -- (left of Settings; the layout can move it)
+            if not LAY.common.btn_history then LAY.common.btn_history = { x = 214, y = 27, w = 61, h = 19 } end          -- (left of Settings; the layout can move it)
             put("btn_history", function(e)
                 local n = push({ { reaper.ImGui_Col_Button, 0x4A6FA5FF } })
                 if reaper.ImGui_Button(ctx, "History", e.w, e.h) then S.page = "history" end
@@ -4727,11 +4758,11 @@ local function gui()
                 if not enabled then reaper.ImGui_EndDisabled(ctx) end
             end
             local waiting = (pstroke or paste or pend) and true or false
-            cmd_btn("btn_undo", "Undo", "##hundo", { x = 118, y = 30, w = 50, h = 19 }, "undo_box", sess and (sess.pos > 1 or waiting))
-            cmd_btn("btn_redo", "Redo", "##hredo", { x = 172, y = 30, w = 50, h = 19 }, "redo_hist", sess and sess.pos < #sess.hist and not waiting)
-            cmd_btn("btn_apply", "Apply", "##happly", { x = 226, y = 30, w = 56, h = 19 }, "apply_box", sess ~= nil)
-            cmd_btn("btn_cancel", "Cancel", "##hcancel", { x = 286, y = 30, w = 62, h = 19 }, "cancel_box", sess ~= nil)
-            local lst = HL.list or { x = 8, y = 62, w = 344, h = 280 }
+            cmd_btn("btn_undo", "Undo", "##hundo", { x = 112, y = 30, w = 50, h = 19 }, "undo_box", sess and (sess.pos > 1 or waiting))
+            cmd_btn("btn_redo", "Redo", "##hredo", { x = 166, y = 30, w = 48, h = 19 }, "redo_hist", sess and sess.pos < #sess.hist and not waiting)
+            cmd_btn("btn_apply", "Apply", "##happly", { x = 218, y = 30, w = 56, h = 19 }, "apply_box", sess ~= nil)
+            cmd_btn("btn_cancel", "Cancel", "##hcancel", { x = 278, y = 30, w = 60, h = 19 }, "cancel_box", sess ~= nil)
+            local lst = HL.list or { x = 8, y = 62, w = S.win_w - 16, h = 240 }
             reaper.ImGui_SetCursorPos(ctx, lst.x, lst.y)
             if reaper.ImGui_BeginChild(ctx, "##histlist", lst.w, lst.h) then
                 if not sess then
@@ -4760,12 +4791,12 @@ local function gui()
             tip("Writes the curve of the selected note at every step of this edit to a file in the captures folder, for Claude to look at. Press it right after something went wrong. Changes nothing.")
             reaper.ImGui_SetCursorPos(ctx, 8, lst.y + lst.h + 32)
             reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), 0xD03030FF)
-            reaper.ImGui_PushTextWrapPos(ctx, 352)
+            reaper.ImGui_PushTextWrapPos(ctx, S.win_w - 8)
             reaper.ImGui_TextWrapped(ctx, S.status or "")
             reaper.ImGui_PopTextWrapPos(ctx)
             reaper.ImGui_PopStyleColor(ctx, 1)
             reaper.ImGui_SetCursorPos(ctx, 8, lst.y + lst.h + 82)
-            reaper.ImGui_Dummy(ctx, 344, 1)
+            reaper.ImGui_Dummy(ctx, S.win_w - 16, 1)
         end
         if on_settings or S.test_both then settings_page() end
         if on_history or S.test_both then history_page() end
