@@ -363,13 +363,13 @@ Changing one seed never changes what the other two decide: with another seed B t
 
 ### The red line
 
-Every selected note shows a red line over the note (with a > in its middle that shows the direction of the glide, from the start of the note to its end), with red spots:
+Every selected note shows a red line (with a > in it that shows the direction of the glide) from the start of the note to the start of the note it connects to, with red spots:
 
 - the **start spot**, at the start of the note, is anchored (it stays at the note's own pitch);
-- the **end spot**, at the end of the note, moves up and down only;
+- the **end spot**, at the start of the next note, moves up and down only;
 - the **ring** marks the pitch where the next note starts.
 
-The neutral line of a selected note is as long as the note itself. After Apply a written connection is drawn to where its curve arrives.
+A connection always arrives at the start of the later note: when there is a gap between the notes, the glide runs on through the gap; when the notes overlap, the first note reaches the pitch of the second at the moment the second starts and then stays there with it, in unison, until it ends. To arrive anywhere else, use Freehand (the red end point). After Apply a written connection is drawn to where its curve arrives.
 
 Drag the end spot up or down. Near the ring's pitch it clicks onto it. A plain click on the end spot puts it on the ring's pitch at once. When you let go, the line is written to the pitch bends of the note's channel (relative to that note's own pitch) and shown green. After the end of the glide the last pitch holds. Only a glide whose end spot you touch is written; the others stay as they are. With one note selected it glides to the next note in time, whether that one is selected or not; if the note is already connected (in Freehand or here), it glides to that note instead.
 

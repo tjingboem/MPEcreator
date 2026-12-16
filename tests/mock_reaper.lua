@@ -1436,7 +1436,7 @@ end
 
 
 do
--- (36) Glide: the line runs over the first note: start spot anchored at the note start, end spot at the note end (up/down), clicks onto the next note's pitch
+-- (36) Glide: the line runs from the first note's start to the START of the next note (his rule 16 Dec 2026, also with a gap or an overlap): end spot up/down, clicks onto the next note's pitch
 MPECREATOR_TEST.write_now(true)
 for _, second in ipairs({ 800, 400, 300 }) do
     W.ccs = {}
@@ -1444,20 +1444,20 @@ for _, second in ipairs({ 800, 400, 300 }) do
     want_tool = 6; step(8)
     local _, gl = MPECREATOR_TEST.glide()
     local gd = gl and gl[1]
-    check(gd and gd.sx == 0 and gd.gx == 400 and gd.tx == second and gd.tv > 8192 + 600, "next note at " .. second .. ": start spot at the note start, end spot at the note end (also with a gap), ring at the next start")
+    check(gd and gd.sx == 0 and gd.gx == second and gd.tx == second and gd.tv > 8192 + 600, "next note at " .. second .. ": start spot at the note start, end spot at the next note's start (gap or overlap), ring there")
     local base = py(60)
     local function yv(v) return base - (v - 8192) / 8192 * 48 * ROWH end
     mouse(px(gd.gx), yv(gd.gv), SHIFTWIN); step(); mouse(px(gd.gx + 80), yv(gd.gv) - 8, SHIFTWIN); step(); mouse(px(gd.gx + 80), yv(gd.gv) - 16, SHIFTWIN); step()
     mouse(px(gd.gx + 80), yv(gd.gv) - 16, 0); step(8)
     local g1 = MPECREATOR_TEST.glide()
     local i1 = g1 and g1.items[1]
-    check(i1 and i1.gx == 400 and i1.gv > 8192 + 100 and i1.gv ~= i1.tv and g1.written, "dragging moves the end spot up, not sideways (" .. tostring(i1 and i1.gv) .. ")")
+    check(i1 and i1.gx == second and i1.gv > 8192 + 100 and i1.gv ~= i1.tv and g1.written, "dragging moves the end spot up, not sideways (" .. tostring(i1 and i1.gv) .. ")")
     mouse(px(i1.gx), yv(i1.gv), SHIFTWIN); step(); mouse(px(i1.gx), yv(i1.gv), 0); step(8)
     local g2 = MPECREATOR_TEST.glide()
     local i2 = g2 and g2.items[1]
     check(i2 and i2.gv == i2.tv, "a click puts the end spot on the next note's pitch")
     local at_end
-    for _, c in ipairs(ccs_on(1)) do if c.ppq == 400 then at_end = c.m2 | (c.m3 << 7) end end
+    for _, c in ipairs(ccs_on(1)) do if c.ppq == second then at_end = c.m2 | (c.m3 << 7) end end
     check(at_end and math.abs(at_end - i2.tv) < 5, "channel 1 reaches the next note's pitch at the end of its line (" .. tostring(at_end) .. " vs " .. i2.tv .. ")")
     reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
     check(MPECREATOR_TEST.glide() == nil and first_nonneutral() == nil, "Cancel takes the glide back")
@@ -1519,7 +1519,7 @@ MPECREATOR_TEST.glide_all(); step(8)
 local g = MPECREATOR_TEST.glide()
 check(g and g.written and #g.items == 3, "Glide! writes one glide for each note except the last (" .. tostring(g and #g.items) .. ")")
 local function val_at(ch, ppq) local v; for _, c in ipairs(ccs_on(ch)) do if c.ppq == ppq then v = c.m2 | (c.m3 << 7) end end return v end
-local v1, v2, v3 = val_at(1, 400), val_at(2, 900), val_at(3, 900)
+local v1, v2, v3 = val_at(1, 400), val_at(2, 600), val_at(3, 900)          -- each arrives at the start of the next note (note 3 starts at 600, inside note 2)
 check(v1 and math.abs(v1 - (8192 + 4 / 48 * 8192)) < 6, "note 1 ends on the pitch of note 2 (+4 semitones): " .. tostring(v1))
 check(v2 and math.abs(v2 - (8192 - 9 / 48 * 8192)) < 6, "note 2 ends on the pitch of note 3 (-9 semitones): " .. tostring(v2))
 check(v3 and math.abs(v3 - (8192 + 7 / 48 * 8192)) < 6, "note 3 ends on the pitch of note 4 (+7 semitones): " .. tostring(v3))
@@ -3697,6 +3697,29 @@ S116.test_handles = true
 reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
 MPECREATOR_TEST.reset_boxes()
 MPECREATOR_TEST.write_now(true)
+end
+
+do
+-- (117) his screenshot 16 Dec: two overlapping notes, Connect!: the first note arrives at the second note's start and STAYS there (no slide back up to its own pitch at its end)
+MPECREATOR_TEST.reset_boxes(); MPECREATOR_TEST.write_now(true)
+W.ccs = {}
+W.notes = { { s = 0, e = 1000, ch = 1, pitch = 64, sel = true }, { s = 400, e = 1400, ch = 2, pitch = 60, sel = true } }
+want_tool = 6; step(8)
+MPECREATOR_TEST.autoconnect(1, 1, 1, 3, 0); step(10)
+local g = MPECREATOR_TEST.glide()
+local it = g and g.items[1]
+check(it and it.gx == 400, "(117) the glide arrives at the start of the overlapping note (" .. tostring(it and it.gx) .. ")")
+local target = it and it.tv - 8192
+local after = {}
+for _, c in ipairs(ccs_on(1)) do if c.ppq > 400 then after[#after + 1] = (c.m2 | (c.m3 << 7)) - 8192 end end
+local held = #after > 0
+for _, v in ipairs(after) do if math.abs(v - target) > 2 then held = false end end
+check(held, "(117) after the arrival the pitch holds to the end of the note (" .. table.concat(after, ",") .. " vs " .. tostring(target) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local _, drawn = MPECREATOR_TEST.glide()
+local d = drawn and drawn[1]
+check(d and d.gx == 400 and math.abs(d.gv - d.tv) <= 2, "(117) after Apply the line is drawn to the arrival, not back to the note end (" .. tostring(d and d.gx) .. ")")
+want_tool = 1; step(8)
 end
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

@@ -2052,16 +2052,19 @@ local function glide_item(take, A, B, to_target)
     C.RANGE = S.range
     local ev = cache.ev[A.ch] or {}
     -- the glide runs over the note: the start spot sits at the note start (anchored), the end spot at the note end (up/down only)
-    local gx = to_target and math.max(math.ceil(A.e), B.s) or math.ceil(A.e)          -- neutral: as long as the note itself; an AutoConnect runs on to its target
-    do          -- a written connection can run on past the note end (AutoConnect to a later note): the line ends where the curve arrives
-        local arr = curve_arrival(take, ev, A.s, A.e, chan_limit(A))
-        if arr and arr > gx then gx = arr end
-    end
-    local sv = leaked_start(ev, A.s) and 8192 or C.value_at(ev, A.s)          -- a note starts neutral
-    local gv = C.value_at(ev, math.max(A.s, gx - 1))
+    -- his rule (16 Dec 2026): a connection always arrives at the START of the later note, whether the notes overlap or have a gap between
+    -- them (an arrival anywhere else is Freehand's job). Replaces: the length of the note itself (15 Dec) and, for AutoConnect, max(note end, target start).
+    local gx = B.s
     local vB = C.value_at(cache.ev[B.ch] or {}, B.s)
     local absB = B.pitch + (vB - 8192) / 8192 * S.range
     local tv = math.max(0, math.min(16383, math.floor(8192 + (absB - A.pitch) / S.range * 8192 + 0.5)))
+    do          -- a curve already written on the note is shown to where it really arrives (a connection read back after Apply, which may be
+                -- paired with another B than the one it was connected to, or one written by an older version); Connect! itself flattens first
+        local arr = curve_arrival(take, ev, A.s, A.e, chan_limit(A))
+        if arr and arr > A.s + 4 then gx = arr end
+    end
+    local sv = leaked_start(ev, A.s) and 8192 or C.value_at(ev, A.s)          -- a note starts neutral
+    local gv = C.value_at(ev, math.max(A.s, gx - 1))
     -- a glide that is already written keeps its shape: the arrow goes where the curve is furthest from the straight line (the top of its bulge),
     -- the bend is that distance. A straight glide has its arrow at 2/3 of the way.
     local bd, ua = 0, 2 / 3
@@ -2672,7 +2675,13 @@ local function glide_trial(take)
             refresh_cache(take)
             local n = find_note(take, it.note)
             local events = glide_events(it)
-            local out = n and limited(take, n, events, { it.sx, it.gx + 1 }, true, 0)          -- no blend at the ends: the glide must arrive exactly
+            local hi = it.gx + 1
+            if n and events[#events] and it.gx < math.ceil(n.e) then          -- the next note starts inside this one (overlap): the arrived pitch holds
+                -- to the end of the note (16 Dec 2026: without this the rest of the note kept its old, neutral value and the line slid back up to it)
+                events[#events + 1] = { ppq = math.ceil(n.e), value = events[#events].value }
+                hi = math.ceil(n.e) + 1
+            end
+            local out = n and limited(take, n, events, { it.sx, hi }, true, 0)          -- no blend at the ends: the glide must arrive exactly
             local ch = out and write_curve(take, n, out, "glide (waiting)", false)
             if not ch then S.hold_on = hold_was; S.glide_writing = false; S.status = S.lim_note or "glide: nothing to write"; return false end
             any = true
