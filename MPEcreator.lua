@@ -139,7 +139,46 @@ do
     end
 end
 S.show_release = reaper.GetExtState("MPEcreator", "show_release") == "1"          -- the flat line of the release and its drop to neutral: hidden unless he switched it on (remembered)
-S.runup = reaper.GetExtState("MPEcreator", "runup") == "1"          -- Tick in front: off unless he switched it on (remembered)
+S.runup = reaper.GetExtState("MPEcreator", "runup") == "1"
+-- Curves in channel colours (16 Dec 2026, his request): a written curve takes the colour of its note's channel, as REAPER draws the note.
+-- The colours come from the MIDI editor's default note colour map (Preferences > MIDI editor > default color map, reaper.ini
+-- `mididefcolormap`, a .png): its last 16 columns are the 16 channels, row 0 is the plain colour of an unselected note. No colour map
+-- set, or a file that cannot be read: the old yellow. Checked again every 2 s, so a change in Preferences is followed.
+S.chan_col = reaper.GetExtState("MPEcreator", "chan_color") ~= "0"          -- default on (remembered)
+S.cmap = { path = nil, cols = nil, checked = -1 }
+function S.chan_colors()
+    local now = reaper.time_precise()
+    if now - S.cmap.checked < 2 then return S.cmap.cols end
+    S.cmap.checked = now
+    local path = reaper.get_config_var_string and select(2, reaper.get_config_var_string("mididefcolormap")) or ""
+    if path == S.cmap.path then return S.cmap.cols end
+    S.cmap.path, S.cmap.cols = path, nil
+    if path ~= "" and reaper.JS_LICE_LoadPNG then
+        local bm = reaper.JS_LICE_LoadPNG(path)
+        if bm then
+            local w, h = reaper.JS_LICE_GetWidth(bm), reaper.JS_LICE_GetHeight(bm)
+            if w and w >= 16 and h and h >= 1 then
+                local cols = {}
+                for ch = 0, 15 do cols[ch] = (reaper.JS_LICE_GetPixel(bm, w - 16 + ch, 0) & 0xFFFFFF) | 0xFF000000 end
+                S.cmap.cols = cols
+            end
+            reaper.JS_LICE_DestroyBitmap(bm)
+        end
+    end
+    return S.cmap.cols
+end
+function S.curve_col(note)          -- the colour of a written curve: its channel's colour, or the old yellow
+    local cols = S.chan_col and S.chan_colors() or nil
+    local c = cols and note and cols[note.ch]
+    if not c then return 0xFFFFD040 end
+    -- a thin line in a dark note colour (brown, dark blue) disappears on the dark roll: same hue, raised to full brightness
+    -- (the brightest of R, G, B goes to 255), so every channel reads as well as the yellow one
+    local r, g, b = (c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF
+    local m = math.max(r, g, b, 1)
+    local k = 255 / m
+    r, g, b = math.floor(r * k + 0.5), math.floor(g * k + 0.5), math.floor(b * k + 0.5)
+    return 0xFF000000 | (r << 16) | (g << 8) | b
+end          -- Tick in front: off unless he switched it on (remembered)
 do          -- the gesture keys are remembered: 1..4 (see S above) and the number of the F-key (1 = F1 ... 19 = F19)
     local m, fk = tonumber(reaper.GetExtState("MPEcreator", "mod")), tonumber(reaper.GetExtState("MPEcreator", "fkey"))
     if m and m >= 1 and m <= 4 then S.mod = math.floor(m) end
@@ -2747,19 +2786,20 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
         for _, f in ipairs(faint) do
             local base = mapper.y(f.note.pitch)
             local px, py, pp
+            local fcol = (S.chan_col and S.chan_colors()) and S.curve_col(f.note) or 0xFFBBBBBB          -- other notes: their channel colour, fainter
             for _, p in ipairs(f.pts) do
                 local x, y = mapper.x(p.ppq), C.y_from_value(p.value, base, rh)
                 if px then
-                    local a = f.note.muted and 0.45 or 1
+                    local a = (f.note.muted and 0.45 or 1) * (fcol ~= 0xFFBBBBBB and 0.85 or 1)
                     if pp and pp.square and y ~= py then          -- a held value: flat, then the step (as REAPER draws it)
-                        reaper.JS_LICE_Line(ov.bm, px, py, x, py, 0xFFBBBBBB, a, "COPY", true)
-                        reaper.JS_LICE_Line(ov.bm, px, py - 1, x, py - 1, 0xFFBBBBBB, a, "COPY", true)
-                        reaper.JS_LICE_Line(ov.bm, px, py + 1, x, py + 1, 0xFFBBBBBB, a, "COPY", true)
+                        reaper.JS_LICE_Line(ov.bm, px, py, x, py, fcol, a, "COPY", true)
+                        reaper.JS_LICE_Line(ov.bm, px, py - 1, x, py - 1, fcol, a, "COPY", true)
+                        reaper.JS_LICE_Line(ov.bm, px, py + 1, x, py + 1, fcol, a, "COPY", true)
                         px = x
                     end
-                    reaper.JS_LICE_Line(ov.bm, px, py, x, y, 0xFFBBBBBB, a, "COPY", true)
-                    reaper.JS_LICE_Line(ov.bm, px, py - 1, x, y - 1, 0xFFBBBBBB, a, "COPY", true)
-                    reaper.JS_LICE_Line(ov.bm, px, py + 1, x, y + 1, 0xFFBBBBBB, a, "COPY", true)
+                    reaper.JS_LICE_Line(ov.bm, px, py, x, y, fcol, a, "COPY", true)
+                    reaper.JS_LICE_Line(ov.bm, px, py - 1, x, y - 1, fcol, a, "COPY", true)
+                    reaper.JS_LICE_Line(ov.bm, px, py + 1, x, y + 1, fcol, a, "COPY", true)
                 end
                 px, py, pp = x, y, p
             end
@@ -2814,6 +2854,7 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
     end
     local function yellow(c, dashed, gr)
         local base = mapper.y(c.note.pitch)
+        local ycol = S.curve_col(c.note)          -- the channel colour of the note (or yellow)
         local px, py
         local run = 0                                   -- along the line, for the dashes
         local pe
@@ -2822,11 +2863,11 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             if px then
                 if not dashed then
                     if pe.square and y ~= py then          -- a held value (square shape): flat, then the step
-                        thick(ov.bm, px, py, x, py, (gr and (pe.ppq + e.ppq) / 2 >= gr[1] and (pe.ppq + e.ppq) / 2 <= gr[2]) and 0xFF40FF70 or 0xFFFFD040)
+                        thick(ov.bm, px, py, x, py, (gr and (pe.ppq + e.ppq) / 2 >= gr[1] and (pe.ppq + e.ppq) / 2 <= gr[2]) and 0xFF40FF70 or ycol)
                         px = x
                     end
                     local mid = (pe.ppq + e.ppq) / 2
-                    thick(ov.bm, px, py, x, y, (gr and mid >= gr[1] and mid <= gr[2]) and 0xFF40FF70 or 0xFFFFD040)
+                    thick(ov.bm, px, py, x, y, (gr and mid >= gr[1] and mid <= gr[2]) and 0xFF40FF70 or ycol)
                 else          -- the old curve while a new one is shown: 8 px on, 6 px off
                     local len = math.sqrt((x - px) ^ 2 + (y - py) ^ 2)
                     local pos = 0
@@ -2834,7 +2875,7 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
                         local ph = run % 14
                         local step = math.min(len - pos, ph < 8 and 8 - ph or 14 - ph)
                         if ph < 8 then
-                            reaper.JS_LICE_Line(ov.bm, px + (x - px) * pos / len, py + (y - py) * pos / len, px + (x - px) * (pos + step) / len, py + (y - py) * (pos + step) / len, 0xFFFFD040, 0.8, "COPY", true)
+                            reaper.JS_LICE_Line(ov.bm, px + (x - px) * pos / len, py + (y - py) * pos / len, px + (x - px) * (pos + step) / len, py + (y - py) * (pos + step) / len, ycol, 0.8, "COPY", true)
                         end
                         pos = pos + step
                         run = run + step
@@ -4467,6 +4508,12 @@ local function gui()
             S.limit = chk("chk_limit", "lbl_limit", "##limit", S.limit, "Freehand and Points only: a stroke or an edit is cut at the edges of the time selection.")
             local sr_ = chk("chk_release_line", "lbl_release_line", "##relline", S.show_release, "After a note the last pitch is held for the release time and then goes back to neutral.\nThat long flat line and the drop are written in the pitch bend lane either way; this only draws them on the piano roll.")
             if sr_ ~= S.show_release then S.show_release = sr_; reaper.SetExtState("MPEcreator", "show_release", sr_ and "1" or "0", true) end
+            if not SET.chk_chancol then          -- not in his layout yet: under the release time
+                SET.chk_chancol = { x = 10, y = 568, w = 19, h = 19 }
+                SET.lbl_chancol = { x = 33, y = 571, w = 200, h = 13, text = "Curves in the colours of the channels" }
+            end
+            local cc_ = chk("chk_chancol", "lbl_chancol", "##chancol", S.chan_col, "A written curve takes the colour of its note's channel, from the MIDI editor's default color map\n(Preferences > MIDI editor). Green still means: waiting for Apply. Off, or no color map set: yellow.")
+            if cc_ ~= S.chan_col then S.chan_col = cc_; reaper.SetExtState("MPEcreator", "chan_color", cc_ and "1" or "0", true) end
             S.hold_on = chk("chk_hold", "lbl_hold", "##hold", S.hold_on)
             if S.hold_on then S.hold_s = sli("sld_release_time", "lbl_release_time", "##holdtime", S.hold_s, 0.2, 8, "Not used by Connect notes: a connection stays on the pitch it arrived at.", true, "%.1f") end
             local bottom = 0
