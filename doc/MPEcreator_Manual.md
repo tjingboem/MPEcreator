@@ -1,5 +1,62 @@
 # MPEcreator
 
+## Contents
+
+- What MPEcreator does
+- What you need
+- Where it comes from
+- The idea in one minute
+- A first run
+- The window
+  - The main page
+  - Settings
+  - History
+- Shortcut card
+- The box
+  - What the box is
+  - Changing the box
+  - Waiting, then Apply
+  - The red end point
+  - Example: from the end of a stroke to a later note
+- The buttons on the roll
+  - Clear curve
+  - The lane buttons: CC74, Pressure, Velocity, Lift
+- Freehand
+- Points
+- Importing a curve from ReaCat or ReaNvelopes
+- Editing part of a note
+  - The time selection
+  - Shift+Ctrl+Win: make the box
+  - The edit session and its steps
+  - The selection
+  - Alt-smoothing
+- Connect notes
+  - Connect!
+  - The seeds, Reach and the shapes
+  - The red line
+  - Bending a glide
+  - Waiting, Apply and Cancel
+  - The history of Connect notes
+  - Channels are checked for you
+- Snapping to the corners of the notes
+- Channels and resets
+  - Moving notes by hand
+- The faint preview
+  - Colours of the channels
+- The keys
+  - The same keys in every mode
+  - The modifier keys
+  - The F-key choice (for Windows and Mac users)
+  - Setting REAPER's Mouse Modifiers (do this once)
+- Settings
+  - General
+  - Freehand / Points
+- MPEcreator and ReaSnap
+- Undo
+- Things to know
+- If something goes wrong
+- Other systems
+
 ## What MPEcreator does
 
 MPEcreator lets you draw the pitch of a single note, right on top of REAPER's own MIDI editor. You hold a key combination, press the left mouse button on a note and drag: the line you draw becomes the pitch curve of that note. Up raises the pitch, down lowers it, and the curve is stored as ordinary MIDI pitch bend. Nothing is added to the project that REAPER cannot play without MPEcreator.
@@ -10,7 +67,7 @@ MPEcreator is a script for REAPER. It was written and tried on **Linux** with KD
 
 - **Freehand**: draw the curve with the mouse, with an optional smoothing.
 - **Points**: a curve with handles, which you move, bend, add and delete.
-- **Connect notes**: connect one note to another, as a legato: the pitch of the first note bends to the pitch where the second note starts, so the two flow into each other (a portamento, by contrast, moves one pitch to another without playing the second note). Select several notes and press **Connect!**: the notes are connected by chance, with seeds you can keep or roll again (AutoConnect), and you shape each glide with presets or with the arrow handle on its red line.
+- **Connect notes**: connect one note to another, as a legato: the pitch of the first note bends to the pitch where the second note starts, so the two flow into each other (a portamento, by contrast, moves one pitch to another without playing the second note). Select several notes and press **Connect!**: the notes are connected by chance, with seeds you can keep or roll again, and you shape each glide with presets or with the arrow handle on its red line.
 
 Freehand and Points work on the **white box** around a selected note: in it you stretch, shift, scale and warp the curve, you draw, you import curves from ReaCat and ReaNvelopes, and nothing is final until you press **Apply**. Buttons on the piano roll itself (Edit, Apply, Cancel, Clear curve, Smooth, Copy, Paste, Undo) do the work, and five lane buttons show the CC74, Pressure, Velocity and Lift lanes under the roll.
 
@@ -34,7 +91,7 @@ MPEcreator does not set up the instrument. It only writes the MIDI.
 
 MPEcreator was inspired by reaper-mpe, a REAPER extension for Windows and macOS that draws per-note pitch curves in the MIDI editor. It showed that such a curve can be drawn over the piano roll and written as MPE pitch bend. MPEcreator is a separate work: a new script in Lua, written from scratch for Linux, with its own design. None of the code of reaper-mpe is used. A few facts about how REAPER lays out its editor (the editor view in the item chunk, the default range of 48 semitones, the offset of 62 pixels on the author's system) were found by looking at how reaper-mpe deals with them.
 
-MPEcreator has a great deal that reaper-mpe does not have: the smoothing slider and Alt-smoothing, drawing inside a time selection or only where you draw, drawing past the end of the note for the release, an automatic return to neutral, a pitch bend range setting, a faint preview of all curves, the white box with Apply and Cancel, the Points tool, curves imported from ReaCat, the lane buttons, and Connect notes with its automatic channel assignment and AutoConnect.
+MPEcreator has a great deal that reaper-mpe does not have: the smoothing slider and Alt-smoothing, drawing inside a time selection or only where you draw, drawing past the end of the note for the release, an automatic return to neutral, a pitch bend range setting, a faint preview of all curves, the white box with Apply and Cancel, the Points tool, curves imported from ReaCat, the lane buttons, and Connect notes with its automatic channel assignment and its connections by chance.
 
 ## The idea in one minute
 
@@ -61,6 +118,28 @@ A curve is measured in piano roll rows from the middle of the note: one row up i
 7. Press **Apply** at the top left of the roll (Shift+Win and click). The line turns yellow.
 8. Play the note. You hear the pitch follow your line.
 9. Press Ctrl+Z to take it back. Every edit is one step.
+
+## The window
+
+The window is 350 by 400 pixels and keeps that size on every page and in every mode, so it does not jump when you switch. Hover over a control and a tooltip tells what it does. The title bar shows the state of MPEcreator by its colour: **yellow** while MPEcreator is on, **blinking green** while something waits for Apply or Cancel (it blinks in step with the Apply button), **cyan** while a selection exists (see The selection). When ReaSnap opens the window, the title says **MPEcreator #1**, #2 and so on, so that you can tell several windows apart.
+
+The window has three pages: the main page, **Settings** and **History**. The **Settings** button at the top right and the **History** button left of it open them; each has a **<** button in its top left corner that goes back to the main page. Settings and History scroll when their content is longer than the window.
+
+### The main page
+
+- **On.** Switches MPEcreator on and off. When it is off the layer is removed and the MIDI editor works as before.
+- **The mode.** A yellow circle with a dropdown (**Freehand** or **Points**; the dropdown remembers which of the two you used last) and a red circle with **Connect notes**. The circle shows which one is chosen. Clicking the text of a circle chooses it too.
+- **Freehand and Points** show the **Smoothing (%)** slider, the **Reduce points (%)** slider and the **Import curve** menu. Smoothing belongs to Freehand strokes and is greyed out in Points; Reduce points belongs to Points and is greyed out in Freehand.
+- **Connect notes** shows the three seeds with their Dice buttons, **Unconnected (%)**, **Reach**, the five shape buttons, **Dice all**, the order of the notes (**by pitch** or **by selection order**) and the **Connect!** button (see Connect notes).
+- **The status line.** The red text at the bottom, centred, tells what MPEcreator did, or why it refused. When there is no message the box shows a faint grey X, so you see that the space is empty on purpose.
+
+### Settings
+
+The Settings page holds what you set once; see Settings for every item.
+
+### History
+
+The History page lists the steps you can go back and forth between: in Freehand and Points the steps of the edit session (see The edit session and its steps), in Connect notes the steps of the connections (see The history of Connect notes). Click a step to go there. Undo, Redo, Apply and Cancel are on the page too. When there are no steps, the page says so.
 
 ## Shortcut card
 
@@ -145,24 +224,6 @@ The gestures on one page. The base is **Shift+Win** with the left mouse button (
 | Give all glides one shape | A preset button | |
 | Make the notes flat | **Clear curve** | Their connections are forgotten too |
 
-## The window
-
-The window has the size of its contents and is 360 pixels wide. Hover over a control and a tooltip tells what it does. The title bar shows the state of MPEcreator by its colour: **yellow** while MPEcreator is on, **blinking green** while something waits for Apply or Cancel (it blinks in step with the Apply button), **cyan** while a selection exists (see The selection). When ReaSnap opens the window, the title says **MPEcreator #1**, #2 and so on, so that you can tell several windows apart.
-
-The window has two pages: the main page and Settings. The **Settings** button, at the top right, goes to the Settings page. The Settings page has a **<** button in its top left corner that goes back.
-
-### The main page
-
-- **On.** Switches MPEcreator on and off. When it is off the layer is removed and the MIDI editor works as before.
-- **The mode.** A yellow circle with a dropdown (**Freehand** or **Points**; the dropdown remembers which of the two you used last) and a red circle with **Connect notes**. The circle shows which one is chosen. Clicking the text of a circle chooses it too.
-- **Freehand and Points** show the **Smoothing (%)** slider, the **Reduce points (%)** slider and the **Import curve** menu. Smoothing belongs to Freehand strokes and is greyed out in Points; Reduce points belongs to Points and is greyed out in Freehand.
-- **Connect notes** shows the three seeds with their Dice buttons, **Unconnected (%)**, **Reach**, the five shape buttons, **Dice all**, the order of the notes (**by pitch** or **by selection order**) and the **Connect!** button (see Connect notes).
-- **The status line.** The red text at the bottom, centred, tells what MPEcreator did, or why it refused. When there is no message the box shows a faint grey X, so you see that the space is empty on purpose.
-
-### Settings
-
-The Settings page holds what you set once; see Settings for every item.
-
 ## The box
 
 Select one note, and a white box appears around its curve. The box shows what Freehand and Points work on and lets you scale it. (Connect notes has no box.)
@@ -240,13 +301,11 @@ In the top left corner of the roll, fixed, MPEcreator draws buttons. Press them 
 - **Clear curve.** Every pitch bend inside the white box goes and the curve is flat there, exactly as wide as the box: also before the note start (back to the end of the previous note on the same channel) and in the release tail. With a selection in the white box, only inside the selection. Outside it nothing changes, and the box stays where it is. It first cancels whatever waits (a stroke, thinned points). In Connect notes it makes every selected note flat. (Delete was the same button and is gone.)
 - **Smooth.** Smooths the line inside the box with the value of the Smooth button (%) in Settings. See The raw stroke is kept, under Freehand.
 - **Copy and Paste.** Copy takes the bends inside the box of the one selected note. Paste puts them at the start of every selected note, at their own size, not stretched to the note. What lies past the end of a note becomes its release tail. Each pasted note gets a box of that size. The paste waits for Apply or Cancel, like a stroke.
-- **Undo.** If something waits (a green curve, a paste, a glide, thinned points), Undo works like Cancel. Otherwise it is REAPER's own Undo, one step back per click.
+- **Undo.** In an edit session it goes back one step of the session (**Redo**, next to it, shows up when there is a step to go forward to); in Connect notes one step of the history of Connect notes. Otherwise it is REAPER's own Undo, one step back per click. See Undo.
 - **In Connect notes** you see Apply and Cancel while a glide waits, plus Clear curve, Undo and the five curve presets (Straight, Slow start, Slow end, S-curve, Reverse S).
 - **Other ways.** The small scripts MPEcreator_ApplyBox.lua, MPEcreator_CancelBox.lua and MPEcreator_FlatBox.lua can be put in the MIDI Editor section of the Action List with a shortcut of your choice.
 
 ### Clear curve
-
-All of these change the line, so they start edit mode by themselves: Clear curve, Smooth, Paste and importing a ReaCat shape, like a Freehand stroke. Copy and the red dot need no edit. If you select another note while the edit goes on, the edit goes on with that note, so Edit, Copy, select the other note, Paste works.
 
 Clear curve is a button on the roll, not a tool. Select a note and press it. Freehand and Points: every pitch bend of the note's channel inside the white box goes, and the curve is flat over exactly the width of the box (or of the selection, if there is one). That includes the part before the note start, back to the end of the previous note on that channel, and the release tail, up to two ticks before the next note on that channel. Outside the box nothing changes: where the old curve goes on, it starts again right at the box edge. If nothing of the curve is left after the box, its leftover jump back to neutral goes too. The box stays where you put it, so you see what was cleared. Bends of other notes, and the next note's own reset, stay. With "Only inside the time selection" ticked and a time selection that touches the note, only that range is made flat. Connect notes: it makes every selected note flat and drops a waiting glide. Undo brings everything back in one step.
 
@@ -341,13 +400,13 @@ Choose the red circle **Connect notes**. The tool makes a note glide to the pitc
 
 ### Connect!
 
-Select two or more notes with REAPER's own selection (Ctrl+click more notes, or draw a rectangle around them) and press **Connect!** at the bottom right of the window. Some of the notes get a glide to a later note, each with a shape of its own: this is **AutoConnect**. The notes are taken in the order you choose in the window: **by pitch** (default: by start time, and notes that start together, such as a chord or parallel notes, from low to high, so a chord glides as one tidy fan) or **by selection order** (the order in which you selected the notes; you choose which voice goes to which). The script remembers the order from frame to frame, so select the notes one at a time with Shift+Win click. A rectangle selection counts in time order. The choice is remembered.
+Select two or more notes with REAPER's own selection (Ctrl+click more notes, or draw a rectangle around them) and press **Connect!** at the bottom right of the window. Some of the notes get a glide to a later note, each with a shape of its own. The notes are taken in the order you choose in the window: **by pitch** (default: by start time, and notes that start together, such as a chord or parallel notes, from low to high, so a chord glides as one tidy fan) or **by selection order** (the order in which you selected the notes; you choose which voice goes to which). The script remembers the order from frame to frame, so select the notes one at a time with Shift+Win click. A rectangle selection counts in time order. The choice is remembered.
 
-The glides are written and wait for Apply or Cancel, shown as red lines. Each note has at most one glide leaving it, because a channel has one pitch bend. Several glides may arrive at the same note, and the last note never glides on. A note only glides to a note that starts later: never to a note that starts together with it (a note of its own chord: less than 10 ticks apart) or before it. So the notes of the last chord have nothing to glide to, and Reach counts only the later notes. Notes that stay unconnected are left exactly as they are. The glide of a connected note starts from a flat note: AutoConnect first makes every selected note flat (Cancel brings the old curves back).
+The glides are written and wait for Apply or Cancel, shown as red lines. Each note has at most one glide leaving it, because a channel has one pitch bend. Several glides may arrive at the same note, and the last note never glides on. A note only glides to a note that starts later: never to a note that starts together with it (a note of its own chord: less than 10 ticks apart) or before it. So the notes of the last chord have nothing to glide to, and Reach counts only the later notes. Notes that stay unconnected are left exactly as they are. The glide of a connected note starts from a flat note: Connect! first makes every selected note flat (Cancel brings the old curves back).
 
 To connect every selected note to the next one with a straight line, set **Reach** to 1, **Unconnected** to 0 and tick only the shape **Straight**. Two notes far apart: select any two notes with Ctrl+click, even with ten other notes between them, set Reach high enough, and the first glides to the second; the notes in between are not touched.
 
-### The three seeds
+### The seeds, Reach and the shapes
 
 The randomness is split in three, each with its own seed from 0 to 9999, so that you can change one aspect and keep the other two. Type a number in a field, or press **Dice** next to it.
 
@@ -360,10 +419,6 @@ Changing one seed never changes what the other two decide: with another seed B t
 **Dice.** The Dice button next to a seed gives that seed a new value; **Dice all** gives the three seeds new values together. Dice only changes the numbers: nothing is connected until you press **Connect!**. Use the single Dice buttons to vary one aspect while you keep the others.
 
 **Reach and Unconnected.** **Reach** is how many notes ahead a glide may go: at 1 every glide goes to the next note, at 3 to one of the next three. **Unconnected (%)** is the share of the notes that get no glide at all, 0 connects every note but the last. The **five shape buttons** (Straight, Slow start, Slow end, S-curve, Reverse S; hover for the name) decide which shapes seed B chooses from: a red button is allowed. Allow at least one. All these settings and the three seeds are remembered.
-
-**Waiting, Apply and Cancel.** The glides are written at once and wait. Apply makes them final, Cancel takes them all back. Before you press Apply you can still drag an end spot, bend a glide with its arrow, or press a preset button on the roll. Pressing Connect! again first takes the waiting glides back and then makes a new plan from the original notes, so nothing piles up.
-
-**The history of Connect notes.** Every Connect! (named with its seeds, for example "Connect! 1442 / 2296 / 4310"), every shape preset, every drag of an end spot or an arrow and Clear curve is a step. So you can try several seed combinations and go back to the one you liked. The steps are on the **History** page; the **Undo** button on the roll goes one step back, Redo on the History page one forward, and a click on a step goes there. Going to a step brings its connections back as waiting ones (red lines and arrows), and you can go on dragging from there; a change made there drops the steps that came after it. A new Connect! always starts from the original notes, not from the step you are on. **Apply** keeps the step you are on, **Cancel** brings the take back to how it was before the first Connect!. Selecting other notes, leaving Connect notes, or changing the MIDI outside MPEcreator ends the history; what is written stays.
 
 ### The red line
 
@@ -388,6 +443,14 @@ The arrow on the red line is a handle. A new glide has it at 2/3 of the line. Dr
 **Presets.** In Connect notes the buttons **Straight, Slow start, Slow end, S-curve** and **Reverse S** are in the row at the top left of the roll, next to Apply and Cancel. They shape the glides of all the selected notes at once (a glide that is still flat first goes to the next note's pitch). They are written and wait for Apply or Cancel. After a preset you can still bend one glide with its arrow; the arrow then moves the curve from the preset's shape. Slow start and Slow end put the arrow in the middle. When a written S-curve is read back later (you select the notes again), the arrow shows it as the nearest simple bend.
 
 The glide replaces the bends of the first note. There is one handle, the arrow; a second handle was considered and dropped. The "next note" is the next note in time after the selected one, on any channel.
+
+### Waiting, Apply and Cancel
+
+The glides are written at once and wait. Apply makes them final, Cancel takes them all back. Before you press Apply you can still drag an end spot, bend a glide with its arrow, or press a preset button on the roll. Pressing Connect! again first takes the waiting glides back and then makes a new plan from the original notes, so nothing piles up.
+
+### The history of Connect notes
+
+Every Connect! (named with its seeds, for example "Connect! 1442 / 2296 / 4310"), every shape preset, every drag of an end spot or an arrow and Clear curve is a step. So you can try several seed combinations and go back to the one you liked. The steps are on the **History** page; the **Undo** button on the roll goes one step back, Redo on the History page one forward, and a click on a step goes there. Going to a step brings its connections back as waiting ones (red lines and arrows), and you can go on dragging from there; a change made there drops the steps that came after it. A new Connect! always starts from the original notes, not from the step you are on. **Apply** keeps the step you are on, **Cancel** brings the take back to how it was before the first Connect!. Selecting other notes, leaving Connect notes, or changing the MIDI outside MPEcreator ends the history; what is written stays.
 
 ### Channels are checked for you
 
@@ -535,21 +598,23 @@ The Settings page holds what you set once. The **<** button in its top left corn
 
 What is no longer a setting: Snap is always on; strokes always wait for Apply; the shortest distance between two written points of a Freehand stroke is fixed at 10 ticks; the grey curves of all notes and the yellow line of the selected notes are always shown; the box of the selected note is always shown. The diagnostic lines (mouse state, time base, write times) are hidden: set the ExtState `diag` of section `MPEcreator` to 1 if you need them.
 
-**What is remembered.** The pitch bend range, the order of the notes in Connect notes, the Lift preset number, the key choice and the F-key, Tick in front, Show the release line, Curves in the colours of the channels and the AutoConnect settings (seeds, Reach, Unconnected, shapes) are remembered when you close the window. The other settings are not.
+**What is remembered.** The pitch bend range, the order of the notes in Connect notes, the Lift preset number, the key choice and the F-key, Tick in front, Show the release line, Curves in the colours of the channels and the Connect notes settings (seeds, Reach, Unconnected, shapes) are remembered when you close the window. The other settings are not.
 
 ## MPEcreator and ReaSnap
 
 MPEcreator works together with ReaSnap, but does not need it: without ReaSnap nothing changes.
 
-- **What is remembered.** What ReaSnap remembers are the AutoConnect settings of an item: the three seeds that were used, Reach, Unconnected (%) and the allowed shapes. The notes and their pitch bends are MIDI and are part of the item anyway; the settings are what you need to make the same kind of connections again, or to roll the dice from the same starting point. The other settings of MPEcreator (the gesture keys, Snap distance, Settings) stay as they are on your computer and are not part of a snapshot.
-- **When it is written.** The settings are put on the item when you press Apply on an AutoConnect, and when you leave Connect notes while a written AutoConnect is still waiting. The seeds written are the ones that were really used, also when a seed was set to 0 (a new random seed every time). So a plan you liked can always be found back, even if you rolled the dice on a seed of 0.
+- **What is remembered.** What ReaSnap remembers are the Connect notes settings of an item: the three seeds that were used, Reach, Unconnected (%) and the allowed shapes. The notes and their pitch bends are MIDI and are part of the item anyway; the settings are what you need to make the same kind of connections again, or to roll the dice from the same starting point. The other settings of MPEcreator (the gesture keys, Snap distance, Settings) stay as they are on your computer and are not part of a snapshot.
+- **When it is written.** The settings are put on the item when you press Apply after a Connect!, and when you leave Connect notes while connections made by Connect! are still waiting. The seeds written are the ones that were really used, also when a seed was set to 0 (a new random seed every time). So a plan you liked can always be found back, even if you rolled the dice on a seed of 0.
 - **Capture and Restore.** A ReaSnap Capture takes the settings of every item that has them, together with the settings of the other tools. A Restore puts them back on the items. MPEcreator has a row in the ReaSnap Launcher with its own icon, two notes joined by a red curve. As with the other tools, a Restore does not open any windows by itself: select the item and press S on the MPEcreator row, and MPEcreator opens with the seeds, Reach, Unconnected and the shapes of that snapshot. The status line says that ReaSnap restored them, and they are remembered like settings you typed yourself.
 - **Several windows and Close All.** A window that ReaSnap opens is called MPEcreator #1, #2 and so on in the title bar, so that you can tell them apart. The Close All button of ReaSnap closes the MPEcreator windows of the project it belongs to, and leaves the windows of other projects alone.
 - **If you do not use ReaSnap.** Then the settings stay on the item (you can ignore them) and MPEcreator remembers the last settings in REAPER itself.
 
 ## Undo
 
-Every edit is one REAPER undo step: Ctrl+Z takes it back and Ctrl+Shift+Z brings it back. The Undo button on the roll does the same as Ctrl+Z, or acts as Cancel while something waits. The faint curves and the handles follow.
+Every edit is a REAPER undo step: Ctrl+Z takes it back and Ctrl+Shift+Z brings it back. The faint curves and the handles follow.
+
+The **Undo** button on the roll does the same as Ctrl+Z, except in two cases. During an edit session (Freehand and Points) it goes back one step of the session (see The edit session and its steps). In Connect notes, once you have pressed Connect!, it goes back one step of the history of Connect notes (see The history of Connect notes). Both histories are on the History page, with Redo. **Cancel** takes a whole session or history back at once. After Apply, the Undo button is REAPER's own Undo again.
 
 ## Things to know
 
