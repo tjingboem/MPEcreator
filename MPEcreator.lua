@@ -523,6 +523,32 @@ S.item_last = function(take)
     local e = reaper.GetMediaItemInfo_Value(item, "D_POSITION") + reaper.GetMediaItemInfo_Value(item, "D_LENGTH")
     return math.floor(reaper.MIDI_GetPPQPosFromProjTime(take, e)) - 1
 end
+-- The MPE set (his rule, the lane buttons of the roll): Pitch, CC74, Pressure, Velocity, Lift. Velocity and Lift are inside the note; pitch
+-- bend, CC74 and channel pressure are channel messages, and when a note changes channel they go with it. S.is_slide_press(e, ch): a CC74 or
+-- channel-pressure event of the raw stream on channel ch.
+S.is_slide_press = function(e, ch)
+    local m = e.msg
+    if #m == 3 and m:byte(1) == (0xB0 | ch) and m:byte(2) == 74 then return true end
+    return #m == 2 and m:byte(1) == (0xD0 | ch)
+end
+-- The stretch of channel ch whose CC74 and pressure belong to note n (n not counted itself): from a short moment (50 ms) before it, or just
+-- after the previous note on ch when that ends later; without a previous note, back to the release time before it. Up to a short moment
+-- before the next note on ch (its own starting values stay), or the release time after the note end.
+S.mpe_span = function(take, n, ch)
+    local function ticks(at, sec) return math.floor(reaper.MIDI_GetPPQPosFromProjTime(take, reaper.MIDI_GetProjTimeFromPPQPos(take, at) + sec) + 0.5) - at end
+    local pre = math.max(1, ticks(n.s, -0.05) * -1)
+    local rel = math.max(1, ticks(n.e, S.hold_s or 2))
+    local prev, nxt
+    for _, o in ipairs(cache.notes) do
+        if o.ch == ch and not (o.s == n.s and o.pitch == n.pitch) then
+            if o.s < n.s and (not prev or o.e > prev.e) then prev = o end
+            if o.s > n.s and (not nxt or o.s < nxt.s) then nxt = o end
+        end
+    end
+    local lo = prev and math.max(prev.e + 1, n.s - pre) or math.max(0, n.s - math.max(pre, ticks(n.s, -(S.hold_s or 2)) * -1))
+    local hi = nxt and math.max(math.min(n.e, nxt.s - 1), nxt.s - pre - 1) or (n.e + rel)
+    return lo, hi
+end
 S.refused_msg = function()
     if S.ws_fail then return "not written: the MIDI did not come back as written, the old MIDI was restored (" .. S.ws_fail .. ")" end
     return "refused: no free member channel (2-16) left in this take; " .. (S.refuse_why or "")
@@ -791,6 +817,14 @@ local function write_curve(take, note, events, label, lead)
             if okn and s_ == note.s and p_ == note.pitch and c_ == note.ch then nidx = i; break end
         end
         S.own_moves[note.s .. ":" .. note.pitch] = true
+        do          -- its pitch bends, CC74 and pressure go along (in the stream pass below); the new curve then replaces the bends where it is written
+            local clo, chi = S.mpe_span(take, note, note.ch)
+            local lim0 = math.huge
+            for _, o in ipairs(cache.notes) do if o.ch == note.ch and o.s > note.e and o.s - 2 < lim0 then lim0 = o.s - 2 end end
+            local blo = (find_leadin(take, note, note.ch) or note.s) - 1
+            local bhi = math.min(lim0, C.tail_chain(cache.ev[note.ch] or {}, note.e, lim0, gap_ppq(take, note.e)) or note.e)
+            S.wc_span = { note.ch, clo, chi, blo, bhi }
+        end
         reaper.MIDI_SetNote(take, nidx, nil, nil, nil, nil, ch, nil, nil, true)
         local okc, _, _, _, _, c2 = reaper.MIDI_GetNote(take, nidx)
         if okc and c2 ~= ch then S.status = string.format("warning: the note did not move to channel %d (it is on %d)", ch + 1, c2 + 1) end
@@ -861,6 +895,15 @@ local function write_curve(take, note, events, label, lead)
     local lo_ppq, hi_ppq = math.min(note.s, first) - 1, del_end
     local stream = read_stream(take)
     local keep = {}
+    local span = S.wc_span
+    S.wc_span = nil
+    if stream and span then
+        for _, e in ipairs(stream.evs) do
+            if (e.ppq >= span[2] and e.ppq <= span[3] and S.is_slide_press(e, span[1])) or (e.ppq >= span[4] and e.ppq <= span[5] and is_bend(e, span[1])) then
+                e.msg = string.char((e.msg:byte(1) & 0xF0) | ch) .. e.msg:sub(2)
+            end
+        end
+    end
     if stream then
         for i, e in ipairs(stream.evs) do
             if e.ppq >= lo_ppq and e.ppq <= hi_ppq and is_bend(e, ch) then
@@ -2638,7 +2681,8 @@ S.move_notes = function(take, plan, undo_name)
         local lim = chan_limit(n)
         local lo = (find_leadin(take, n, n.ch) or n.s) - 1
         local stop = math.min(lim, C.tail_chain(cache.ev[n.ch] or {}, n.e, lim, gap_ppq(take, n.e)) or n.e)
-        ranges[#ranges + 1] = { lo = lo, hi = stop, from = n.ch, to = pl_.to }
+        local clo, chi = S.mpe_span(take, n, n.ch)
+        ranges[#ranges + 1] = { lo = lo, hi = stop, from = n.ch, to = pl_.to, clo = clo, chi = chi }
     end
     reaper.Undo_BeginBlock2(0)
     for _, pl_ in ipairs(plan) do
@@ -2654,6 +2698,9 @@ S.move_notes = function(take, plan, undo_name)
                 if e.ppq >= r.lo and e.ppq <= r.hi and is_bend(e, r.from) then
                     e.msg = string.char(0xE0 | r.to, e.msg:byte(2), e.msg:byte(3))
                     moved = moved + 1
+                    break
+                elseif e.ppq >= r.clo and e.ppq <= r.chi and S.is_slide_press(e, r.from) then          -- CC74 and pressure go along too
+                    e.msg = string.char((e.msg:byte(1) & 0xF0) | r.to) .. e.msg:sub(2)
                     break
                 end
             end
@@ -2695,6 +2742,7 @@ S.tidy_channels = function(take)
     end
     if not S.chmap or S.chmap.take ~= take then snap_map(); return 0 end
     if S.chmap.hash == cache.hash then return 0 end
+    if not S.enabled then snap_map(); return 0 end          -- (his rule: notes are followed while MPEcreator is on; a move made while it is off is left alone)
     local moved = {}
     local seen = {}
     for _, n in ipairs(cache.notes) do
@@ -2731,6 +2779,8 @@ S.tidy_channels = function(take)
                     local has_old = false
                     for _, e in ipairs(cache.ev[m.from] or {}) do if e.ppq >= lo and e.ppq <= hi then has_old = true break end end
                     carry = carry and has_old
+                    local clo, chi = S.mpe_span(take, fake, m.from)
+                    local cc_carry = reg.m[m.from] and true or false          -- CC74 and pressure of the note go along too
                     -- the next note on the new channel and where its own bends begin (its lead-in), so its start is not touched
                     local nxt
                     for _, n in ipairs(cache.notes) do
@@ -2753,8 +2803,12 @@ S.tidy_channels = function(take)
                     local keep, adds = {}, {}
                     local carried, cut_n = 0, 0
                     local last_new, last_old          -- the last bend left before the note's start on each channel
+                    local cc_n = 0
                     for i, e in ipairs(stream.evs) do
-                        if carry and e.ppq >= lo and e.ppq <= hi and is_bend(e, m.from) then
+                        if cc_carry and e.ppq >= clo and e.ppq <= chi and S.is_slide_press(e, m.from) then
+                            e.msg = string.char((e.msg:byte(1) & 0xF0) | m.to) .. e.msg:sub(2)
+                            cc_n = cc_n + 1
+                        elseif carry and e.ppq >= lo and e.ppq <= hi and is_bend(e, m.from) then
                             e.msg = string.char(0xE0 | m.to, e.msg:byte(2), e.msg:byte(3))
                             carried = carried + 1
                         elseif cut and e.ppq >= lo and e.ppq <= stop_new and is_bend(e, m.to) then
@@ -2767,7 +2821,7 @@ S.tidy_channels = function(take)
                     local first_carried = carry and carried > 0 and lo or nil
                     if cut and not first_carried and ((last_new and not neutral(last_new)) or cut_n > 0) then adds[#adds + 1] = { m.s - 1, 8192, m.to } end
                     if carried > 0 and last_old and not neutral(last_old) then adds[#adds + 1] = { lo, 8192, m.from } end
-                    if carried > 0 or #adds > 0 or cut_n > 0 then
+                    if carried > 0 or #adds > 0 or cut_n > 0 or cc_n > 0 then
                         if not begun then reaper.Undo_BeginBlock2(0); begun = true end
                         if write_stream(take, stream, keep, adds, m.to) then
                             done = done + 1

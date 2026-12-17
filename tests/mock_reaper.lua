@@ -60,7 +60,7 @@ local STREAM_BULK = os.getenv("NOBULK") == nil
 R.MIDI_GetAllEvts = function()
     if not STREAM_BULK then return false, "" end
     local evs = {}
-    for _, c in ipairs(W.ccs) do evs[#evs + 1] = { ppq = c.ppq, flags = c.flags or 0, msg = string.char(c.msg | c.ch, c.m2, c.m3), k = 1 } end
+    for _, c in ipairs(W.ccs) do evs[#evs + 1] = { ppq = c.ppq, flags = c.flags or 0, msg = c.msg == 0xD0 and string.char(c.msg | c.ch, c.m2) or string.char(c.msg | c.ch, c.m2, c.m3), k = 1 } end          -- (channel pressure has one data byte)
     for _, n in ipairs(W.notes) do
         evs[#evs + 1] = { ppq = n.s, flags = 0, msg = string.char(0x90 | n.ch, n.pitch, 100), k = 2 }
         evs[#evs + 1] = { ppq = n.e, flags = 0, msg = string.char(0x80 | n.ch, n.pitch, 0), k = 0 }
@@ -88,7 +88,7 @@ R.MIDI_SetAllEvts = function(_, buf)
         off, flags, msg, pos = string.unpack("<i4Bs4", buf, pos)
         ppq = ppq + off
         local st = msg:byte(1) & 0xF0
-        if st == 0xB0 or st == 0xE0 then ccs[#ccs + 1] = { ppq = ppq, msg = st, ch = msg:byte(1) & 0x0F, m2 = msg:byte(2), m3 = msg:byte(3), flags = flags } end
+        if st == 0xB0 or st == 0xE0 or st == 0xD0 then ccs[#ccs + 1] = { ppq = ppq, msg = st, ch = msg:byte(1) & 0x0F, m2 = msg:byte(2), m3 = msg:byte(3) or 0, flags = flags } end
     end
     W.ccs = ccs
     return true
@@ -4139,6 +4139,55 @@ check(#ccs_on(3) > 2 and maxp <= 1999, "(132) nothing is written past the item's
 check(at_edge == 8192, "(132) the pitch goes back to neutral just before the edge (" .. tostring(at_edge) .. ")")
 MOCK_ITEMV.D_POSITION, MOCK_ITEMV.D_LENGTH = p0, l0
 MPECREATOR_TEST.reset_boxes(); W.ccs = {}; step(3)
+end
+do
+-- (133) CC74 and channel pressure follow a note to another channel, like its pitch bends (17 Dec 2026, his rule: the MPE set is the five lanes
+-- Pitch, CC74, Pressure, Velocity, Lift; Velocity and Lift are inside the note). Only while MPEcreator is on.
+MPECREATOR_TEST.reset_boxes()
+local SC = MPECREATOR_TEST.S()
+local function bend(ppq, ch, v) return { ppq = ppq, msg = 0xE0, ch = ch, m2 = v & 0x7F, m3 = v >> 7, shape = 1 } end
+local function cc74(ppq, ch, v) return { ppq = ppq, msg = 0xB0, ch = ch, m2 = 74, m3 = v } end
+local function press(ppq, ch, v) return { ppq = ppq, msg = 0xD0, ch = ch, m2 = v, m3 = 0 } end
+local function count(ch, kind) local k = 0 for _, c in ipairs(W.ccs) do if c.ch == ch and c.msg == kind and (kind ~= 0xB0 or c.m2 == 74) then k = k + 1 end end return k end
+-- (a) the channel check moves a channel-1 note: its bends, CC74 and pressure go along; the CC74 of a later note on channel 1 stays
+W.ccs = { bend(479, 0, 8192), bend(600, 0, 9000), cc74(470, 0, 80), cc74(700, 0, 90), press(600, 0, 50), press(1200, 0, 20), cc74(2990, 0, 30) }
+table.sort(W.ccs, function(a, b) return a.ppq < b.ppq end)
+W.notes = { { s = 480, e = 1440, ch = 0, pitch = 60, sel = false }, { s = 3000, e = 3500, ch = 0, pitch = 64, sel = false } }
+want_tool = 1; step(4)
+W.notes[1].sel = true; step(4)
+local to = W.notes[1].ch
+check(to ~= 0 and count(to, 0xB0) == 2 and count(to, 0xD0) == 2, "(133) the channel check: CC74 and pressure went along to channel " .. (to + 1) .. " (" .. count(to, 0xB0) .. ", " .. count(to, 0xD0) .. ")")
+check(count(0, 0xB0) == 1, "(133) the CC74 just before the later note on channel 1 stays (" .. count(0, 0xB0) .. ")")
+-- (b) a move by hand (REAPER's right-click): bends, CC74 and pressure follow
+W.notes[1].sel = false; step(2)
+reaper.GetSetMediaItemTakeInfo_String(nil, "P_EXT:MPEcreator_resets", "m=1,2,3;r=;s=", true)
+W.ccs = { bend(479, 2, 8192), bend(600, 2, 9000), cc74(470, 2, 80), cc74(700, 2, 90), press(600, 2, 50) }
+W.notes = { { s = 480, e = 1440, ch = 2, pitch = 60, sel = false } }
+step(3)
+W.notes[1].ch = 5; step(3)
+check(count(5, 0xB0) == 2 and count(5, 0xD0) == 1 and count(5, 0xE0) == 2 and count(2, 0xB0) == 0, "(133) a hand move: bends, CC74 and pressure follow (" .. count(5, 0xE0) .. ", " .. count(5, 0xB0) .. ", " .. count(5, 0xD0) .. ")")
+-- (c) with MPEcreator off a hand move is left alone, also when it is switched on again
+SC.enabled = false
+W.notes[1].ch = 7; step(3)
+SC.enabled = true; step(3)
+check(count(7, 0xB0) == 0 and count(5, 0xB0) == 2, "(133) off: nothing follows, not even after On again")
+-- (d) a stroke that moves the note itself (write_curve: after REAPER's Undo of the channel check the note is back on channel 1 and stays
+-- selected, so the check does not run again): its old bends, CC74 and pressure go along, nothing is left on channel 1
+MPECREATOR_TEST.write_now(true)
+W.ccs = { bend(479, 0, 8192), bend(600, 0, 9000), cc74(470, 0, 80), press(600, 0, 50) }
+W.notes = { { s = 480, e = 1440, ch = 0, pitch = 60, sel = false } }
+step(3); W.notes[1].sel = true; step(4)
+W.notes[1].ch = 0; W.ccs = { bend(479, 0, 8192), bend(600, 0, 9000), cc74(470, 0, 80), press(600, 0, 50) }; step(4)
+check(W.notes[1].ch == 0, "(133) after the Undo the note stays on channel 1")
+mouse(px(500), py(60) - 10, SHIFTWIN); step()
+for i = 1, 8 do mouse(px(500 + i * 100), py(60) - 10 - i * 3, SHIFTWIN); step() end
+mouse(px(1300), py(60) - 35, 0); step(8)
+local to2 = W.notes[1].ch
+check(to2 ~= 0 and count(0, 0xE0) == 0 and count(0, 0xB0) == 0 and count(0, 0xD0) == 0 and count(to2, 0xB0) == 1 and count(to2, 0xD0) == 1,
+    "(133) a stroke that moves the note: nothing left on channel 1 (" .. count(0, 0xE0) .. " bends, " .. count(0, 0xB0) .. " CC74), CC74 and pressure on channel " .. (to2 + 1))
+W.notes[1].sel = false; MPECREATOR_TEST.reset_boxes(); step(2)
+reaper.GetSetMediaItemTakeInfo_String(nil, "P_EXT:MPEcreator_resets", "", true)
+W.ccs = {}; W.notes = { { s = 0, e = 960, ch = 0, pitch = 60, sel = false } }; step(3)
 end
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)
