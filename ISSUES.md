@@ -33,7 +33,8 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 
 ### 5. Manual
 
-- 17 Dec (fact check) - Points - the manual says a double-click on the box line does not work because REAPER inserts a note, but Points adds a handle with a Shift+Win double-click on the curve. To test in REAPER: does that double-click insert a note too? Then the Points text (and the shortcut card row "Add a handle") must say so, or the double-click must go.
+- 17 Dec - Points - Shift+Win double-click on the curve - REAPER inserts a note (and the handle is added). Built (uncommitted, his decision): Shift+Ctrl+Win click on the curve adds a handle, the double-click is gone (test 124, older tests changed).
+- 17 Dec - Points - Shift+Win+Alt click removes a handle; then Apply - the handles stay on the roll and can still be moved, but the white box is gone. Fix built (uncommitted): handles of the selected note go when no note is selected (test 123). Not yet clear why the note lost its selection; probably REAPER's own Shift+Alt+Win click outside the note. Also built (his decision): Points handles work in edit mode only (Edit first), every change is a step of the session, a stroke starts edit mode by itself, Apply/Cancel/Undo as in Freehand; a handle of the curve wins over a box handle in the same spot (test 124). Later the same day, his test: Shift+Win+Alt on a handle still removed the white box, the handles and edit mode (REAPER deselected the note). Built: a selection lost during a gesture press in edit mode is put back at once (test 125).
 
 ## New
 

@@ -2269,6 +2269,7 @@ S.sess_begin = function(take)          -- returns the snapshot when the session 
 end
 S.sess_snap = function(take) return S.sess_begin(take) or take_snapshot(take) end
 local function sess_touch(note) if S.sess and note then S.sess.touched[#S.sess.touched + 1] = { s = note.s, pitch = note.pitch, e = note.e, ch = note.ch, idx = note.idx } end end
+S.sess_touch = sess_touch
 S.sess_push = function(take, name)          -- the take as it is now becomes the newest entry (what lay ahead of the pointer is dropped)
     local s = S.sess
     if not s then return end
@@ -3376,35 +3377,37 @@ local function reduce_cancel()
     S.reduce = 0
 end
 
-local function smooth_press(st, mapper, rx, ry, alt)
-    local now = reaper.time_precise()
-    local dbl = last_press and now - last_press.t < 0.4 and math.abs(rx - last_press.x) < 6 and math.abs(ry - last_press.y) < 6
-    last_press = { t = now, x = rx, y = ry }
+local function smooth_press(st, mapper, rx, ry, alt, ctrl)
+    -- 17 Dec 2026 (his decisions): Shift+Ctrl+Win click on the curve adds a handle (the double-click is gone: REAPER inserted a note with it), and the
+    -- handles belong to edit mode: outside it a press on a handle or on the curve does nothing ('press Edit first'). Every change is a step of the edit session.
     local smooth = not S.straight
+    local editing = S.in_edit or S.test_handles
+    local function refuse() S.status = "press Edit first: the handles work in edit mode"; return { tool = 4, kind = "none", pts = {} } end
     if active and active.take == st.take then
         local n, ctl = active.note, active.ctl
         for i, h in ipairs(ctl) do
             local hx, hy = handle_xy(mapper, n, h)
             if (rx - hx) ^ 2 + (ry - hy) ^ 2 <= 81 then
+                if not editing then return refuse() end
                 if alt then
-                    if C.delete_handle(ctl, i) then S.status = "handle deleted"; return { tool = 4, kind = "commit", pts = {} } end
+                    if C.delete_handle(ctl, i) then S.status = "handle deleted"; return { tool = 4, kind = "commit", pts = {}, label = "handle deleted" } end
                     S.status = "the end handles cannot be deleted"
                     return { tool = 4, kind = "none", pts = {} }
                 end
-                return { tool = 4, kind = "handle", i = i, x0 = rx, y0 = ry, dirty = false, pts = {} }
+                return { tool = 4, kind = "handle", i = i, x0 = rx, y0 = ry, dirty = false, pts = {}, label = "handle moved" }
             end
         end
         local f = f_at(mapper, n, rx)
         if f >= 0 and f <= 1 then
             local cy = C.y_from_value(C.ctl_value(ctl, f, smooth), mapper.y(n.pitch), mapper.view.rowHeight)
-            if math.abs(ry - cy) <= 7 then
-                if dbl then
+            if math.abs(ry - cy) <= 7 and editing then          -- (outside edit mode a press on the curve starts a stroke, as everywhere else)
+                if ctrl then
                     local i = C.add_handle(ctl, f, smooth)
-                    if i then return { tool = 4, kind = "handle", i = i, x0 = rx, y0 = ry, dirty = true, pts = {} } end
+                    if i then S.status = "handle added: drag it, or let go"; return { tool = 4, kind = "handle", i = i, x0 = rx, y0 = ry, dirty = true, pts = {}, label = "handle added" } end
                 else
                     for i = 1, #ctl - 1 do
                         if f <= ctl[i + 1].f then
-                            return { tool = 4, kind = "shape", i = i, x0 = rx, y0 = ry, base = ctl[i].shape, dirty = false, pts = {} }
+                            return { tool = 4, kind = "shape", i = i, x0 = rx, y0 = ry, base = ctl[i].shape, dirty = false, pts = {}, label = "segment shape" }
                         end
                     end
                 end
@@ -3416,7 +3419,7 @@ local function smooth_press(st, mapper, rx, ry, alt)
     if not (active and active.take == st.take and active.note.s == note.s and active.note.pitch == note.pitch) then activate(st.take, note) end
     S.status = string.format("handles of note %d (pitch %d)", note.idx, note.pitch)
     local sx, sy = snap_point(mapper, rx, ry)
-    return { tool = 4, kind = "draw", pts = { { x = sx, y = sy } }, x0 = rx, y0 = ry }
+    return { tool = 4, kind = "draw", pts = { { x = sx, y = sy } }, x0 = rx, y0 = ry, label = "points: draw" }
 end
 
 -- returns the preview curve while dragging
@@ -3468,12 +3471,18 @@ local function smooth_release(st, mapper)
             local x1, x2 = math.huge, -math.huge
             for _, p in ipairs(sk.pts) do x1 = math.min(x1, p.x); x2 = math.max(x2, p.x) end
             active.drawn = { mapper.ppq(x1), mapper.ppq(x2) }
+            if not S.test_handles then S.sess_begin(st.take) end          -- (a Points stroke starts edit mode by itself, like a Freehand stroke)
             commit_ctl(st.take)
             active.drawn = nil
+            if S.sess then S.sess_touch(active and active.note); S.sess_push(st.take, sk.label or "points: draw") end
         end
     elseif sk.kind == "commit" or sk.dirty then
         if active.reduced then reduce_preview(st.take)          -- thinned handles wait for Apply: an edit changes the preview, the slider keeps its value
-        else commit_ctl(st.take) end
+        else
+            if not S.test_handles then S.sess_begin(st.take) end
+            commit_ctl(st.take)
+            if S.sess and active then S.sess_touch(active.note); S.sess_push(st.take, sk.label or "points") end
+        end
     end
 end
 
@@ -3600,6 +3609,22 @@ local function frame()
             last_sel = { take = st.take, note = cs }
         end
     end
+    local has_sel_ = sel_note(st.take) ~= nil
+    local lost_sel_ = S.had_sel and not has_sel_
+    S.had_sel = has_sel_
+    local on_other_ = false
+    if lost_sel_ and last_sel then          -- a press on another note is a new selection (REAPER may deselect before it selects): leave it alone
+        local pn = pick_note(st.take, mapper, rx, ry)
+        on_other_ = pn ~= nil and not (pn.s == last_sel.note.s and pn.pitch == last_sel.note.pitch)
+    end
+    if S.enabled and S.in_edit and gesture and lost_sel_ and not on_other_ and last_sel and last_sel.take == st.take and S.tool ~= 6 then
+        -- (17 Dec 2026, his report) in edit mode a gesture press beside the note (a Points handle or a box handle above or below it, e.g. Shift+Win+Alt
+        -- to delete a handle) made REAPER deselect the note: the white box, the handles and edit mode were gone. The note is selected again at once
+        -- and for a moment after (REAPER may deselect on the release too).
+        select_only(st.take, last_sel.note.s, last_sel.note.pitch)
+        sel_fix = { take = st.take, s = last_sel.note.s, pitch = last_sel.note.pitch, t_end = reaper.time_precise() + 0.5 }
+        S.had_sel = true
+    end
     if sel_fix then
         if sel_fix.take ~= st.take or reaper.time_precise() > sel_fix.t_end then sel_fix = nil
         else
@@ -3662,6 +3687,9 @@ local function frame()
             if not pend then pend = new_pend(st.take, cur_box); S.put_dots(pend) end
         elseif reaper.time_precise() > (S.reedit_until or 0) then S.reedit = nil; S.keep_dots = nil end          -- (still no note: wait a moment for the new selection)
     end
+    if S.tool == 4 and active and cur_box and active.note.s == cur_box.note.s and active.note.pitch == cur_box.note.pitch then active.from_sel = true end
+    if S.tool == 4 and active and active.from_sel and not cur_box and not stroke and not active.reduced then active = nil end          -- (17 Dec 2026, his report) no note selected: no
+    -- handles either; before, the handles of the last note stayed on the roll and could still be moved while its white box was gone
     if S.tool == 4 and S.enabled and cur_box and not stroke and not cur_box.flat then
         local same_note = active and active.take == st.take and active.note.s == cur_box.note.s and active.note.pitch == cur_box.note.pitch
         local same_range = same_note and active.lo == cur_box.lo and active.hi == cur_box.hi
@@ -3969,6 +3997,12 @@ local function frame()
         end
     end
     local bh = cur_box and S.tool ~= 6 and gesture and not stroke and inside and not btn and not lbtn and box_hit(mapper, cur_box, rx, ry) or nil          -- (no box in Glide mode)
+    if bh and S.tool == 4 and active and active.take == st.take then          -- Points: a handle of the curve wins over the box handles (the round handle sits in the middle)
+        for _, h in ipairs(active.ctl) do
+            local hx, hy = handle_xy(mapper, active.note, h)
+            if (rx - hx) ^ 2 + (ry - hy) ^ 2 <= 81 then bh = nil; break end
+        end
+    end
     if S.bypass and bh and not (bh.kind == "edge" and not bh.line) then bh = nil end
     if bh and not S.in_edit and not S.bypass and not S.test_handles then bh = nil end          -- a solid box is not in edit mode: its handles do nothing until Edit is pressed (Ctrl edge handles still move only the box)
     if pstroke and bh and S.sess and not S.test_handles and (bh.kind == "move" or not bh.line) then
@@ -4069,7 +4103,7 @@ local function frame()
     elseif gesture and not stroke and inside and S.tool == 6 then
         stroke = glide_press(st, mapper, rx, ry)
     elseif gesture and not stroke and inside and S.tool == 4 then
-        stroke = smooth_press(st, mapper, rx, ry, (state & 16) ~= 0)
+        stroke = smooth_press(st, mapper, rx, ry, (state & 16) ~= 0, S.bypass)
         if not stroke then S.status = "no note under the cursor and none selected" end
     elseif gesture and not stroke and inside then
         local note = pick_note(st.take, mapper, rx, ry)

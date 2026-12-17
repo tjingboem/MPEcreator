@@ -295,20 +295,18 @@ local c4 = ccs_on(1)
 local last = c4[#c4]
 for _, c in ipairs(c4) do if c.ppq < 960 then last = c end end
 check(last and (last.m2 | (last.m3 << 7)) > 8192 + 400, "the end handle was dragged up")
--- double-click the middle of the curve adds a handle (press, release, press quickly)
+-- (17 Dec 2026) Shift+Ctrl+Win click on the curve adds a handle (the double-click is gone)
 local mid_y_before
-mouse(px(480), py(60) - 18, SHIFTWIN); step(); mouse(px(480), py(60) - 18, 0); step()
-mouse(px(480), py(60) - 18, SHIFTWIN); step(); mouse(px(480), py(60) - 18, 0); step()
-check(#ccs_on(1) > #c4 or #ccs_on(1) >= #c4, "double-click ran without error")
+mouse(px(480), py(60) - 18, SHIFTWIN | 4); step(); mouse(px(480), py(60) - 18, 0); step()
+check(#ccs_on(1) > #c4 or #ccs_on(1) >= #c4, "Ctrl click ran without error")
 
--- double-click on the curve and keep dragging: a new handle is pulled up in the middle
+-- Ctrl click on the curve and keep dragging: a new handle is pulled up in the middle
 local function value_near(ppq) local best, bv = 1e9, nil for _, c in ipairs(ccs_on(1)) do if c.ppq < 960 and math.abs(c.ppq - ppq) < best then best, bv = math.abs(c.ppq - ppq), c.m2 | (c.m3 << 7) end end return bv end
 local mid_before = value_near(480)
 local cy = py(60) - (mid_before - 8192) / 8192 * 48 * ROWH
-mouse(px(480), cy, SHIFTWIN); step(); mouse(px(480), cy, 0); step()
-mouse(px(480), cy, SHIFTWIN); step()
-mouse(px(480), cy - 30, SHIFTWIN); step()
-mouse(px(480), cy - 60, SHIFTWIN); step()
+mouse(px(480), cy, SHIFTWIN | 4); step()
+mouse(px(480), cy - 30, SHIFTWIN | 4); step()
+mouse(px(480), cy - 60, SHIFTWIN | 4); step()
 mouse(px(480), cy - 60, 0); step()
 local mid_after = value_near(480)
 check(mid_after and mid_after > mid_before + 500, "a new handle can be pulled up (" .. tostring(mid_before) .. " -> " .. tostring(mid_after) .. ")")
@@ -339,7 +337,7 @@ do
     for i = 0, 10 do mouse(px(40 + i * 80), py(60) - 40 * math.sin(i / 2), SHIFTWIN); step() end
     mouse(px(840), py(60), 0); step()
     local yv = py(60) - (value_near(480) - 8192) / 8192 * 48 * ROWH
-    mouse(px(480), yv, SHIFTWIN); step(); mouse(px(480), yv, 0); step(); mouse(px(480), yv, SHIFTWIN); step(); mouse(px(480), yv, 0); step()          -- double-click: a handle
+    mouse(px(480), yv, SHIFTWIN | 4); step(); mouse(px(480), yv, 0); step()          -- Ctrl click: a handle
     want_mod = 1; step(2)
     local ctl0 = MPECREATOR_TEST.active().ctl
     local n0 = #ctl0
@@ -3867,6 +3865,89 @@ check(v(1600) and math.abs(v(1600) - 11000) < 60, "(122) the curve inside the bo
 check(not S122.in_edit, "(122) Apply ended edit mode")
 S122.test_handles = true
 MPECREATOR_TEST.reset_boxes()
+end
+do
+-- (123) Points: when the selected note is deselected (no note selected), its handles go too (17 Dec 2026, his report: handles stayed and could be moved, the white box was gone)
+MPECREATOR_TEST.reset_boxes()
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true } }
+want_tool = 4; step(6)
+for i = 0, 10 do mouse(px(40 + i * 80), py(60) - 40 * math.sin(i / 2), SHIFTWIN); step() end
+mouse(px(840), py(60), 0); step(4)
+check(MPECREATOR_TEST.active() ~= nil, "(123) handles while the note is selected")
+W.notes[1].sel = false; step(4)
+check(MPECREATOR_TEST.active() == nil, "(123) no note selected: no handles")
+W.notes[1].sel = true; step(4)
+check(MPECREATOR_TEST.active() ~= nil, "(123) selected again: the handles are back")
+want_tool = 1; step(4)
+end
+do
+-- (124) Points in edit mode (17 Dec 2026, his decision): outside edit mode the handles do nothing; after Edit every change (Ctrl click adds,
+-- Alt click deletes, a drag moves) is a step of the edit session; Apply ends it, Cancel brings the curve back
+MPECREATOR_TEST.reset_boxes()
+local SP = MPECREATOR_TEST.S()
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 62, sel = true } }
+want_tool = 4; step(6)
+SP.test_handles = false
+local function cmd(c) reaper.SetExtState("MPEcreator", "cmd", c, false); step(6) end
+local function sig() local o = {} for _, c in ipairs(W.ccs) do o[#o + 1] = c.ppq .. ":" .. (c.m2 | (c.m3 << 7)) end return table.concat(o, " ") end
+for i = 0, 10 do mouse(px(40 + i * 80), py(62) - 40 * math.sin(i / 2), SHIFTWIN); step() end
+mouse(px(840), py(62), 0); step(4)
+check(SP.sess ~= nil and SP.in_edit, "(124) a Points stroke starts edit mode by itself (" .. tostring(SP.status) .. ", " .. #W.ccs .. ")")
+cmd("apply_box")
+check(SP.sess == nil and not SP.in_edit, "(124) Apply ends edit mode")
+local ac = MPECREATOR_TEST.active()
+local n0 = ac and #ac.ctl or 0
+local h = ac and ac.ctl[math.floor(n0 / 2) + 1]
+local function hxy(hh) return px(hh.f * 960), py(62) - (hh.value - 8192) / 8192 * 48 * ROWH end
+local hx, hy = hxy(h)
+local before = sig()
+step(20); mouse(hx, hy, SHIFTWIN | 16); step(); mouse(hx, hy, 0); step(4)
+check(sig() == before and #MPECREATOR_TEST.active().ctl == n0, "(124) outside edit mode an Alt click on a handle does nothing (" .. tostring(SP.status) .. ")")
+cmd("edit_box")
+check(SP.in_edit, "(124) Edit: edit mode")
+mouse(hx, hy, SHIFTWIN | 16); step(); mouse(hx, hy, 0); step(4)
+check(#MPECREATOR_TEST.active().ctl == n0 - 1 and sig() ~= before, "(124) in edit mode the Alt click deletes the handle")
+check(SP.sess and #SP.sess.hist >= 2 and SP.sess.hist[#SP.sess.hist].name == "handle deleted", "(124) the delete is a step of the session (" .. tostring(SP.sess and SP.sess.hist[#SP.sess.hist].name) .. ")")
+local h2 = MPECREATOR_TEST.active().ctl[2]
+local yv = py(62) - (h2.value - 8192) / 8192 * 48 * ROWH
+local f3 = (h2.f + MPECREATOR_TEST.active().ctl[3].f) / 2
+local v3 = 0; do local a_, b_ = MPECREATOR_TEST.active().ctl[2], MPECREATOR_TEST.active().ctl[3]; v3 = a_.value + (b_.value - a_.value) * (f3 - a_.f) / (b_.f - a_.f) end
+local cx, cy = px(f3 * 960), py(62) - (v3 - 8192) / 8192 * 48 * ROWH
+local nA = #MPECREATOR_TEST.active().ctl
+mouse(cx, cy, SHIFTWIN | 4); step(); mouse(cx, cy, 0); step(4)
+check(#MPECREATOR_TEST.active().ctl == nA + 1, "(124) Shift+Ctrl+Win click on the curve adds a handle (" .. nA .. " -> " .. #MPECREATOR_TEST.active().ctl .. ", " .. tostring(SP.status) .. ")")
+cmd("cancel_box")
+check(sig() == before and not SP.in_edit, "(124) Cancel brings the curve back and ends edit mode")
+check(MPECREATOR_TEST.active() == nil or #MPECREATOR_TEST.active().ctl == n0, "(124) after Cancel the handles are those of the restored curve")
+SP.test_handles = true
+want_tool = 1; step(4)
+end
+do
+-- (125) in edit mode a gesture press that makes REAPER deselect the note (Shift+Win+Alt on a Points handle, his report 17 Dec 2026): the note is
+-- selected again, the handle is deleted, the white box and edit mode stay
+MPECREATOR_TEST.reset_boxes()
+local SP = MPECREATOR_TEST.S()
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 63, sel = true } }
+want_tool = 4; step(6)
+SP.test_handles = false
+for i = 0, 10 do mouse(px(40 + i * 80), py(63) - 40 * math.sin(i / 2), SHIFTWIN); step() end
+mouse(px(840), py(63), 0); step(4)
+check(SP.in_edit, "(125) the stroke started edit mode")
+local ac = MPECREATOR_TEST.active()
+local n0 = #ac.ctl
+local h = ac.ctl[math.floor(n0 / 2) + 1]
+local hx, hy = px(h.f * 960), py(63) - (h.value - 8192) / 8192 * 48 * ROWH
+step(20)
+mouse(hx, hy, SHIFTWIN | 16); W.notes[1].sel = false; step(); mouse(hx, hy, 0); W.notes[1].sel = false; step(); step(6)
+check(W.notes[1].sel == true, "(125) the note is selected again")
+check(MPECREATOR_TEST.box() ~= nil and SP.in_edit, "(125) the white box and edit mode stay (" .. tostring(SP.status) .. ")")
+check(MPECREATOR_TEST.active() and #MPECREATOR_TEST.active().ctl == n0 - 1, "(125) the handle is deleted (" .. n0 .. " -> " .. tostring(MPECREATOR_TEST.active() and #MPECREATOR_TEST.active().ctl) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
+SP.test_handles = true
+want_tool = 1; step(4)
 end
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

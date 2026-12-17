@@ -207,9 +207,9 @@ The gestures on one page. The base is **Shift+Win** with the left mouse button (
 
 | You want to | Keys | Good to know |
 |---|---|---|
-| Move a handle | Shift+Win drag it | |
+| Move a handle | Shift+Win drag it | Edit first |
 | Bend a segment | Shift+Win drag the curve between two handles | |
-| Add a handle | Shift+Win double-click the curve | |
+| Add a handle | Shift+Ctrl+Win click the curve | Edit first; keep dragging to place it |
 | Delete a handle | Shift+Alt+Win click it | With Ctrl+Alt as base: Shift instead of Alt |
 | Draw a new curve | Shift+Win drag away from the curve | |
 
@@ -338,9 +338,11 @@ Switching to Points mode turns the curve inside the white box of the selected no
 
 Handles are white squares on the curve, no limit. They are built from the bends the note already has. A note without a bend gets two handles, one at each end.
 
+**Edit first.** The handles belong to edit mode, like the handles of the box: press Edit, then move, add or delete them. Outside edit mode a press on a handle does nothing, and the status line says so. Each change is written at once and becomes a step of the edit session (see The edit session and its steps): Undo goes back one step, Apply ends edit mode, Cancel brings the curve back as it was when you pressed Edit. A stroke that draws a new curve starts edit mode by itself. Where a handle of the curve and a handle of the box are in the same spot, the handle of the curve wins.
+
 - **Move a handle.** Drag it up and down for pitch, and left and right for time. The two end handles keep their place in time.
 - **Bend a segment.** Drag the curve between two handles up or down. A rising or falling segment stays between its two end values.
-- **Add a handle.** Double-click the curve. Keep dragging to place it.
+- **Add a handle.** Shift+Ctrl+Win click on the curve. Keep dragging to place it. (A double-click does not work: REAPER inserts a note with it.)
 - **Delete a handle.** Alt-click it. The end handles cannot be deleted. With Ctrl+Alt as the base, Shift-click it.
 - **Draw a new curve.** Drag away from the curve and the handles. Your stroke is turned into a few smooth handles.
 - **Reduce points (%).** A slider that thins the points inside the box: points that lie almost on the line between their neighbours go first, and the two end points stay. The thinned curve is previewed (yellow) and waits: Apply writes it, Cancel brings all points back. At 0 nothing is removed. The pitch between the points is always a smooth curve; zoom in to check that no jump you want is lost, because the ear hears every pitch jump. Dragging a handle writes at once and resets the slider. While the slider is above 0, an edit of a handle does not commit: the slider keeps its value, Apply writes the edited thinned set and Cancel brings the full set back.
@@ -508,7 +510,7 @@ Two keys have the same meaning in Freehand and Points. Connect notes has its own
 |---|---|---|---|---|
 | | the tool's action | make the box | the opposite | the opposite, in the box |
 | Freehand | draw the curve | in edit mode: a drag starting outside the white box makes the box; inside it, a selection; the next stroke replaces only what is inside | draw: the line is smoothed (by the slider) | the same as with Ctrl (Alt is ignored) |
-| Points | click: handles; drag a handle or a segment; drag away to draw; double-click adds a handle | draw: only that stretch is replaced | click on a handle: delete it | the same as with Ctrl |
+| Points | click: handles; in edit mode drag a handle or a segment; drag away to draw | draw: only that stretch is replaced; click on the curve (edit mode): add a handle | click on a handle: delete it | the same as with Ctrl |
 
 And at special places:
 
