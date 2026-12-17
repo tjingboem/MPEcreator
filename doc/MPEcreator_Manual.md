@@ -41,7 +41,7 @@
 - Snapping to the corners of the notes
 - Channels and resets
   - Moving notes by hand
-- The faint preview
+- The preview of all curves
   - Colours of the channels
 - The keys
   - The same keys in every mode
@@ -49,7 +49,7 @@
   - The F-key choice (for Windows and Mac users)
   - Setting REAPER's Mouse Modifiers (do this once)
 - Settings
-  - General
+  - Keys, range and channels
   - Freehand / Points
 - MPEcreator and ReaSnap
 - Undo
@@ -69,13 +69,13 @@ MPEcreator is a script for REAPER. It was written and tried on **Linux** with KD
 - **Points**: a curve with handles, which you move, bend, add and delete.
 - **Connect notes**: connect one note to another, as a legato: the pitch of the first note bends to the pitch where the second note starts, so the two flow into each other (a portamento, by contrast, moves one pitch to another without playing the second note). Select several notes and press **Connect!**: the notes are connected by chance, with seeds you can keep or roll again, and you shape each glide with presets or with the arrow handle on its red line.
 
-Freehand and Points work on the **white box** around a selected note: in it you stretch, shift, scale and warp the curve, you draw, you import curves from ReaCat and ReaNvelopes, and nothing is final until you press **Apply**. Buttons on the piano roll itself (Edit, Apply, Cancel, Clear curve, Smooth, Copy, Paste, Undo) do the work, and five lane buttons show the CC74, Pressure, Velocity and Lift lanes under the roll.
+Freehand and Points work on the **white box** around a selected note: in it you stretch, shift, scale and warp the curve, you draw, you import curves from ReaCat and ReaNvelopes, and nothing is final until you press **Apply**. Buttons on the piano roll itself (Edit, Apply, Cancel, Clear curve, Smooth, Copy, Paste, Undo, Redo) do the work, and six buttons at the top right help: Ch? shows the channel of each selected note while you hold it, Pitch, CC74, Pressure, Velocity and Lift show those lanes under the roll.
 
 A vibrato is not a tool of MPEcreator: use the LFO of the instrument, an envelope or REAPER's own LFO, or import a vibrato curve from ReaCat or ReaNvelopes.
 
 In MPE terms: the pitch bend is the glide, CC74 the slide, channel pressure the press, the note-on velocity the strike and the note-off velocity the lift. MPEcreator draws the glide; the other four you draw with REAPER's own lanes.
 
-You can change a whole note, a part of a note given by REAPER's time selection, a stretch inside the white box (the selection), or only the stretch you draw over. All of it is one undo step per edit.
+You can change a whole note, a part of a note given by REAPER's time selection, a stretch inside the white box (the selection), or only the stretch you draw over. Every written step is one REAPER undo step.
 
 ## What you need
 
@@ -93,7 +93,7 @@ MPEcreator does not set up the instrument. It only writes the MIDI.
 
 MPEcreator was inspired by reaper-mpe, a REAPER extension for Windows and macOS that draws per-note pitch curves in the MIDI editor. It showed that such a curve can be drawn over the piano roll and written as MPE pitch bend. MPEcreator is a separate work: a new script in Lua, written from scratch for Linux, with its own design. None of the code of reaper-mpe is used. A few facts about how REAPER lays out its editor (the editor view in the item chunk, the default range of 48 semitones, the offset of 62 pixels on the author's system) were found by looking at how reaper-mpe deals with them.
 
-MPEcreator has a great deal that reaper-mpe does not have: the smoothing slider and Alt-smoothing, drawing inside a time selection or only where you draw, drawing past the end of the note for the release, an automatic return to neutral, a pitch bend range setting, a faint preview of all curves, the white box with Apply and Cancel, the Points tool, curves imported from ReaCat, the lane buttons, and Connect notes with its automatic channel assignment and its connections by chance.
+MPEcreator has a great deal that reaper-mpe does not have: the smoothing slider and Alt-smoothing, drawing inside a time selection or only where you draw, drawing past the end of the note for the release, an automatic return to neutral, a pitch bend range setting, a preview of all curves, the white box with Apply and Cancel, the Points tool, curves imported from ReaCat, the lane buttons, and Connect notes with its automatic channel assignment and its connections by chance.
 
 ## The idea in one minute
 
@@ -102,8 +102,8 @@ When MPEcreator is on, it draws a thin layer over the piano roll. You see these 
 - A **cyan frame** on the note under the mouse. It shows where MPEcreator thinks the note is. The line through the middle is the neutral pitch: a curve on this line means no bend.
 - A **white box** around the note you selected. It is the universe of that note's curve (see The box).
 - A **green line** while you drag, and while something waits for Apply: a line that can still be edited.
-- A **yellow line** once it is written and fixed. It shows for every selected note that has a bend, all the time: select a note (in REAPER, or by pressing on it with the gesture) and its curve, with the lead-in before the note and the release tail after it, shows in yellow, on top of the faint grey curves of the other notes. (With a note color map set in REAPER, yellow and grey become the colours of the channels: see Colours of the channels.)
-- **Faint grey curves** on every note that has a bend, so you can see all the curves in the take at once (see The faint preview).
+- A **yellow line** once it is written and fixed. It shows for every selected note that has a bend, all the time: select a note (in REAPER, or by pressing on it with the gesture) and its curve, with the lead-in before the note and the release tail after it, shows in yellow, on top of the curves of the other notes. (With a note color map set in REAPER, every curve takes the colour of its channel instead: see Colours of the channels.)
+- **Colored curves** on every note that has a bend (grey without a note color map), so you can see all the curves in the take at once (see The preview of all curves).
 - A **cyan dashed box** inside the white box: the selection (see The selection).
 - A **red line with an arrow** over every selected note in Connect notes: the glide that connects the note to a later note. Its end spot moves up and down, and the arrow in the middle bends the line (see The red line).
 
@@ -119,18 +119,18 @@ A curve is measured in piano roll rows from the middle of the note: one row up i
 6. Hold Shift and Win, press the left mouse button inside the box and drag. A green line follows the mouse. Let go: the curve is written, still green, and waits.
 7. Press the blinking **Apply** at the top left of the roll (Shift+Win and click). The line turns yellow.
 8. Play the note. You hear the pitch follow your line.
-9. Press Ctrl+Z to take it back. Every edit is one step.
+9. Press Ctrl+Z to take it back. Every written step is one undo step.
 
 ## The window
 
-The window is 350 by 400 pixels and keeps that size on every page and in every mode, so it does not jump when you switch. In MPEcreator, hover over a control and a tooltip tells what it does. The title bar shows the state of MPEcreator by its colour: **yellow** while MPEcreator is on, **blinking green** while something waits for Apply or Cancel (it blinks in step with the Apply button), **cyan** while a selection exists (see The selection). When ReaSnap opens the window, the title says **MPEcreator #1**, #2 and so on, so that you can tell several windows apart.
+The window is 350 by 400 pixels and keeps that size on every page and in every mode, so it does not jump when you switch. In MPEcreator, hover over a control and a tooltip tells what it does. The title bar shows the state of MPEcreator by its colour: **yellow** while MPEcreator is on, **blinking green** while a box edit is open (after Edit, or while you drag a handle), **cyan** while a selection exists (see The selection). When ReaSnap opens the window, the title says **MPEcreator #1**, #2 and so on, so that you can tell several windows apart.
 
 The window has three pages: the main page, **Settings** and **History**. The **Settings** button at the top right and the **History** button left of it open them; each has a **<** button in its top left corner that goes back to the main page. Settings and History scroll when their content is longer than the window.
 
 ### The main page
 
 - **On.** Switches MPEcreator on and off. When it is off the layer is removed and the MIDI editor works as before.
-- **The mode.** A yellow circle with a dropdown (**Freehand** or **Points**; the dropdown remembers which of the two you used last) and a red circle with **Connect notes**. The circle shows which one is chosen. Clicking the text of a circle chooses it too.
+- **The mode.** A yellow circle with a dropdown (**Freehand** or **Points**; the dropdown remembers which of the two you used last, until you close MPEcreator; it starts in Freehand) and a red circle with **Connect notes**. The circle shows which one is chosen. Clicking the text of a circle chooses it too.
 - **Freehand and Points** show the **Smoothing (%)** slider, the **Reduce points (%)** slider and the **Import curve** menu. Smoothing belongs to Freehand strokes and is greyed out in Points; Reduce points belongs to Points and is greyed out in Freehand.
 - **Connect notes** shows the three seeds with their Dice buttons, **Unconnected (%)**, **Reach**, the five shape buttons, **Dice all**, the order of the notes (**by pitch** or **by selection order**) and the **Connect!** button (see Connect notes).
 - **The status line.** The red text at the bottom, centred, tells what MPEcreator did, or why it refused. When there is no message the box shows a faint grey X, so you see that the space is empty on purpose.
@@ -145,7 +145,7 @@ The History page lists the steps you can go back and forth between: in Freehand 
 
 ## Shortcut card
 
-The gestures on one page. The base is **Shift+Win** with the left mouse button (in Settings you can choose Win, Ctrl+Alt or an F-key instead: then read that wherever Shift+Win stands). Click = press and let go without moving; drag = press and move. The details are in the chapters after this one.
+The gestures on one page. The base is **Shift+Win** with the left mouse button (in Settings you can choose Win, Ctrl+Alt or an F-key instead: then read that wherever Shift+Win stands; with Ctrl+Alt, Win takes the place of Ctrl and Shift the place of Alt). Click = press and let go without moving; drag = press and move. The details are in the chapters after this one.
 
 **Every mode**
 
@@ -153,7 +153,7 @@ The gestures on one page. The base is **Shift+Win** with the left mouse button (
 |---|---|---|
 | Select one note (its white box shows) | Shift+Win click on the note | Its channel is checked at once |
 | Press a button on the roll | Shift+Win click on the button | |
-| Take back an edit after Apply | Ctrl+Z | Ctrl+Shift+Z brings it back |
+| Take back an edit after Apply | Ctrl+Z | One Ctrl+Z per written step; Ctrl+Shift+Z brings it back |
 
 **Edit mode (Freehand and Points)**
 
@@ -184,23 +184,23 @@ The gestures on one page. The base is **Shift+Win** with the left mouse button (
 |---|---|---|
 | Make a selection in the white box | Shift+Ctrl+Win drag inside the white box | Stroke, Smooth, Clear curve, Import and Copy then act only inside it |
 | Move one of its edges | Shift+Ctrl+Win drag within 8 px of a cyan edge | |
-| End it | Shift+Ctrl+Win click | Selecting another note or pressing the red end point ends it too |
+| End it | Shift+Ctrl+Win click | Apply, selecting another note or pressing the red end point ends it too |
 
 **The red end point** (press Edit first)
 
 | You want to | Keys | Good to know |
 |---|---|---|
-| Move the end of the curve | Shift+Win drag the red dot up or down | It snaps onto the pitches of other notes |
-| Connect the end to a later note | Shift+Win+Alt on the red dot, then Shift+Win+Alt on the note | A cyan ring shows the connection |
-| Detach a connection | Select the note, then Shift+Win+Alt on the note it is connected to | The curve stays |
+| Move the end of the curve | Shift+Win drag the red dot up or down | It snaps onto the pitch of another note nearby, or onto a whole semitone |
+| Connect the end to a later note | Shift+Win+Alt on the red dot, then Shift+Win+Alt on the note | Freehand only. A cyan ring shows the connection |
+| Detach a connection | Select the note, then Shift+Win+Alt on the note it is connected to | Freehand only, also outside edit mode. The curve stays |
 
 **Freehand**
 
 | You want to | Keys | Good to know |
 |---|---|---|
 | Draw a curve | Shift+Win drag inside the white box | Green until Apply |
-| Smooth a part while drawing | Hold Alt during that part | Base Shift+Win or Win only |
-| Replace only a stretch | Draw over less than 90 % of a note that has a curve | The ends blend into the old curve |
+| Smooth a part while drawing | Hold Alt during that part | With Ctrl+Alt as base: Shift instead of Alt |
+| Replace only a stretch | Draw over less than 90 % of the curve of a note that has one | The ends blend into the old curve |
 | Smooth the box or the selection | **Smooth** button | How much: the Smooth slider in Settings |
 
 **Points**
@@ -210,14 +210,14 @@ The gestures on one page. The base is **Shift+Win** with the left mouse button (
 | Move a handle | Shift+Win drag it | |
 | Bend a segment | Shift+Win drag the curve between two handles | |
 | Add a handle | Shift+Win double-click the curve | |
-| Delete a handle | Shift+Alt+Win click it | Base Shift+Win or Win only |
+| Delete a handle | Shift+Alt+Win click it | With Ctrl+Alt as base: Shift instead of Alt |
 | Draw a new curve | Shift+Win drag away from the curve | |
 
 **Connect notes**
 
 | You want to | Keys | Good to know |
 |---|---|---|
-| Select the notes | Ctrl+click or a rectangle (REAPER); Shift+Win click one at a time for the order "sequence" | |
+| Select the notes | Ctrl+click or a rectangle (REAPER); Shift+Win click one at a time for the order "by selection order" | |
 | Connect them | **Connect!** button | Seeds, Reach, Unconnected and the shapes decide how |
 | Set where a glide ends | Shift+Win drag the end spot up or down | It clicks onto the ring |
 | End on the next note's pitch | Shift+Win click the end spot | |
@@ -242,17 +242,17 @@ Select one note, and a white box appears around its curve. The box shows what Fr
 
 ### Changing the box
 
-- **Scaling.** Drag an edge (the small squares mark them). The left and right edges change the time. Their square handles sit a little outside the box, so the line of the edge itself is free: you can start a stroke exactly at the start of the note. The top and bottom handles sit outside the box too, so the lines stay free for dots and for drawing. These two handles change the time: the content is stretched or squeezed, and the right edge may go past the end of the note, up to the next note on that same channel. The top handle scales only the part of the curve above the pitch line, and the bottom handle only the part below it, so the box can be taller on one side. With Alt (held when you press the handle) both together: the two end handles then both move towards or away from the middle of the box, and the top or bottom handle scales both sides by the same factor. After Apply the box fits the curve: as high above and as deep below the pitch line as the curve goes (at least one row each). A yellow preview follows the drag and the status line shows the factors. Wider content overwrites what is under the new box, on purpose; the edges blend in. Where the old box was and the new one is not, the pitch goes back to neutral.
+- **Scaling.** Drag an edge (the small squares mark them). The left and right edges change the time. Their square handles sit a little outside the box, so the line of the edge itself is free: you can start a stroke exactly at the start of the note. The left and right edges stretch or squeeze the content in time, and the right edge may go past the end of the note, up to the next note on that same channel. The top and bottom handles sit outside the box too, so the lines stay free for dots and for drawing. The top handle scales only the part of the curve above the pitch line, and the bottom handle only the part below it, so the box can be taller on one side. With Alt (held when you press the handle) both together: the two end handles then both move towards or away from the middle of the box, and the top or bottom handle scales both sides by the same factor. After Apply the box fits the curve: as high above and as deep below the pitch line as the curve goes (at least one row each). A green preview follows the drag and the status line shows the factors. Wider content overwrites what is under the new box, on purpose, with hard edges. Where the old box was and the new one is not, the pitch goes back to neutral inside the note; after the note-off the last value holds and the release follows.
 - **A box without a curve** can be resized too. Nothing is written, the box just has that size.
 - **A smaller box.** In edit mode, Shift+Ctrl+Win and a drag that starts outside the white box makes a new box over that stretch; a drag inside the white box makes a selection (see The selection). A Shift+Ctrl+Win click without a drag gives the default box back.
-- **Dots: warping the content.** Press (Shift+Win) on the top or bottom line, and a dot is added there (the cyan dot is drawn just outside the line, like the other handles; grab it there to move it again); keep the button down and drag it. The square in the middle of an edge scales the whole box; the rest of the line adds dots. (A double-click does not work: REAPER does its own thing with it and inserts a note.) Dragging a dot up or down sets how strong the content is at that moment (the top edge scales what lies above the pitch line, the bottom edge what lies below it, separately); the straight line between the dots is the scale over time, and the ends stay at 1. Dragging a dot sideways moves that moment in time: the content before and after it is stretched or squeezed, so it is a time warp. Shift+Alt+Win click on a dot removes it. The yellow preview shows the result, and the dots are cyan squares.
-- **Shifting: the round handle.** In the middle of the box is a round handle. It is small until you point at it: when the pointer comes near, it grows to its full size, and it stays big while you drag it and while an edit waits, like the red end point. Press it (Shift+Win) and drag: up or down moves the whole curve above or below the note's pitch line, sideways slides it later or earlier in time. One drag goes one way only: how you start decides it (mostly up or down: pitch only; mostly sideways: time only), and it holds until you let go. For both, drag twice. The shape stays the same. While you drag, the box moves with the content, and the yellow preview shows the result. A shift always waits for Apply (and can be combined with scaling and dots first). After Apply the box takes the size that fits the moved content: it grows if the curve went out of it. Sliding to the left, the part that moves before the start of the note is cut off (the curve then starts at the note start); to the right it stops at the next note on the channel. A box without a curve has no handle. Because the handle sits in the middle of the box, a Freehand stroke must not start exactly there.
-- **Moving only the box (Ctrl).** Hold Ctrl as well (Shift+Win+Ctrl) when you press an edge handle and drag: only the box moves, the curve is not touched while you drag, and the box becomes dashed. The left and right handles set where the box begins and ends, the top and bottom handles give the box more room above or below the curve. The edge snaps onto the start or end of a note nearby when the snap is on (a thin red vertical line shows it). Use it to make room for a lead-in or tail before you draw, or to narrow the box to one stretch.
-- **Apply erases what is outside.** When you press Apply after moving only the box, every bend of the note's curve that lies outside the box is erased. The note starts neutral, with one neutral bend a tick before it, and the curve stays neutral up to the box. What is inside the box stays exactly as it was. If you move the box completely behind the note, the bend over the note is therefore erased and only the tail inside the box remains. One Undo brings it all back. A box that already covers the whole curve changes nothing. To edit only a stretch and keep the rest, use the selection instead.
+- **Dots: warping the content.** Press (Shift+Win) on the top or bottom line, and a dot is added there (the cyan dot is drawn just outside the line, like the other handles; grab it there to move it again); keep the button down and drag it. The square in the middle of an edge scales the whole box; the rest of the line adds dots. (A double-click does not work: REAPER does its own thing with it and inserts a note.) Dragging a dot up or down sets how strong the content is at that moment (the top edge scales what lies above the pitch line, the bottom edge what lies below it, separately); the straight line between the dots is the scale over time, and the ends stay at 1. Dragging a dot sideways moves that moment in time: the content before and after it is stretched or squeezed, so it is a time warp. Shift+Alt+Win click on a dot removes it. The green preview shows the result, and the dots are cyan squares.
+- **Shifting: the round handle.** In the middle of the box is a round handle. It is full size in edit mode after Edit or a handle drag, and while you point at it or drag it; otherwise (for example after Smooth) it is small until the pointer comes near. Press it (Shift+Win) and drag: up or down moves the whole curve above or below the note's pitch line, sideways slides it later or earlier in time. One drag goes one way only: how you start decides it (mostly up or down: pitch only; mostly sideways: time only), and it holds until you let go. For both, drag twice. The shape stays the same. While you drag, the box moves with the content, and the green preview shows the result. A shift always waits for Apply (and can be combined with scaling and dots first). After Apply the box takes the size that fits the moved content: it grows if the curve went out of it. Sliding to the left, the part that moves before the start of the note is cut off (the curve then starts at the note start); to the right it stops at the next note on the channel. A box without a curve has no handle. Because the handle sits in the middle of the box, a Freehand stroke must not start exactly there.
+- **Moving only the box (Ctrl).** Hold Ctrl as well (Shift+Win+Ctrl) when you press an edge handle and drag: only the box moves, the curve is not touched while you drag, and the box becomes dashed. The left and right handles set where the box begins and ends, the top and bottom handles give the box more room above or below the curve. The edge snaps onto the start or end of a note within the Snap distance (a thin red vertical line shows it). Use it to make room for a lead-in or tail before you draw, or to narrow the box to one stretch.
+- **Apply erases what is outside.** When you press Apply (in edit mode) after moving only the box, every bend of the note's curve that lies outside the box is erased. The note starts neutral, with one neutral bend a tick before it, and the curve stays neutral up to the box. What is inside the box stays exactly as it was. If you move the box completely behind the note, the bend over the note is therefore erased and only the tail inside the box remains. One Undo brings it all back. A box that already covers the whole curve changes nothing. To edit only a stretch and keep the rest, use the selection instead.
 
 ### Waiting, then Apply
 
-Every box edit (an edge drag, a dot, the shift handle) is written to the pitch bends when you let go, so you can judge it in the CC lane and by ear, but it stays waiting: you can go on dragging dots and edges (each time the take is put back first and the edit is written again from the original curve). While it waits, the part of the line inside the box is green, the rest of the note's curve outside the box stays yellow. Everything turns yellow when you press Apply. The Apply button finishes it (the box then takes the new shape); Cancel puts the bends back as they were. The status line reminds you. While an edit waits you are in edit mode, for the box and the line together: you can correct the green line at once by drawing a Freehand stroke on it. The box stays dashed and the line stays green until you press Apply, which fixes both. Cancel takes everything back to before the edit. After Apply the box is straight again on the new content.
+Every box edit (an edge drag, a dot, the shift handle) is written to the pitch bends when you let go, so you can judge it in the CC lane and by ear, and becomes a step of the edit (see The edit session and its steps): you can go on dragging dots and edges, and each drag starts from the result of the one before. While you are in edit mode the whole line of the note is green. It turns yellow (or the colour of its channel) when you press Apply. The Apply button finishes it (the box then takes the new shape); Cancel puts the bends back as they were. The status line reminds you. While an edit waits you are in edit mode, for the box and the line together: you can correct the green line at once by drawing a Freehand stroke on it. The box stays dashed and the line stays green until you press Apply, which fixes both. Cancel takes everything back to before the edit. After Apply the box is straight again on the new content.
 
 A box that has no curve takes its new size when you let go of a handle. Nothing is written, because there is no curve yet, but the box stays dashed and waits for Apply, like any other box edit.
 
@@ -262,9 +262,9 @@ A box that has no curve takes its new size when you let go of a handle. Nothing 
 
 In Freehand and Points a small red dot sits on the right edge of the box, at the value of the curve there. It grows when the pointer comes near. Like the box handles, it only works in edit mode (press Edit first); outside edit mode you cannot move it or start a connection from it. It belongs to the white box, the canvas: while a selection (cyan) is shown inside the box, the dot stays on the right edge of the white box, and pressing it ends the selection first.
 
-- **Moving it.** Drag it up or down: while you drag, thin red lines show the pitch of every other note, and the dot snaps to the nearest one. Let go and a line runs from the end of your curve to the dot, waiting for Apply. In Points the last handle is the end point.
+- **Moving it.** Drag it up or down: the dot snaps onto the pitch of another note within the Snap distance, or else onto a whole semitone, and a thin red line shows the pitch it is on. Let go and a line runs from the end of your curve to the dot, waiting for Apply. In Points the last handle is the end point.
 - **The box edge.** If you drag a box edge, it snaps onto the start or end of any note nearby (a thin red vertical line shows it), so a curve can end exactly where the next note starts.
-- **Connecting to a note.** Point at the red end point, press Shift+Win+Alt and click it: the dot flashes red and white, and the status line asks for the note to connect to. Then press Shift+Win+Alt and click that note. The right edge of the box moves to the start of that note (or two ticks before the next note on the same channel), and the curve runs from its last bend to the pitch of that note at its start, including a bend the note already has there. The result waits for Apply, green. Cancel takes it back. Any other click cancels the connection, so does selecting another note. It is refused, with a message, if the note starts before the curve ends, or if its pitch is outside the bend range. Freehand only.
+- **Connecting to a note.** Point at the red end point, press Shift+Win+Alt and click it: the dot flashes red and white, and the status line asks for the note to connect to. Then press Shift+Win+Alt and click that note. The right edge of the box moves to the start of that note (or two ticks before the next note on the same channel), and the curve runs from its last bend to the pitch of that note at its start, including a bend the note already has there. The result waits for Apply, green. Cancel takes it back. Any other click cancels the connection, so does selecting another note. It is refused, with a message, if the note starts before the start of the box, or if its pitch is outside the bend range. Freehand only.
 - **The connection stays.** When you press Apply, the connection is stored with the MIDI item, so it is still there when you open the project again. A cyan ring round the red end point shows that this end is connected. If you stretch or shift the box afterwards and press Apply, the end of the curve goes back onto the destination note by itself, without another Apply.
 - **Detaching.** Select the note with the connection, then Shift+Win+Alt and click the destination note. The connection is removed, the curve stays as it was written, and your first note stays selected.
 - **Good to know.** The destination note is not changed: it keeps its channel and its pitch. If you move the destination note or change its pitch, the curve does not follow; the status line says the destination is gone, and you can detach.
@@ -300,7 +300,7 @@ To keep the end on the third note afterwards, make a connection on top of it (th
 In the top left corner of the roll, fixed, MPEcreator draws buttons. Press them with the base gesture (Shift+Win and click), like everything else in the roll.
 
 - **Edit, Apply and Cancel.** **Edit** and **Apply** are the first two buttons, always there in Freehand and Points. Edit starts edit mode; it blinks while you are in edit mode and have changed nothing. Apply is dim outside edit mode and blinks once something has changed; it makes the edit final and ends edit mode. **Cancel** appears when something has changed and puts the take back as it was.
-- **Clear curve.** Every pitch bend inside the white box goes and the curve is flat there, exactly as wide as the box: also before the note start (back to the end of the previous note on the same channel) and in the release tail. With a selection in the white box, only inside the selection. Outside it nothing changes, and the box stays where it is. It first cancels whatever waits (a stroke, thinned points). In Connect notes it makes every selected note flat. (Delete was the same button and is gone.)
+- **Clear curve.** Every pitch bend inside the white box goes and the curve is flat there, exactly as wide as the box: also before the note start (back to the end of the previous note on the same channel) and in the release tail. With a selection in the white box, only inside the selection. Outside it nothing changes, and the box stays where it is. A waiting stroke or paste is first kept as a step of the edit (Undo brings it back); waiting thinned points are cancelled. In Connect notes it makes every selected note flat. (Delete was the same button and is gone.)
 - **Smooth.** Smooths the line inside the box with the value of the Smooth button (%) in Settings. See The raw stroke is kept, under Freehand.
 - **Copy and Paste.** Copy takes the bends inside the box of the one selected note. Paste puts them at the start of every selected note, at their own size, not stretched to the note. What lies past the end of a note becomes its release tail. Each pasted note gets a box of that size. The paste waits for Apply or Cancel, like a stroke.
 - **Undo.** In an edit session it goes back one step of the session (**Redo**, next to it, shows up when there is a step to go forward to); in Connect notes one step of the history of Connect notes. Otherwise it is REAPER's own Undo, one step back per click. See Undo.
@@ -323,14 +323,14 @@ Pitch, CC74, Pressure and Velocity use REAPER's own actions "CC: Set CC lane to 
 
 Select a note, hold your gesture and drag inside its white box. The curve starts where your line starts and ends where it ends. Before the line the pitch is neutral, and it jumps to the first value of your line; after it the last value holds and then the pitch returns to neutral (see Back to neutral after the release). If you move backwards over earlier time, that part is repainted with the newest stroke.
 
-- **A stroke waits for Apply.** When a note is selected (Shift+Win click) and you draw a Freehand stroke inside its white box, the stroke is written to the pitch bends at once, so you can judge it in the CC lane and by ear, but on the screen the part inside the box stays **green** (the part outside the box stays yellow) and the box stays as it was. The buttons **Apply** and **Cancel** appear at the top left of the roll. You can draw the line again as often as you like: a new stroke replaces only the stretch it draws over, and the older green line outside that stretch stays. Only the part inside the white box counts; a part outside it is ignored. When you are satisfied, press **Apply** (Shift+Win and click): the line becomes the yellow line and the box adjusts itself to fit it. **Cancel** puts the take back as it was before the first stroke. While a stroke waits, the box handles are locked (first Apply or Cancel). Set the box first: a box without a curve takes its new size at once when you let go of a handle, without Apply, because there is nothing to write yet.
-- **Drawing in the box.** You can draw anywhere in the box, and only that spot changes. In a box without a curve the line stays where you drew it, and the rest of the box is flat: the last value you drew holds to the right edge of the box, it does not blend back to the middle. The first value is written one tick before the note, so a line that starts low does not begin from the middle. Drawing on a note that has a box works only in edit mode: press Edit first, otherwise the status line says so and nothing is drawn. While the line waits it is green, the box is dashed and the Apply button flashes. Apply makes the line yellow and the box solid, and the red end point sits on the right edge of the box, at the end of the flat part.
-- **Before the start of the note, and after its end.** The white box is the universe of the edits of the selected note: only inside it can anything change, and what you draw outside it is ignored. To draw before the note (a scoop into it) or after it (a release tail), widen the box first: drag its end handles, or drag a new box with Shift+Ctrl+Win, and then draw inside it. The bends are written before note-on or after note-off, and the curve around the box is left as it is. The box can reach back as far as just after the end of the previous note on the same channel (it replaces that note's release tail there, if it has one), and forward up to the next note's reset.
-- **Past the end of the note.** You can draw on after the note ends. The bends are written there too, so the release of the sound follows your line. The curve stops two ticks before the next note on the same channel, which gets its own neutral reset one tick before its start. The last value holds until then. In the preview, the grey curve and the yellow line show this tail as well. The tail belongs to Freehand; Connect notes stays inside the note.
+- **A stroke waits for Apply.** When a note is selected (Shift+Win click) and you draw a Freehand stroke inside its white box, the stroke is written to the pitch bends at once, so you can judge it in the CC lane and by ear, but on the screen the part inside the box stays **green** (the part outside the box stays yellow) and the box stays as it was. The buttons **Apply** and **Cancel** appear at the top left of the roll. You can draw the line again as often as you like: a new stroke replaces only the stretch it draws over, and the older green line outside that stretch stays. A default box (not yet fixed by Apply) grows with a stroke that runs past it, up to the neighbouring notes on the channel. A box you made, or one fixed by Apply, does not grow: a part outside it is ignored. When you are satisfied, press **Apply** (Shift+Win and click): the line becomes the yellow line and the box adjusts itself to fit it. **Cancel** puts the take back as it was before the first stroke. If you press a box handle while a stroke waits, the stroke is kept as a step and the handle drag goes on. A box without a curve can be resized too: nothing is written, and the new size waits for Apply like any edit.
+- **Drawing in the box.** You can draw anywhere in the box, and only that spot changes. In a box without a curve the line stays where you drew it, and the rest of the box is flat: the last value you drew holds to the right edge of the box, it does not blend back to the middle. The first value is written one tick before the note, so a line that starts low does not begin from the middle. A stroke starts edit mode by itself (see The edit session and its steps). While the line waits it is green, the box is dashed and the Apply button flashes. Apply makes the line yellow and the box solid, and the red end point sits on the right edge of the box, at the end of the flat part.
+- **Before the start of the note, and after its end.** The white box is the universe of the edits of the selected note: only inside it can anything change. A default box grows with your stroke (see above); a box you made or fixed does not, and what you draw outside it is ignored. To draw before the note (a scoop into it) or after it (a release tail), widen the box first: drag its end handles, or drag a new box with Shift+Ctrl+Win, and then draw inside it. The bends are written before note-on or after note-off, and the curve around the box is left as it is. The box can reach back as far as just after the end of the previous note on the same channel (it replaces that note's release tail there, if it has one), and forward up to the next note's reset.
+- **Past the end of the note.** You can draw on after the note ends. The bends are written there too, so the release of the sound follows your line. The curve stops two ticks before the next note on the same channel, which gets its own neutral reset one tick before its start. The last value holds until then. In the preview, the curves show this tail as well. The release tail belongs to Freehand; in Connect notes a glide ends at the start of the later note and then holds (no release tail).
 - **The Smoothing (%) slider** smooths your stroke. While you draw, the green line is your raw stroke and a yellow line shows the smoothed result; the smoothed one is written. The slider starts at 0, which writes the stroke as you drew it.
-- **The raw stroke is kept.** A Freehand stroke that replaces the whole curve of a note is stored in the take, as you drew it (before any smoothing), together with the note. The window shows "raw stroke kept" when the selected note has one. The **Smooth** button on the roll makes the curve again from that stroke with the slider as it is now, so you can draw rough and decide the smoothing afterwards, and try again as often as you like (every redo is one undo step). If you made a white box (Shift+Ctrl+Win drag), only the stretch inside the box gets the new smoothing and the rest of the curve keeps what it had, so you can smooth one shaky part and leave a sharp corner pointy. The smoothing of every stretch is stored with the stroke. Without a box, the whole curve gets the slider's smoothing. If no raw stroke is kept for the note (for example the line was drawn inside a box, or its bends were edited afterwards), the button smooths the curve as it is now, inside the box, with the same slider. The slider must be above 0. The stroke is kept only while the curve is still exactly what was written from it: if you edit the bends yourself or with another tool, or draw only inside a box or a time selection, the stored stroke is dropped and the button says so. The stroke is saved with the project.
-- **Alt while drawing.** Hold Alt during a part of the stroke and only that part is smoothed, by the slider (or 50% if the slider is at 0). The rest stays as you drew it, and the smoothed part is blended into the raw parts without a jump. You can press and release Alt several times in one stroke. This needs the Shift+Win or the Win choice, because Alt is part of Ctrl+Alt.
-- **Correcting a stretch.** When the note already has a curve and your stroke covers less than 90% of the note, the stroke only replaces the stretch you drew over. Its ends are blended into the old curve and the rest is kept. A stroke over the whole note, a stroke that runs past the end of the note, or a stroke on a note without a curve works as before and makes the curve of the note. A correction does not store a raw stroke for Smooth.
+- **The raw stroke is kept.** A Freehand stroke that replaces the whole curve of a note is stored in the take, as you drew it (before any smoothing), together with the note. The **Smooth** button on the roll makes the curve again from that stroke with the **Smooth button (%)** slider in Settings (default 7), so you can draw rough and decide the smoothing afterwards, and try again as often as you like (every redo is one undo step). If you made a white box (Shift+Ctrl+Win drag), only the stretch inside the box gets the new smoothing and the rest of the curve keeps what it had, so you can smooth one shaky part and leave a sharp corner pointy. The smoothing of every stretch is stored with the stroke. Without a box, the whole curve gets that smoothing. If no raw stroke is kept for the note (for example the line was drawn inside a box, or its bends were edited afterwards), the button smooths the curve as it is now, inside the box, with the same slider. It must be above 0. The stroke is kept only while the curve is still exactly what was written from it: if you edit the bends yourself or with another tool, or draw only inside a box or a time selection, the stored stroke is dropped and the button says so. The stroke is saved with the project.
+- **Alt while drawing.** Hold Alt during a part of the stroke and only that part is smoothed, by the slider (or 50% if the slider is at 0). The rest stays as you drew it, and the smoothed part is blended into the raw parts without a jump. You can press and release Alt several times in one stroke. With Ctrl+Alt as the base, hold Shift instead of Alt.
+- **Correcting a stretch.** When the note already has a curve, its box is not fixed, and your stroke covers less than 90% of that curve (lead-in and release tail included), the stroke only replaces the stretch you drew over. Its ends are blended into the old curve and the rest is kept. A stroke over the whole note, a stroke that runs past the end of the note, or a stroke on a note without a curve works as before and makes the curve of the note. A correction does not store a raw stroke for Smooth.
 
 ## Points
 
@@ -341,7 +341,7 @@ Handles are white squares on the curve, no limit. They are built from the bends 
 - **Move a handle.** Drag it up and down for pitch, and left and right for time. The two end handles keep their place in time.
 - **Bend a segment.** Drag the curve between two handles up or down. A rising or falling segment stays between its two end values.
 - **Add a handle.** Double-click the curve. Keep dragging to place it.
-- **Delete a handle.** Alt-click it. The end handles cannot be deleted. This needs the Shift+Win or the Win choice.
+- **Delete a handle.** Alt-click it. The end handles cannot be deleted. With Ctrl+Alt as the base, Shift-click it.
 - **Draw a new curve.** Drag away from the curve and the handles. Your stroke is turned into a few smooth handles.
 - **Reduce points (%).** A slider that thins the points inside the box: points that lie almost on the line between their neighbours go first, and the two end points stay. The thinned curve is previewed (yellow) and waits: Apply writes it, Cancel brings all points back. At 0 nothing is removed. The pitch between the points is always a smooth curve; zoom in to check that no jump you want is lost, because the ear hears every pitch jump. Dragging a handle writes at once and resets the slider. While the slider is above 0, an edit of a handle does not commit: the slider keeps its value, Apply writes the edited thinned set and Cancel brings the full set back.
 
@@ -355,7 +355,7 @@ The **Import curve** menu on the main page has **Latest** (the curve ReaCat or R
 
 - **Fitting.** The curve starts at the start of the box and ends at its end. Every point is kept (a curved or stepped segment gets extra samples). The middle line of the curve (value 0.5, "Middle" in ReaCat) is the pitch line of the note, and the largest swing reaches the top or bottom of the box. Scale it afterwards with the top and bottom handles, or make the box taller first (Shift+Win+Ctrl on its handles).
 - **Every point is kept.** MPEcreator ignores ReaCat's Resolution setting. The ear hears a pitch that does not glide, so reducing points is your creative choice, never imposed.
-- **Waiting.** In Freehand the curve is written to the pitch bends at once and shown green inside the box; Apply makes it final, Cancel puts the take back. A new import replaces a waiting one. In Points the curve is written at once and turns into handles; the Reduce points slider thins them (preview, then Apply or Cancel) and Undo takes the whole import back.
+- **Waiting.** In Freehand the curve is written to the pitch bends at once and shown green inside the box; Apply makes it final, Cancel puts the take back. A new import goes over a waiting one; the earlier one stays a step of the edit (Undo goes back to it). In Points the curve is written at once and turns into handles; the Reduce points slider thins them (preview, then Apply or Cancel) and Undo takes the whole import back.
 - **No smoothing.** The curve is written as it is.
 
 ## Editing part of a note
@@ -404,9 +404,9 @@ Choose the red circle **Connect notes**. The tool makes a note glide to the pitc
 
 Select two or more notes with REAPER's own selection (Ctrl+click more notes, or draw a rectangle around them) and press **Connect!** at the bottom right of the window. Some of the notes get a glide to a later note, each with a shape of its own. The notes are taken in the order you choose in the window: **by pitch** (default: by start time, and notes that start together, such as a chord or parallel notes, from low to high, so a chord glides as one tidy fan) or **by selection order** (the order in which you selected the notes; you choose which voice goes to which). The script remembers the order from frame to frame, so select the notes one at a time with Shift+Win click. A rectangle selection counts in time order. The choice is remembered.
 
-The glides are written and wait for Apply or Cancel, shown as red lines. Each note has at most one glide leaving it, because a channel has one pitch bend. Several glides may arrive at the same note, and the last note never glides on. A note only glides to a note that starts later: never to a note that starts together with it (a note of its own chord: less than 10 ticks apart) or before it. So the notes of the last chord have nothing to glide to, and Reach counts only the later notes. Notes that stay unconnected are left exactly as they are. The glide of a connected note starts from a flat note: Connect! first makes every selected note flat (Cancel brings the old curves back).
+The glides are written and wait for Apply or Cancel, shown as red lines. Each note has at most one glide leaving it, because a channel has one pitch bend. Several glides may arrive at the same note, and the last note never glides on. A note only glides to a note that starts later: never to a note that starts together with it (a note of its own chord: less than 10 ticks apart) or before it. So the notes of the last chord have nothing to glide to, and Reach counts only the later notes. Connect! first makes every selected note flat, so the glide of a connected note starts from a flat note; notes that stay unconnected get no glide but are made flat too (Cancel brings the old curves back).
 
-To connect every selected note to the next one with a straight line, set **Reach** to 1, **Unconnected** to 0 and tick only the shape **Straight**. Two notes far apart: select any two notes with Ctrl+click, even with ten other notes between them, set Reach high enough, and the first glides to the second; the notes in between are not touched.
+To connect every selected note to the next one with a straight line, set **Reach** to 1, **Unconnected** to 0 and allow only the shape **Straight** (red). Two notes far apart: select any two notes with Ctrl+click, even with ten other notes between them, and the first glides to the second (Reach counts only the selected notes, so 1 is enough); the notes in between are not touched.
 
 ### The seeds, Reach and the shapes
 
@@ -432,15 +432,15 @@ Every selected note shows a red line (with a > in it that shows the direction of
 
 A connection always arrives at the start of the later note: when there is a gap between the notes, the glide runs on through the gap; when the notes overlap, the first note reaches the pitch of the second at the moment the second starts and then stays there with it, in unison, until it ends. To arrive anywhere else, use Freehand (the red end point). After Apply a written connection is drawn to where its curve arrives.
 
-Drag the end spot up or down. Near the ring's pitch it clicks onto it. A plain click on the end spot puts it on the ring's pitch at once. When you let go, the line is written to the pitch bends of the note's channel (relative to that note's own pitch) and shown green. After the end of the glide the last pitch holds. Only a glide whose end spot you touch is written; the others stay as they are. With one note selected it glides to the next note in time, whether that one is selected or not; if the note is already connected (in Freehand or here), it glides to that note instead.
+Drag the end spot up or down. Near the ring's pitch it clicks onto it. A plain click on the end spot puts it on the ring's pitch at once. When you let go, the line is written to the pitch bends of the note's channel (relative to that note's own pitch); the red line shows it and it waits for Apply or Cancel. After the end of the glide the last pitch holds. Only a glide whose end spot you touch is written; the others stay as they are. With one note selected it glides to the next note in time, whether that one is selected or not; if the note is already connected (in Freehand or here), it glides to that note instead.
 
-In Connect notes there are no yellow lines (the glide is the red line; the yellow line returns when you choose another mode), and no white box. The grey curves are shown only for the notes that have no red line (the notes you have not selected), so you can still see what is written elsewhere.
+In Connect notes there are no yellow lines (the glide is the red line; the yellow line returns when you choose another mode), and no white box. The curves of the other notes are shown only for the notes that have no red line (the notes you have not selected), so you can still see what is written elsewhere.
 
 **Every note of a glide starts at 0.** When a glide is written, each note in it (the one that glides and the one it glides to) gets a neutral pitch bend just before its note-on if the channel still holds a pitch from an earlier note. The red start spot of such a note sits on the note's own pitch.
 
 ### Bending a glide
 
-The arrow on the red line is a handle. A new glide has it at 2/3 of the line. Drag it up or down and the line becomes a curve with a bulge whose top is at the arrow: up makes the glide fast at first and slow at the end, down makes it slow at first and fast at the end (go far enough and it overshoots the target and comes back). Drag it sideways too: the top of the bulge moves along the glide, between 10 % and 90 % of the way. Early, the pitch moves early and then glides slowly into the target; late, it stays close and moves late. Sideways it clicks onto the middle and onto 2/3; vertically it clicks onto the straight line (drag it there to make the glide straight). The status line shows the bend and where along the way the arrow is. When you select an applied glide again, the arrow sits at the top of its bulge. A plain click on the arrow removes the glide: the note goes flat again, and Apply or Cancel decides, like everything else. The curve is written as several pitch bends when you let go, and waits for Apply or Cancel like the rest. The bend stays when you move the end spot.
+The arrow on the red line is a handle. A new glide has it at 2/3 of the line. Drag it up or down and the line becomes a curve with a bulge whose top is at the arrow: towards the target pitch makes the glide fast at first and slow at the end, away from it slow at first and fast at the end (go far enough and it overshoots the target and comes back). Drag it sideways too: the top of the bulge moves along the glide, between 10 % and 90 % of the way. Early, the pitch moves early and then glides slowly into the target; late, it stays close and moves late. Sideways it clicks onto the middle and onto 2/3; vertically it clicks onto the straight line (drag it there to make the glide straight). The status line shows the bend and where along the way the arrow is. When you select an applied glide again, the arrow sits at the top of its bulge. A plain click on the arrow removes the glide: the note goes flat again, and Apply or Cancel decides, like everything else. The curve is written as several pitch bends when you let go, and waits for Apply or Cancel like the rest. The bend stays when you move the end spot.
 
 **Presets.** In Connect notes the buttons **Straight, Slow start, Slow end, S-curve** and **Reverse S** are in the row at the top left of the roll, next to Apply and Cancel. They shape the glides of all the selected notes at once (a glide that is still flat first goes to the next note's pitch). They are written and wait for Apply or Cancel. After a preset you can still bend one glide with its arrow; the arrow then moves the curve from the preset's shape. Slow start and Slow end put the arrow in the middle. When a written S-curve is read back later (you select the notes again), the arrow shows it as the nearest simple bend.
 
@@ -456,7 +456,7 @@ Every Connect! (named with its seeds, for example "Connect! 1442 / 2296 / 4310")
 
 ### Channels are checked for you
 
-The channels are looked at once for the whole plan before anything is written, and ALL notes of the take are considered, selected or not. A note keeps its channel when it is free from its start until its glide has arrived (the end of the note, or the start of the note it glides to when that comes later). If another note sits on that channel in that stretch, the gliding note is moved to a free member channel (2 to 16, unless you changed that setting): the one that has been free the longest. Only the note being edited is moved, silently, and it takes its pitch bends along (reset, curve and release). The channels already used by the notes you did not select are respected. The same seeds give the same channels. If no channel is free for a note, nothing is written and the status line says so. With **Never move notes to another channel** ticked in Settings no note is moved: when a note is in the way of a glide, Connect! writes nothing and the status line says so. After Apply the channels are final.
+The channels are looked at once for the whole plan before anything is written, and ALL notes of the take are considered, selected or not. A note keeps its channel when it is free from its start until its glide has arrived (the end of the note, or the start of the note it glides to when that comes later). If another note sits on that channel in that stretch, the gliding note is moved to a free member channel (2 to 16, unless you changed that setting): the one that has been free the longest. Any selected note may be moved, also a note that only receives a glide; notes you did not select are never moved. A moved note takes its pitch bends along (reset, curve and release). The channels already used by the notes you did not select are respected. The same seeds give the same channels. If no channel is free for a note, nothing is written and the status line says so. With **Never move notes to another channel** ticked in Settings no note is moved: when a note is in the way of a glide, Connect! writes nothing and the status line says so. After Apply the channels are final.
 
 Connect notes ignores the Release time: a glide stays on the pitch it arrived at (there is no jump back to neutral; the next note on that channel resets the pitch itself).
 
@@ -476,12 +476,12 @@ This lets one note flow into another. Draw a line that ends on the start corner 
 An MPE instrument gives each note its own pitch bend, so each sounding note needs its own channel. MPEcreator takes care of it.
 
 - **The channel is checked when you select a note.** While MPEcreator is on, a single note you select gets its channel checked at once, before you draw anything, in every mode (Freehand, Points and Connect notes). If it has to move, it moves then, with its pitch bends (reset, lead-in, curve and release), and the status line says so ("note moved from channel 1 to channel 2 (channel 1 is the manager channel)"). The move is one step of REAPER's Undo; an Undo leaves the note where it was as long as it stays selected. Select it again later and it is checked again. Inside an edit session the move is a step of the history too. The same rules are used once more when a curve is written.
-- **A score that is already MPE keeps its channels.** If the take has notes on at least two channels, some of them sound together, and on no channel two notes overlap, MPEcreator treats it as MPE: every note on channels 2 to 16 stays on its own channel, and the bends are written there. The window says so ("This take already looks like MPE"). A note on channel 1 moves even then (with the member-channels tick on): to a member channel that has no note at that time, the one that has been quiet the longest. The setting Never move notes to another channel keeps every note where it is, in any take.
+- **A score that is already MPE keeps its channels.** If the take has notes on at least two channels, some of them sound together, and on no channel two notes overlap, MPEcreator treats it as MPE: every note on channels 2 to 16 stays on its own channel, and the bends are written there. The tooltip of Never move notes to another channel in Settings says so ("This take already looks like MPE"). A note on channel 1 moves even then (with the member-channels tick on): to a member channel that is not used in the take, or else to the one that has no note at that time and has been quiet the longest. The setting Never move notes to another channel keeps every note where it is, in any take.
 - Otherwise, with **MPE member channels only (2-16)** ticked (the default), a note keeps its channel if it is a member channel with no overlapping note on it. Otherwise it moves to a member channel with no notes and no channel events anywhere in the take. If none is left, nothing moves and the window says so.
 - A note on channel 1 therefore always moves to a member channel, because a bend on the manager channel would bend every note.
 - Without the tick, a note keeps its own channel unless an overlapping note uses it, and then it moves to a free one. Use this for instruments that are not set up as MPE.
 - Bends already on the old channel stay there.
-- A neutral pitch bend is written one tick before the note starts, if none is there, so that what an earlier note left on the channel does not leak into the new note. Nothing is written at the end of the note: a note that is made longer holds its last pitch.
+- A neutral pitch bend is written one tick before the note starts, if none is there (unless your curve starts bent at the note start: then that value is written there), so that what an earlier note left on the channel does not leak into the new note. Nothing is written at the end of the note: a note that is made longer holds its last pitch.
 - The bends are written as straight-line events, so the pitch lane shows lines and not steps.
 - **The pitch holds after the note ends.** The last bend of a note stays in force after note-off, so the release of the sound does not flip back to neutral. If an older version, or another tool, left a neutral bend exactly at note-off, it is removed when you edit the note, unless another note on the channel starts right after it (that is the reset of that note). The next note on the channel gets a neutral reset one tick before it starts, if it has no bend of its own there, so it does not start with the pitch that the earlier note left behind. The last event of a curve holds its value (it is not a line towards the next event), so the pitch does not glide.
 - **The release tail.** After a note the last pitch holds for the release time (2 seconds unless you changed it) and then goes back to neutral, so the next note on the channel starts clean. Both are written in the pitch bend lane. By default MPEcreator does not draw that long flat line and the drop on the piano roll, because it clutters the roll (see Show the release line).
@@ -490,37 +490,37 @@ An MPE instrument gives each note its own pitch bend, so each sounding note need
 
 The neutral bend just before a note starts (its reset) stays behind when you move the note with REAPER's own tools. While the script runs and the MIDI editor is open, it follows: when a note on a channel the script has written to is moved, its reset is moved with it, and the reset of a deleted note is removed. This happens a moment after you let go of the mouse, and not during playback. It is one undo step of its own. The script remembers the channels, the resets and the note starts inside the take (in its own data, not in the MIDI). The pitch curve of the note itself is not moved: move it with the note by selecting its pitch bend events as well, or draw it again. Copied notes do not get a reset.
 
-## The faint preview
+## The preview of all curves
 
-Every note in the take with a bend that is not neutral shows a thin grey curve (or a curve in the colour of its channel, see Colours of the channels). Muted notes are dimmer. It follows scrolling and zooming and reads the take again only when the MIDI changes. A held value is drawn as REAPER draws it: flat, then a step. The yellow line of every selected note (up to 40 notes) shows on top of the grey ones. In Connect notes the grey curves are shown only for the notes that have no red line.
+Every note in the take with a bend that is not neutral shows its curve, all the time, so you see every curve in the take at once. With a note color map set in REAPER each curve has the colour of its channel (see Colours of the channels); without one, or with that setting off, the curves of the other notes are grey and the curve of the selected note is yellow. The curves of the notes that are not selected are a little paler, those of muted notes much paler. The preview follows scrolling and zooming and reads the take again only when the MIDI changes. A held value is drawn as REAPER draws it: flat, then a step. The curve of every selected note (up to 40 notes) is drawn on top of the others. With channel colours it looks almost the same as the others: the cyan frame on the note shows which one is selected. In Connect notes the curves are shown only for the notes that have no red line.
 
 ### Colours of the channels
 
-When the MIDI editor has a note color map (Preferences > MIDI editor > default color map, a .png such as the ones in REAPER's Colormaps folder), every written curve is drawn in the colour of its note's channel instead of yellow, and the faint curves of the other notes too. So a curve shows which channel, and which sound in ReaSamp, it belongs to. The colour has the hue of the note but is made as bright as it goes, because a thin line in a dark note colour (brown, dark blue) would disappear on the dark roll. Green keeps its meaning: a line that waits for Apply, or is part of an edit session, is green whatever its channel. MPEcreator reads the color map again every two seconds, so a new choice in Preferences shows by itself. Without a color map, or with the checkbox off (Settings: Curves in the colours of the channels), the curves are yellow and grey as before. With some color maps a channel colour comes close to the green of editing; the blinking Apply button and the dashed box still tell the two apart.
+When the MIDI editor has a note color map (Preferences > MIDI editor > default color map, a .png such as the ones in REAPER's Colormaps folder), every written curve is drawn in the colour of its note's channel instead of yellow, and the curves of the other notes too. So a curve shows which channel, and which sound in ReaSamp, it belongs to. The colour has the hue of the note but is made as bright as it goes, because a thin line in a dark note colour (brown, dark blue) would disappear on the dark roll. Green keeps its meaning: a line that waits for Apply, or is part of an edit session, is green whatever its channel. MPEcreator reads the color map again every two seconds, so a new choice in Preferences shows by itself. Without a color map, or with the checkbox off (Settings: Curves in the colours of the channels), the curves are yellow and grey as before. With some color maps a channel colour comes close to the green of editing; the blinking Apply button and the dashed box still tell the two apart.
 
 ## The keys
 
 ### The same keys in every mode
 
-Two keys have the same meaning in Freehand and Points. Connect notes has its own gestures, described above. **Ctrl** makes the box: drag across a stretch of the note and the box takes that size; the tools then work only inside it. **Alt** decides which way: without it, you add or set something; with it, the opposite (smoother, weaker, a handle removed). **Shift+Win** is always the base.
+Two keys have the same meaning in Freehand and Points. Connect notes has its own gestures, described above. **Ctrl** makes the box in Freehand: drag across a stretch of the note and the box takes that size; the tools then work only inside it. In Points, Ctrl replaces only the stretch you draw. **Alt** decides which way: without it, you add or set something; with it, the opposite (smoother, weaker, a handle removed). **Shift+Win** is always the base. With Ctrl+Alt as the base, Win plays Ctrl and Shift plays Alt.
 
 | | Shift+Win | Shift+Ctrl+Win | Shift+Alt+Win | Shift+Ctrl+Alt+Win |
 |---|---|---|---|---|
 | | the tool's action | make the box | the opposite | the opposite, in the box |
-| Freehand | draw the curve | drag starting outside the white box: make the box; drag inside it: make a selection; the next stroke replaces only what is inside | draw: the line is smoothed (by the slider) | draw: smoothed, only inside the box |
+| Freehand | draw the curve | in edit mode: a drag starting outside the white box makes the box; inside it, a selection; the next stroke replaces only what is inside | draw: the line is smoothed (by the slider) | the same as with Ctrl (Alt is ignored) |
 | Points | click: handles; drag a handle or a segment; drag away to draw; double-click adds a handle | draw: only that stretch is replaced | click on a handle: delete it | the same as with Ctrl |
 
 And at special places:
 
 | Gesture | Where | What it does |
 |---|---|---|
-| Shift+Win+Alt | on the red end point | start a connection to a note |
-| Shift+Win+Alt | on a note, while a connection waits | make the connection |
-| Shift+Win+Alt | on the destination note of a connection, with the source note selected | detach it |
-| Shift+Ctrl+Win | drag inside the white box (edit mode) | make a selection |
+| Shift+Win+Alt | on the red end point (Freehand, edit mode) | start a connection to a note |
+| Shift+Win+Alt | on a note, while a connection waits (Freehand) | make the connection |
+| Shift+Win+Alt | on the destination note of a connection, with the source note selected (Freehand) | detach it |
+| Shift+Ctrl+Win | drag inside the white box (Freehand, edit mode) | make a selection |
 | Shift+Ctrl+Win | drag at an edge of a selection | move that edge |
-| Shift+Ctrl+Win | drag on an edge handle of the box | move only the box |
-| Shift+Ctrl+Win | click | end the selection, or give the default box back |
+| Shift+Ctrl+Win | drag on an edge handle of the box (also outside edit mode) | move only the box |
+| Shift+Ctrl+Win | click (Freehand) | end the selection, or give the default box back |
 
 ### The modifier keys
 
@@ -528,14 +528,14 @@ MPEcreator listens for a mouse button together with modifier keys. Choose one in
 
 | Choice | Keys | Notes |
 |---|---|---|
-| Shift+Win | Shift, Win and the left button | The default. The Win key is free in REAPER by default. Needs your window manager to leave Win+drag alone. Alt-smoothing, Alt-click on a handle and Ctrl for drawing only where you draw all work. |
+| Shift+Win | Shift, Win and the left button | The default. The Win key is free in REAPER by default. Needs your window manager to leave Win+drag alone. Alt-smoothing, Alt-click on a handle and Ctrl (the box, or in Points drawing only a stretch) all work. |
 | Win key | Win and the left button | The same, with Shift left out. |
 | F-key | One F-key (F5 by default) and the left button | For Windows and Mac users, where the Win key is not free. See below. |
-| Ctrl+Alt | Ctrl, Alt and the left button | Needs Preferences, Editing Behavior, Mouse Modifiers, the contexts of the MIDI editor (piano roll and note), set to "No action" for this combination. No Alt-smoothing, no Alt-click and no Ctrl for drawing only where you draw. |
+| Ctrl+Alt | Ctrl, Alt and the left button | Needs Preferences, Editing Behavior, Mouse Modifiers, the three contexts of the MIDI editor (piano roll, note, note edge), set to "No action" for these combinations. Win takes the place of Ctrl (the box) and Shift the place of Alt (the opposite). |
 
 ### The F-key choice (for Windows and Mac users)
 
-The Shift+Win gesture needs a free Win key, which Linux has and Windows and macOS do not (Windows keeps it for the system, the Mac has no Win key, and REAPER reads Cmd as Ctrl). So there is a fourth choice, **F-key**: hold one function key and press the left mouse button. Because only one key is the base, Ctrl (make the box), Alt (the opposite) and Shift stay free. The slider chooses the key, F1 to F19; the default is F5. The choice is remembered.
+The Shift+Win gesture needs a free Win key, which Linux has and Windows and macOS do not (Windows keeps it for the system, the Mac has no Win key, and REAPER reads Cmd as Ctrl). So there is a fourth choice, **F-key**: hold one function key and press the left mouse button. Because only one key is the base, Ctrl (make the box) and Alt (the opposite) work as with Shift+Win. Do not hold Shift or Win: with them the F-key gesture does nothing. The slider chooses the key, F1 to F19; the default is F5. The choice is remembered.
 
 Pick an F-key that REAPER and the system do not use: look in the MIDI editor section of the Actions list for the key, and keep F1 (help) and the keys your desktop uses. On a Mac the top row of the keyboard is usually brightness and volume until you hold fn, or until you switch on "Use F1, F2, etc. keys as standard function keys" in the keyboard settings; some F-keys also have system shortcuts (Mission Control and so on). External keyboards and the keys F13 to F19 (on extended keyboards) are free. Known problem: REAPER itself uses the F-keys (an F-key loads a screenset, Shift + an F-key saves one), so Shift + the F-key + click opens REAPER's "Save screenset" dialog; unbind the screenset shortcuts in the Actions list (Main section) for your F-key, or choose another key. This is being looked into. REAPER does not know an F-key as a mouse modifier, so it still handles the click as a plain click (see Setting REAPER's Mouse Modifiers); the F-key choice is therefore experimental. It is made for Windows and Mac users and has not been tried outside Linux; on Linux it also works, and it saves changing the window manager's modifier.
 
@@ -559,7 +559,7 @@ On KDE the window manager moves a window when you hold a modifier and drag. If t
 |---|---|
 | Shift+Win (the default) | Shift+Win, Shift+Ctrl+Win, Shift+Alt+Win, Shift+Ctrl+Alt+Win |
 | Win key | Win, Ctrl+Win, Alt+Win, Ctrl+Alt+Win |
-| Ctrl+Alt | Ctrl+Alt (nothing else; no Alt-smoothing, no Ctrl for the box) |
+| Ctrl+Alt | Ctrl+Alt, Shift+Ctrl+Alt, Ctrl+Alt+Win, Shift+Ctrl+Alt+Win |
 
 That is up to four combinations, times left drag and left click, times three contexts. It takes a few minutes. If your REAPER does not list a combination, it has no action there and nothing needs to be done for it.
 
@@ -577,13 +577,13 @@ That is up to four combinations, times left drag and left click, times three con
 
 The Settings page holds what you set once. The **<** button in its top left corner goes back to the main page.
 
-### General
+### Keys, range and channels
 
-- **Keys for the mouse gestures.** Ctrl+Alt, Win key, Shift+Win or F-key. Shift+Win is the default. See The keys. With F-key, a slider **F-key (F1 ... F19)** appears.
-- **Pitch bend range (semitones).** From 1 to 96, default 48. It must be the range of your instrument. It is remembered between runs.
+- **Keys for the mouse gestures.** Ctrl+Alt, Win key, Shift+Win or F-key. Shift+Win is the default. See The keys. With F-key, a slider for the F-key (F1 to F19) appears.
+- **Pitchbend range (semitones).** From 1 to 96, default 48. It must be the range of your instrument. It is remembered between runs.
 - **Tick in front for first note in Item.** Off by default, remembered. A bend can only have its value before a note starts if there is a tick before the note. Every note has one, except a note at the very first tick of its MIDI item. With Tick in front on, MPEcreator makes the item one tick longer on the left (about half a millisecond) when you select such a note, and moves everything inside the item one tick later, so all notes stay where they were in the project. The first note then gets its run-up like the others. It is done once per item, Undo takes it back, and a locked item or a looped one is left alone.
   - **The price.** The item no longer starts exactly on its grid line, it starts one tick earlier. If you copy and paste such an item, the pasted item starts at the paste position, and all the notes in it are one tick later than in the original. For most work this makes no difference. If you glue items, align them to the grid, or paste items between exact positions, leave Tick in front off. Without it the bend of a first note at the item start begins on the same tick as the note itself.
-- **Never move notes to another channel.** Keeps every note on its own channel, whatever the take looks like, in every mode. In Connect notes a glide that would need a note to move is then not written. A take that already looks like MPE does this by itself. See Channels and resets.
+- **Never move notes to another channel.** Keeps every note on its own channel, whatever the take looks like, in every mode. In Connect notes a glide that would need a note to move is then not written. It is remembered. A take that already looks like MPE keeps its notes on their channels when you select them (except a note on channel 1), but Connect notes may still move notes there unless this is ticked. See Channels and resets.
 - **MPE member channels only (2-16).** See Channels and resets.
 - **Lift: lane preset number.** Which saved lane preset the Lift button loads (see The lane buttons).
 - **Position of the overlay on the piano roll: Offset X, Offset Y.** Move the layer so that the cyan frame sits on the note. Offset Y is 62 by default, which fits the author's system. Offset X is 0.
@@ -595,12 +595,12 @@ The Settings page holds what you set once. The **<** button in its top left corn
 - **Snap distance (px).** See Snapping to the corners of the notes.
 - **Only inside the time selection.** For Freehand and Points: a stroke or an edit is cut at the edges of the time selection. See The time selection.
 - **Show the release line.** After a note the last pitch holds for the release time and then goes back to neutral. Both are written in the pitch bend lane either way. By default MPEcreator does not draw that long flat line and the drop on the piano roll. Tick this to draw it. It is remembered. It changes only what you see, not what is written.
-- **Curves in the colours of the channels.** On by default: written curves and the faint curves of the other notes take the colour of their channel, from REAPER's default note color map (see Colours of the channels). Off: yellow and grey. It is remembered.
 - **Back to neutral after the release.** When ticked (the default), the pitch jumps back to neutral after the sound has been released, so the next note on the channel starts clean. The last value holds for the **Release time (s)** slider (0.2 to 8 seconds, default 2; it shows only while the box is ticked): counted from the note end for a curve that ends inside the note, and from the end of your line for a tail you drew past the note end (so a note that is still sounding its release does not flip to 0 when the next note starts). Then the pitch returns to neutral. If you untick the box, the jump comes one tick after a drawn tail. If a curve ends neutral, or an older tail already follows the note, nothing is added. The jump is never placed past the next note's own reset. Connect notes does not use it.
+- **Curves in the colours of the channels.** On by default: the curves of the selected and of the other notes take the colour of their channel, from REAPER's default note color map (see Colours of the channels). Off: yellow and grey. It is remembered.
 
-What is no longer a setting: Snap is always on; strokes always wait for Apply; the shortest distance between two written points of a Freehand stroke is fixed at 10 ticks; the grey curves of all notes and the yellow line of the selected notes are always shown; the box of the selected note is always shown. The diagnostic lines (mouse state, time base, write times) are hidden: set the ExtState `diag` of section `MPEcreator` to 1 if you need them.
+What is no longer a setting: Snap is always on; strokes always wait for Apply; the shortest distance between two written points of a Freehand stroke is fixed at 10 ticks; the curves of all notes are always shown; the box of the selected note is always shown. The diagnostic lines (mouse state, time base, write times) are hidden: set the ExtState `diag` of section `MPEcreator` to 1 if you need them.
 
-**What is remembered.** The pitch bend range, the order of the notes in Connect notes, the Lift preset number, the key choice and the F-key, Tick in front, Show the release line, Curves in the colours of the channels and the Connect notes settings (seeds, Reach, Unconnected, shapes) are remembered when you close the window. The other settings are not.
+**What is remembered.** The pitch bend range, the order of the notes in Connect notes, the Lift preset number, the key choice and the F-key, Tick in front, Never move notes to another channel, Show the release line, Curves in the colours of the channels and the Connect notes settings (seeds, Reach, Unconnected, shapes) are remembered when you close the window. The other settings are not.
 
 ## MPEcreator and ReaSnap
 
@@ -614,9 +614,9 @@ MPEcreator works together with ReaSnap, but does not need it: without ReaSnap no
 
 ## Undo
 
-Every edit is a REAPER undo step: Ctrl+Z takes it back and Ctrl+Shift+Z brings it back. The faint curves and the handles follow.
+Every edit is a REAPER undo step: Ctrl+Z takes it back and Ctrl+Shift+Z brings it back. The curves and the handles follow.
 
-The **Undo** button on the roll does the same as Ctrl+Z, except in two cases. During an edit session (Freehand and Points) it goes back one step of the session (see The edit session and its steps). In Connect notes, once you have pressed Connect!, it goes back one step of the history of Connect notes (see The history of Connect notes). Both histories are on the History page, with Redo. **Cancel** takes a whole session or history back at once. After Apply, the Undo button is REAPER's own Undo again.
+The **Undo** button on the roll does the same as Ctrl+Z, except in three cases. During an edit session (Freehand and Points) it goes back one step of the session (see The edit session and its steps). In Connect notes, once a glide waits (after Connect!, a shape, the end spot or the arrow), it goes back one step of the history of Connect notes (see The history of Connect notes). When something else waits for Apply outside a session (a paste, thinned points), Undo cancels it. Both histories are on the History page, with Redo. **Cancel** takes a whole session or history back at once. After Apply, the Undo button is REAPER's own Undo again.
 
 ## Things to know
 
@@ -630,7 +630,7 @@ The **Undo** button on the roll does the same as Ctrl+Z, except in two cases. Du
 - The yellow line shows the whole curve of the note as it is stored: the lead-in before the note, the note itself and the release tail. When you correct a part with a time selection, a selection or Shift+Ctrl+Win, the lead-in and the tail stay as they are.
 - A curve before the note start or after its end belongs to that note: it is replaced when you draw the note again. MPEcreator stops it at the previous and the next note on the same channel.
 - The note you press on is selected, and stays selected afterwards, so you see which note you work on. A selected note is also the one MPEcreator uses when the mouse is not over a note.
-- Looking at a note changes nothing. A note is only rewritten when you press on it with the gesture.
+- Looking at a note changes nothing, but selecting one may: a note on channel 1, or one that overlaps another on its channel, is moved to a free channel (see Channels and resets), and with Tick in front the item may grow by one tick. The curve is only rewritten when you press on the note with the gesture.
 - The red line at the bottom of the window is the status line.
 - Vibrato: see What MPEcreator does.
 
@@ -643,8 +643,8 @@ The **Undo** button on the roll does the same as Ctrl+Z, except in two cases. Du
 | My line jumps to unexpected places | Snapping pulls points to the corners of notes. Lower the Snap distance in Settings. |
 | The cyan frame is off the note | Move Offset X and Offset Y in Settings until it fits. |
 | The wrong note is changed | A selected note is used when the mouse is not over a note. Click on the note you want. |
-| A note jumps to another channel | It overlapped another note, or it was on channel 1. See Channels and resets. |
-| "refused: no free member channel" | The take has no member channel without notes or events. Remove some, or untick the member channels setting. |
+| A note jumps to another channel | It overlapped another note, it was on channel 1, or it was in the way of a glide in Connect notes. To prevent it, tick Never move notes to another channel in Settings. See Channels and resets. |
+| "refused: no free member channel" | The take has no member channel without notes or events. Remove some, untick the member channels setting, or tick Never move notes to another channel. |
 | The curve is too big or too small in the sound | The Pitch bend range in Settings must match the instrument. |
 | The edit changes the whole note | Tick "Only inside the time selection" in Settings and set a selection, or make a box or a selection with Shift+Ctrl+Win. |
 | The time selection edit is refused | The selection does not touch the note. |

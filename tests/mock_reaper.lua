@@ -128,6 +128,7 @@ R.ImGui_RadioButton = function(_, label, on)
     if label == "Reset to Flat" and want_tool == 2 and not on then return true end
     if label == "Points" and want_tool == 4 and not on then return true end
     if label == "Connect notes" and want_tool == 6 and not on then return true end
+    if label == "##mod1" and want_mod == 1 and not on then return true end
     if label == "##mod3" and want_mod == 3 and not on then return true end
     if label == "##mod4" and want_mod == 4 and not on then return true end
     return false
@@ -333,6 +334,23 @@ local nbefore = #ccs_on(1)
 local hy = py(60) - (value_near(480) - 8192) / 8192 * 48 * ROWH
 mouse(px(480), hy, SHIFTWIN | 16); step(); mouse(px(480), hy, 0); step()
 check(#ccs_on(1) ~= nbefore, "alt-click on a handle rewrote the curve")
+-- (121b) with the Ctrl+Alt base, Shift is the Alt: Ctrl+Alt+Shift click on a handle deletes it
+do
+    for i = 0, 10 do mouse(px(40 + i * 80), py(60) - 40 * math.sin(i / 2), SHIFTWIN); step() end
+    mouse(px(840), py(60), 0); step()
+    local yv = py(60) - (value_near(480) - 8192) / 8192 * 48 * ROWH
+    mouse(px(480), yv, SHIFTWIN); step(); mouse(px(480), yv, 0); step(); mouse(px(480), yv, SHIFTWIN); step(); mouse(px(480), yv, 0); step()          -- double-click: a handle
+    want_mod = 1; step(2)
+    local ctl0 = MPECREATOR_TEST.active().ctl
+    local n0 = #ctl0
+    yv = py(60) - (ctl0[2].value - 8192) / 8192 * 48 * ROWH
+    mouse(px(480), yv, 1 | 4 | 16); step(); mouse(px(480), yv, 0); step()
+    check(#MPECREATOR_TEST.active().ctl == n0, "(121b) Ctrl+Alt base: a plain click on a handle does not delete it (" .. n0 .. " -> " .. #MPECREATOR_TEST.active().ctl .. ")")
+    step(40)
+    mouse(px(480), yv, 1 | 4 | 16 | 8); step(); mouse(px(480), yv, 0); step()
+    check(n0 >= 3 and #MPECREATOR_TEST.active().ctl == n0 - 1, "(121b) Ctrl+Alt base: Shift-click on a handle deletes it (" .. n0 .. " -> " .. #MPECREATOR_TEST.active().ctl .. ")")
+    want_mod = 3; step(2)
+end
 
 -- draw a new curve away from the handles (tool Smooth): few handles, smooth, committed
 for i = 0, 10 do mouse(px(40 + i * 80), py(60) - 40 * math.sin(i / 2), (i == 0) and SHIFTWIN or SHIFTWIN); step() end
@@ -2759,7 +2777,12 @@ do
     MPECREATOR_TEST.preset("ease_in"); step(8)
     check(S_.gsess and #S_.gsess.hist == 4 and S_.gsess.pos == 4 and S_.gsess.hist[4].name == "shape ease_in", "(120) a new step drops the steps ahead (" .. tostring(S_.gsess and S_.gsess.hist[4].name) .. ")")
     cmd("hist_2")
+    MOCK_ITEMEXT["P_EXT:MPEcreator_ItemSettings"] = nil
+    local reach_was = S_.ac_reach; S_.ac_reach = 7          -- (a slider changed after the Connect!)
+    local want = "b64:" .. MPECREATOR_TEST.rs.b64enc(MPECREATOR_TEST.rs.encode(11, 22, 33, 3, 0, S_.ac_shapes))
     cmd("apply_box")
+    check(MOCK_ITEMEXT["P_EXT:MPEcreator_ItemSettings"] == want, "(120) the item gets the seeds and settings of the step that was applied, not of the last Connect! (17 Dec 2026)")
+    S_.ac_reach = reach_was
     check(snap() == sA and MPECREATOR_TEST.glide() == nil and S_.gsess == nil, "(120) Apply keeps the step you are on and ends the history")
     W.ccs = {}; for _, n in ipairs(W.notes) do n.sel = true end; step(4)
     MPECREATOR_TEST.autoconnect(11, 22, 33, 3, 0); step(8)
@@ -3815,6 +3838,35 @@ check((S121.status or ""):find("Never move", 1, true) ~= nil, "(121) the status 
 S121.keep_channels = false
 reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
 want_tool = 1; step(8)
+end
+do
+-- (122) the same as (86), but in edit mode as in real use (17 Dec 2026): Edit, Ctrl drag of the left edge behind the note, Apply: the bend over the note goes
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(true)
+local S122 = MPECREATOR_TEST.S()
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 60, sel = true } }
+W.ccs = {}
+local function cc(ppq, v) W.ccs[#W.ccs + 1] = { ppq = ppq, msg = 0xE0, ch = 1, m2 = v & 127, m3 = v >> 7 } end
+cc(479, 9000); cc(700, 10500); cc(1000, 9500); cc(1440, 9500); cc(1550, 11000); cc(1680, 7000)
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+S122.test_handles = false
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+check(S122.in_edit, "(122) Edit: edit mode")
+local b = MPECREATOR_TEST.box()
+local function v(t) local x; for _, c in ipairs(ccs_on(1)) do if c.ppq <= t then x = c.m2 | (c.m3 << 7) end end return x end
+local CTRLW = SHIFTWIN | 4
+mouse(px(b.lo) - 14, py(60), CTRLW); step()
+mouse(px(1000), py(60), CTRLW); step()
+mouse(px(1500), py(60), CTRLW); step()
+mouse(px(1500), py(60), 0); step(8)
+check(v(700) and math.abs(v(700) - 10500) < 60, "(122) nothing is erased while the box is only moved (" .. tostring(v(700)) .. ")")
+check(S122.in_edit, "(122) still in edit mode after the Ctrl drag")
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+check(math.abs((v(700) or 8192) - 8192) <= 8, "(122) Apply in edit mode erases the bend over the note (" .. tostring(v(700)) .. ", " .. tostring(S122.status) .. ")")
+check(v(1600) and math.abs(v(1600) - 11000) < 60, "(122) the curve inside the box stays (" .. tostring(v(1600)) .. ")")
+check(not S122.in_edit, "(122) Apply ended edit mode")
+S122.test_handles = true
+MPECREATOR_TEST.reset_boxes()
 end
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

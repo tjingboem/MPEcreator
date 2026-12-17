@@ -33,7 +33,7 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 
 ### 5. Manual
 
-(none known)
+- 17 Dec (fact check) - Points - the manual says a double-click on the box line does not work because REAPER inserts a note, but Points adds a handle with a Shift+Win double-click on the curve. To test in REAPER: does that double-click insert a note too? Then the Points text (and the shortcut card row "Add a handle") must say so, or the double-click must go.
 
 ## New
 

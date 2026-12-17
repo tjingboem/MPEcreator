@@ -122,12 +122,15 @@ do
         return { a = a, b = b, c = c, reach = reach, skip = skip, shapes = shapes }
     end
     -- piece 3: at the Apply of an AutoConnect the settings go on the item (the seeds that were really used)
-    function R.write_item(take)
-        if not (S.ac_used and take) then return end
+    function R.write_item(take, G)          -- G: the glide being applied; its cfg = the settings of the Connect! that made it (17 Dec 2026: also after
+        -- going back in the History to an earlier Connect!, and when the sliders were changed after it)
+        local c = G and G.cfg
+        if not c and S.ac_used then c = { S.ac_used[1], S.ac_used[2], S.ac_used[3], S.ac_reach, S.ac_skip, S.ac_shapes } end
+        if not (c and take) then return end
         local item = reaper.GetMediaItemTake_Item(take)
         if not item then return end
         reaper.GetSetMediaItemInfo_String(item, "P_EXT:MPEcreator_ItemSettings",
-            "b64:" .. R.b64enc(R.encode(S.ac_used[1], S.ac_used[2], S.ac_used[3], S.ac_reach, S.ac_skip, S.ac_shapes)), true)
+            "b64:" .. R.b64enc(R.encode(c[1], c[2], c[3], c[4], c[5], c[6])), true)
     end
     -- piece 4: settings that ReaSnap hands over when it reopens MPEcreator for a snapshot
     local pending = reaper.GetExtState("ReaSculpt_Registry", "pending_MPEcreator_settings")
@@ -163,6 +166,7 @@ S.runup = reaper.GetExtState("MPEcreator", "runup") == "1"
 -- `mididefcolormap`, a .png): its last 16 columns are the 16 channels, row 0 is the plain colour of an unselected note. No colour map
 -- set, or a file that cannot be read: the old yellow. Checked again every 2 s, so a change in Preferences is followed.
 S.chan_col = reaper.GetExtState("MPEcreator", "chan_color") ~= "0"          -- default on (remembered)
+S.keep_channels = reaper.GetExtState("MPEcreator", "keep_ch") == "1"          -- Never move notes to another channel: default off (remembered, 17 Dec 2026)
 S.cmap = { path = nil, cols = nil, checked = -1 }
 function S.chan_colors()
     local now = reaper.time_precise()
@@ -1985,7 +1989,7 @@ local function connect_notes(take, st, cb, dest)
     S.sess_flush(take)          -- what waits becomes a step of the edit; this one is the next
     refresh_cache(take)
     local tx = math.floor(math.min(dest.s, chan_limit(n)))
-    if tx <= cb.lo + 8 then S.status = "connect: that note starts before the curve ends"; return end
+    if tx <= cb.lo + 8 then S.status = "connect: that note starts before the start of the box"; return end
     local vB = C.value_at(cache.ev[dest.ch] or {}, dest.s)
     local absB = dest.pitch + (vB - 8192) / 8192 * S.range
     local val = 8192 + (absB - n.pitch) / S.range * 8192
@@ -2356,6 +2360,16 @@ S.sess_apply = function(take)
     end
     S.sess_flush(take)
     refresh_cache(take)
+    local erased = 0
+    for key, c in pairs(boxes) do          -- a box moved with Ctrl on an edge handle (only the box): what lies outside it goes (his rule, 14 Dec 2026)
+        if c.moved and c.lo and not c.locked and not (isel and isel.key == key) then
+            local n = find_note(take, c.moved)
+            if n and erase_outside(take, n, c) then erased = erased + 1 end
+            c.moved = nil
+            if n then sess_touch(n) end
+        end
+    end
+    if erased > 0 then refresh_cache(take) end
     for _, nt in ipairs(s.touched) do
         local n = find_note(take, nt)
         if n then fix_box(take, n) end
@@ -2364,7 +2378,7 @@ S.sess_apply = function(take)
     S.sess = nil
     S.isel_apply(take)
     written = nil
-    S.status = steps > 0 and string.format("applied: %d step(s), the lines are final, the boxes fit them", steps) or "applied"
+    S.status = (steps > 0 and string.format("applied: %d step(s), the lines are final, the boxes fit them", steps) or "applied") .. (erased > 0 and "; the curve outside the moved box is erased (Undo brings it back)" or "")
 end
 end
 -- Capture (History page): what the selected note's curve was at every step of the edit session, written to a text file in captures/, so a
@@ -2797,7 +2811,7 @@ do
         S.status = "cancelled: the take is as it was before the first Connect!"
     end
     S.gsess_apply = function(take)
-        if glide and glide.ac and glide.written then S.rs.write_item(take) end
+        if glide and glide.ac and glide.written then S.rs.write_item(take, glide) end
         local steps = S.gsess and (S.gsess.pos - 1) or 0
         glide, written, S.gsess = nil, nil, nil
         S.status = string.format("applied: the connections of step %d are final", steps + 1)
@@ -3547,9 +3561,15 @@ local function frame()
     if S.mod ~= 1 then mask = mask & ~4 end                 -- with Win / Shift+Win, Ctrl may be added: it ignores the time selection
     if S.mod == 4 then mask = 1 | 8 | 32 end                -- F-key: Shift and Win must not be held (Shift + F-key + click is the box toggle)
     if S.mod ~= 1 then mask = mask & ~16 end  -- Points: Alt-click deletes a handle; Freehand: Alt held while drawing = smooth that stretch
-    local live_bypass = S.mod ~= 1 and (state & 4) ~= 0
-    if stroke and stroke.bypass ~= nil then S.bypass = stroke.bypass else S.bypass = live_bypass end
     local gesture = (state & mask) == want and (S.mod ~= 4 or fdown)
+    if S.mod == 1 then          -- Ctrl+Alt base (17 Dec 2026 fix): Ctrl and Alt are the base, so Shift takes the role of Alt (the opposite) and Win
+        -- the role of Ctrl (the box). Before, Shift or Win switched the gesture off, the Ctrl and Alt gestures were missing and in Points every
+        -- press on a handle deleted it (the Alt bit is always on with this base).
+        gesture = (state & (1 | 4 | 16)) == (1 | 4 | 16)
+        state = (state & 1) | ((state & 8) ~= 0 and 16 or 0) | ((state & 32) ~= 0 and 4 or 0)
+    end
+    local live_bypass = (state & 4) ~= 0
+    if stroke and stroke.bypass ~= nil then S.bypass = stroke.bypass else S.bypass = live_bypass end
     if gesture and inside and S.enabled and reaper.JS_Mouse_SetCursor and reaper.JS_Mouse_LoadCursor then          -- a crosshair while the gesture is held over the roll
         if cross_cursor == nil then
             local okc, cur = pcall(reaper.JS_Mouse_LoadCursor, 32515)          -- IDC_CROSS
@@ -3654,7 +3674,7 @@ local function frame()
     end
     if paste and ((paste.hash ~= cache.hash and not stroke) or S.tool == 6) then paste = nil end          -- the MIDI changed (or Connect notes opened): the paste stays as it is
     if S.tool_prev == 6 and S.tool ~= 6 then S.gsess = nil end
-    if S.tool_prev == 6 and S.tool ~= 6 and glide then if glide.ac and glide.written then S.rs.write_item(st.take) end; glide = nil; S.status = "the glide was applied (you left Connect notes)" end          -- a waiting glide stays in the take
+    if S.tool_prev == 6 and S.tool ~= 6 and glide then if glide.ac and glide.written then S.rs.write_item(st.take, glide) end; glide = nil; S.status = "the glide was applied (you left Connect notes)" end          -- a waiting glide stays in the take
     if S.tool_prev == 1 and S.tool ~= 1 and pstroke and not stroke then apply_stroke(st.take) end          -- a waiting Freehand stroke or import: applied
     S.tool_prev = S.tool
     if S.tool == 4 and not stroke then reduce_step(st.take) end
@@ -3745,7 +3765,10 @@ local function frame()
                     S.ac_used = { used.a, used.b, used.c }
                     if #items == 0 then restore_snapshot(st.take, snap0); S.status = string.format("Connect!: no connection came out (seeds %d / %d / %d): try other seeds or skip fewer notes", used.a, used.b, used.c)
                     else
-                        glide = { items = items, key = glide_sig(gnotes), hash = cache.hash, targets = targets, ac = true, snap = snap0 }
+                        local shc = {}
+                        for k_, v_ in pairs(S.ac_shapes) do shc[k_] = v_ end
+                        glide = { items = items, key = glide_sig(gnotes), hash = cache.hash, targets = targets, ac = true, snap = snap0,
+                                  cfg = { used.a, used.b, used.c, S.ac_reach, S.ac_skip, shc } }
                         local okg = glide_trial(st.take)
                         refresh_cache(st.take)
                         if not okg then restore_snapshot(st.take, snap0); refresh_cache(st.take) end
@@ -3892,7 +3915,7 @@ local function frame()
         elseif cmd == "apply_box" then
             if paste and not stroke then for _, k in ipairs(paste.keys) do if boxes[k] then boxes[k].locked = true end end; paste = nil; S.status = "paste applied"
             elseif glide and glide.written and not stroke then
-                if glide.ac then S.rs.write_item(st.take) end
+                if glide.ac then S.rs.write_item(st.take, glide) end
                 glide = nil; S.status = "glide applied"
             elseif pstroke and not stroke then apply_stroke(st.take)
             elseif pend and not stroke then apply_pend(st.take)
@@ -4195,6 +4218,7 @@ local function frame()
                 local want = math.max(8192 / C.RANGE, ((e.y == "t" and (cm - ryy) or (ryy - cm)) / (rh * C.RANGE)) * 8192)
                 if e.y == "t" then nb.At = want else nb.Ab = want end
             end
+            nb.moved = b.note          -- (17 Dec 2026) Apply erases what lies outside a box moved this way, also from edit mode (sess_apply)
             boxes[key] = nb
             S.status = string.format("box: %d to %d ticks (the curve stays)", nb.lo, nb.hi)
         elseif stroke.tool == 5 then
@@ -4667,6 +4691,7 @@ local function gui()
             label("hdr_general", nil, SET); label("hdr_keys", nil, SET)
             for i = 1, 4 do
                 put("rad_mod" .. i, function() if reaper.ImGui_RadioButton(ctx, "##mod" .. i, S.mod == i) then S.mod = i end
+                    if i == 1 then tip("Ctrl and Alt are the base here, so Shift takes the role of Alt (the opposite) and Win the role of Ctrl (the box).") end
                     if i == 4 then tip("Meant for Windows and Mac users (there the Win key is not free). Pick an F-key that REAPER and the system do not use;\non a Mac, hold fn too unless the F-keys are set as standard function keys. Untested outside Linux.") end end, SET)
                 if label("lbl_mod" .. i, nil, SET) then S.mod = i end
             end
@@ -4679,7 +4704,8 @@ local function gui()
             if rg ~= saved_range then saved_range = rg; reaper.SetExtState("MPEcreator", "range", tostring(rg), true) end
             local ru = chk("chk_tick", "lbl_tick", "##tick", S.runup, "A first note at the very start of its item gets one tick of room before it for its bend:\nthe item is made one tick longer on the left and everything inside moves one tick later.")
             if ru ~= S.runup then S.runup = ru; reaper.SetExtState("MPEcreator", "runup", ru and "1" or "0", true) end
-            S.keep_channels = chk("chk_keep_ch", "lbl_keep_ch", "##keepch", S.keep_channels, cache.mpe_like and "This take already looks like MPE: notes keep their channels." or nil)
+            local kc_ = chk("chk_keep_ch", "lbl_keep_ch", "##keepch", S.keep_channels, cache.mpe_like and "This take already looks like MPE: notes keep their channels." or nil)
+            if kc_ ~= S.keep_channels then S.keep_channels = kc_; reaper.SetExtState("MPEcreator", "keep_ch", kc_ and "1" or "0", true) end
             S.members_only = chk("chk_members", "lbl_members", "##members", S.members_only)
             local lp = sli("sld_lift", "lbl_lift", "##lift", S.lift_preset, 1, 10)
             if lp ~= S.lift_preset then S.lift_preset = lp; reaper.SetExtState("MPEcreator", "lift_preset", tostring(lp), true) end
