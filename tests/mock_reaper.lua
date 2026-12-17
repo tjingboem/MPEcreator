@@ -4024,5 +4024,48 @@ _, gd = MPECREATOR_TEST.glide()
 check(not SP.peek and gd ~= nil and #W.ccs == before, "(128) let go: the red line is back, nothing written")
 want_tool = 1; step(4)
 end
+do
+-- (129) a note moved to another channel by hand (REAPER's right-click > channel; 17 Dec 2026, his request): its bends come along, the earlier
+-- note's hold on the new channel stops before it, and REAPER's Undo (of the tidy-up or of the move) is left alone
+MPECREATOR_TEST.reset_boxes()
+local ST = MPECREATOR_TEST.S()
+local function bend(ppq, ch, v, sh) return { ppq = ppq, msg = 0xE0, ch = ch, m2 = v & 0x7F, m3 = v >> 7, shape = sh or 1 } end
+local function val(c) return c.m2 | (c.m3 << 7) end
+local function sig() local t = {} for _, c in ipairs(W.ccs) do t[#t + 1] = c.ppq .. "/" .. c.ch .. "/" .. val(c) end table.sort(t) return table.concat(t, ",") end
+local function world_ccs()
+    return { bend(0, 1, 8192), bend(200, 1, 9500), bend(480, 1, 9500, 0), bend(1500, 1, 8192, 0),
+             bend(959, 2, 8192), bend(1000, 2, 7000), bend(1400, 2, 7500), bend(1800, 2, 7500, 0) }
+end
+reaper.GetSetMediaItemTakeInfo_String(nil, "P_EXT:MPEcreator_resets", "m=1,2;r=;s=", true)
+-- note A on channel 2 (index 1) bends up and holds after its end; its jump back to 0 comes at 1500. Note B on channel 3 (index 2) has its own curve.
+W.ccs = world_ccs()
+W.notes = { { s = 0, e = 480, ch = 1, pitch = 60, sel = false }, { s = 960, e = 1900, ch = 2, pitch = 64, sel = false } }
+want_tool = 1; step(3)
+local orig = sig()
+W.notes[2].ch = 1; step(3)          -- the right-click: REAPER moves the note, not its bends
+local on1, on2, jump = {}, 0, false
+for _, c in ipairs(ccs_on(1)) do if c.ppq >= 959 then on1[#on1 + 1] = c end; if c.ppq == 1500 then jump = true end end
+for _, c in ipairs(ccs_on(2)) do if c.ppq >= 959 then on2 = on2 + 1 end end
+check(#on1 == 4 and on1[1].ppq == 959 and val(on1[1]) == 8192 and on2 == 0, "(129) B's reset and curve came along to channel 2 (" .. #on1 .. " there, " .. on2 .. " left on 3)")
+check(not jump, "(129) A's jump back to 0 inside B is gone")
+check((ST.status or ""):find("moved by hand from channel 3 to 2", 1, true) ~= nil, "(129) the status says so (" .. tostring(ST.status) .. ")")
+-- REAPER's Undo of the tidy-up: the note stays on channel 2, its bends back on 3: nothing is done again
+W.ccs = world_ccs()
+local undone = sig(); step(3)
+check(sig() == undone, "(129) an Undo of the tidy-up stays undone")
+-- REAPER's Undo of the move as well: the note back on channel 3 with its bends there: nothing to do
+W.notes[2].ch = 2; step(3)
+check(sig() == orig, "(129) an Undo of the move: nothing written")
+-- a note without a curve moved onto channel 2: A's hold stops one tick before it, its jump inside the note goes
+W.ccs = { bend(0, 1, 8192), bend(200, 1, 9500), bend(480, 1, 9500, 0), bend(1500, 1, 8192, 0) }
+W.notes = { { s = 0, e = 480, ch = 1, pitch = 60, sel = false }, { s = 960, e = 1900, ch = 5, pitch = 64, sel = false } }
+step(3)
+W.notes[2].ch = 1; step(3)
+local r, j = nil, false
+for _, c in ipairs(ccs_on(1)) do if c.ppq == 959 then r = val(c) end; if c.ppq == 1500 then j = true end end
+check(r == 8192 and not j, "(129) no curve: a neutral bend one tick before the note, the old jump inside it gone (" .. tostring(r) .. ", " .. tostring(j) .. ")")
+reaper.GetSetMediaItemTakeInfo_String(nil, "P_EXT:MPEcreator_resets", "", true)
+W.ccs = {}; W.notes = { { s = 0, e = 960, ch = 0, pitch = 60, sel = false } }; step(3)
+end
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

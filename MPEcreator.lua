@@ -770,6 +770,7 @@ local function write_curve(take, note, events, label, lead)
             local okn, _, _, s_, _, c_, p_ = reaper.MIDI_GetNote(take, i)
             if okn and s_ == note.s and p_ == note.pitch and c_ == note.ch then nidx = i; break end
         end
+        S.own_moves[note.s .. ":" .. note.pitch] = true
         reaper.MIDI_SetNote(take, nidx, nil, nil, nil, nil, ch, nil, nil, true)
         local okc, _, _, _, _, c2 = reaper.MIDI_GetNote(take, nidx)
         if okc and c2 ~= ch then S.status = string.format("warning: the note did not move to channel %d (it is on %d)", ch + 1, c2 + 1) end
@@ -2517,6 +2518,7 @@ S.move_notes = function(take, plan, undo_name)
     end
     reaper.Undo_BeginBlock2(0)
     for _, pl_ in ipairs(plan) do
+        S.own_moves[pl_.note.s .. ":" .. pl_.note.pitch] = true          -- moved by this script (and so maybe by REAPER's Undo of it): see S.tidy_channels
         reaper.MIDI_SetNote(take, pl_.note.idx, nil, nil, nil, nil, pl_.to, nil, nil, true)
     end
     reaper.MIDI_Sort(take)
@@ -2542,6 +2544,126 @@ S.move_notes = function(take, plan, undo_name)
     reaper.Undo_EndBlock2(0, undo_name, -1)
     S.raw_key = nil
     return moved
+end
+
+-- ---------- a note moved to another channel by hand (REAPER's right-click > channel) ----------
+-- REAPER moves the note but not its pitch bends. So each change of the take is compared with the channels the notes had before; for a note
+-- that changed channel without this script:
+--   (1) its own bends (reset, lead-in, curve, tail) still on the old channel come along to the new one;
+--   (2) on the new channel the hold and release jump of the earlier note that lie over the moved note go, and a neutral bend one tick before it
+--       ends that hold;
+--   (3) on the old channel a neutral bend goes where its reset was, if the pitch there would otherwise stay bent.
+-- The undo guard: nothing is done when the new channel already has a bend one tick before the note (or at its lead-in): then the note's start
+-- is already there (REAPER's Undo of a move, or this script moved it and wrote its curve). (1) only when the old channel was written by this
+-- script and has bends where the note was; (2) only when the new channel was. One undo step, so REAPER's Undo takes the tidy-up back alone.
+S.own_moves = S.own_moves or {}          -- "s:pitch" of notes this script moved to another channel (their bends went along)
+S.chmap = nil          -- { take, hash, ch = { ["s:pitch"] = channel }, dup = { ["s:pitch"] = true } }
+S.tidy_channels = function(take)
+    refresh_cache(take)
+    local function snap_map()
+        local m, dup = {}, {}
+        for _, n in ipairs(cache.notes) do
+            local k = n.s .. ":" .. n.pitch
+            if m[k] ~= nil then dup[k] = true end
+            m[k] = n.ch
+        end
+        S.chmap = { take = take, hash = cache.hash, ch = m, dup = dup }
+    end
+    if not S.chmap or S.chmap.take ~= take then snap_map(); return 0 end
+    if S.chmap.hash == cache.hash then return 0 end
+    local moved = {}
+    local seen = {}
+    for _, n in ipairs(cache.notes) do
+        local k = n.s .. ":" .. n.pitch
+        if seen[k] then seen[k] = 2 else seen[k] = 1 end
+    end
+    for i, n in ipairs(cache.notes) do
+        local k = n.s .. ":" .. n.pitch
+        local was = S.chmap.ch[k]
+        if was and was ~= n.ch and not S.chmap.dup[k] and seen[k] == 1 then moved[#moved + 1] = { s = n.s, e = n.e, pitch = n.pitch, from = was, to = n.ch } end
+    end
+    local done = 0
+    if #moved > 0 then
+        local reg = load_reg(take)
+        local function ev_at(ch, ppq)
+            for _, e in ipairs(cache.ev[ch] or {}) do if e.ppq == ppq then return e end; if e.ppq > ppq then break end end
+        end
+        local function neutral(v) return math.abs(v - 8192) <= 8 end
+        local begun = false
+        for _, m in ipairs(moved) do
+            refresh_cache(take)
+            local fake = { s = m.s, e = m.e, ch = m.from, pitch = m.pitch, idx = -1 }
+            -- where the note's own bends are on the old channel
+            local lo = m.s - 1
+            local li = find_leadin(take, fake, m.from)
+            if li then local e0 = ev_at(m.from, li); if e0 and neutral(e0.value) then lo = li - 1 end end
+            local lim_old = chan_limit(fake)
+            local hi = math.min(lim_old, C.tail_chain(cache.ev[m.from] or {}, m.e, lim_old, gap_ppq(take, m.e)) or m.e)
+            local start_new = ev_at(m.to, m.s - 1) or (lo < m.s - 1 and ev_at(m.to, lo + 1))
+            if m.s > 0 and not start_new then
+                local stream = read_stream(take)
+                if stream then
+                    local carry = reg.m[m.from] and true or false
+                    local has_old = false
+                    for _, e in ipairs(cache.ev[m.from] or {}) do if e.ppq >= lo and e.ppq <= hi then has_old = true break end end
+                    carry = carry and has_old
+                    -- the next note on the new channel and where its own bends begin (its lead-in), so its start is not touched
+                    local nxt
+                    for _, n in ipairs(cache.notes) do
+                        if n.ch == m.to and n.s > m.s and (not nxt or n.s < nxt.s) then nxt = n end
+                    end
+                    local stop_new = math.huge
+                    if nxt then
+                        local nli = find_leadin(take, nxt, m.to)
+                        stop_new = math.min(nxt.s, nli or nxt.s) - 2
+                    end
+                    -- an earlier note on the new channel that still sounds at the moved note's start: nothing to cut (the user's choice)
+                    local overlap = false
+                    for _, n in ipairs(cache.notes) do
+                        if n.ch == m.to and not (n.s == m.s and n.pitch == m.pitch) and n.s < m.s and n.e > m.s - 2 then overlap = true end
+                    end
+                    -- what lies on the new channel over the note is the earlier note's hold only when the note's own bends came from the old
+                    -- channel now, or when this script never moved this note (else they may be its own: moved along, or put back by REAPER's Undo)
+                    local own = S.own_moves[m.s .. ":" .. m.pitch]
+                    local cut = reg.m[m.to] and not overlap and (carry or not own)
+                    local keep, adds = {}, {}
+                    local carried, cut_n = 0, 0
+                    local last_new, last_old          -- the last bend left before the note's start on each channel
+                    for i, e in ipairs(stream.evs) do
+                        if carry and e.ppq >= lo and e.ppq <= hi and is_bend(e, m.from) then
+                            e.msg = string.char(0xE0 | m.to, e.msg:byte(2), e.msg:byte(3))
+                            carried = carried + 1
+                        elseif cut and e.ppq >= lo and e.ppq <= stop_new and is_bend(e, m.to) then
+                            keep[i] = false
+                            cut_n = cut_n + 1
+                        elseif e.ppq < lo and is_bend(e, m.to) then last_new = e.msg:byte(2) | (e.msg:byte(3) << 7)
+                        elseif carry and e.ppq < lo and is_bend(e, m.from) then last_old = e.msg:byte(2) | (e.msg:byte(3) << 7)
+                        end
+                    end
+                    local first_carried = carry and carried > 0 and lo or nil
+                    if cut and not first_carried and ((last_new and not neutral(last_new)) or cut_n > 0) then adds[#adds + 1] = { m.s - 1, 8192, m.to } end
+                    if carried > 0 and last_old and not neutral(last_old) then adds[#adds + 1] = { lo, 8192, m.from } end
+                    if carried > 0 or #adds > 0 or cut_n > 0 then
+                        if not begun then reaper.Undo_BeginBlock2(0); begun = true end
+                        if write_stream(take, stream, keep, adds, m.to) then
+                            done = done + 1
+                            mark_managed(take, m.to)
+                        end
+                        reaper.MIDI_Sort(take)
+                    end
+                end
+            end
+        end
+        if begun then reaper.Undo_EndBlock2(0, done > 0 and "MPEcreator: pitch bends follow a note to its new channel" or "MPEcreator: nothing written", -1) end
+        if done > 0 then
+            local m = moved[1]
+            S.status = #moved == 1 and string.format("the note moved by hand from channel %d to %d: its pitch bends came along, the channel was tidied", m.from + 1, m.to + 1)
+                or string.format("%d notes moved by hand to other channels: their pitch bends came along, the channels were tidied", done)
+        end
+    end
+    refresh_cache(take)
+    snap_map()
+    return done
 end
 
 -- ---------- Assign channels: the selected notes get channels so that no release is cut off ----------
@@ -3543,6 +3665,7 @@ local function maybe_runup(take)
 end
 local function frame()
     local st = editor_state()
+    if st and not stroke and (reaper.JS_Mouse_GetState(1) & 1) == 0 and reaper.GetPlayState() == 0 then S.tidy_channels(st.take) end          -- before the resets: a hand-moved note takes its reset along
     if st and not stroke and (reaper.JS_Mouse_GetState(1) & 1) == 0 then reconcile_resets(st.take) end
     if not (S.enabled and st) then
         if ov.bm then remove_overlay() end

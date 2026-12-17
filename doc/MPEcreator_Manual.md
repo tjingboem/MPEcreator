@@ -505,6 +505,14 @@ An MPE instrument gives each note its own pitch bend, so each sounding note need
 
 The neutral bend just before a note starts (its reset) stays behind when you move the note with REAPER's own tools. While the script runs and the MIDI editor is open, it follows: when a note on a channel the script has written to is moved, its reset is moved with it, and the reset of a deleted note is removed. This happens a moment after you let go of the mouse, and not during playback. It is one undo step of its own. The script remembers the channels, the resets and the note starts inside the take (in its own data, not in the MIDI). The pitch curve of the note itself is not moved: move it with the note by selecting its pitch bend events as well, or draw it again. Copied notes do not get a reset.
 
+**Another channel by hand.** When you give a note another channel with REAPER's own tools (right-click > Note channel, or the channel field in the note properties), REAPER moves the note but not its pitch bends. MPEcreator then tidies up, a moment after you let go of the mouse and not during playback:
+
+- The note's own bends (its reset, lead-in, curve and release) come along to the new channel.
+- On the new channel, the held pitch and the jump back to neutral of an earlier note, as far as they lie over the moved note, are removed; the earlier note's pitch ends one tick before the moved note, with a neutral bend there.
+- On the old channel a neutral bend is put where the note's reset was, if the pitch there would otherwise stay bent.
+
+The status line says so ("the note moved by hand from channel 3 to 2: ..."). The tidy-up is one undo step of its own: REAPER's Undo takes back only the tidy-up, a second Undo the channel change, and MPEcreator leaves both alone. Nothing is done to a channel MPEcreator has never written to, to a note that already has a bend just before it on its new channel, to a note that overlaps an earlier note on its new channel (that part is left as it is), or to two notes with the same start and pitch.
+
 ## The preview of all curves
 
 Every note in the take with a bend that is not neutral shows its curve, all the time, so you see every curve in the take at once. With a note color map set in REAPER each curve has the colour of its channel (see Colours of the channels); without one, or with that setting off, the curves of the other notes are grey and the curve of the selected note is yellow. The curves of the notes that are not selected are a little paler, those of muted notes much paler. The preview follows scrolling and zooming and reads the take again only when the MIDI changes. A held value is drawn as REAPER draws it: flat, then a step. The curve of every selected note (up to 40 notes) is drawn on top of the others. With channel colours it looks almost the same as the others: the cyan frame on the note shows which one is selected. In Connect notes the curves are shown only for the notes that have no red line.
