@@ -224,9 +224,15 @@ local function editor_state()
     return { ed = ed, take = take, roll = roll, l = l, t = t, w = r - l, h = b - t }
 end
 
+S.tm = { t0 = 0, n = 0, view = 0, view_max = 0, draw = 0, draw_max = 0, frame = 0, frame_max = 0, gap = 0, gap_max = 0, chunk = 0, last = nil, shown = nil,
+    args = 0, args_max = 0, clear = 0, clear_max = 0, faint = 0, faint_max = 0, rest = 0, rest_max = 0, btns = 0, btns_max = 0, comp = 0, comp_max = 0, mk = 0 }
+S.tm_mark = function(k) local now = reaper.time_precise(); if k then S.tm_add(k, (now - S.tm.mk) * 1000) end; S.tm.mk = now end          -- the parts of the drawing
+S.tm_add = function(k, ms) local t = S.tm; t[k] = t[k] + ms; if ms > t[k .. "_max"] then t[k .. "_max"] = ms end end          -- timing for the diagnostics (17 Dec 2026: the lag while scrolling)
 local function take_view(take)
     local item = reaper.GetMediaItemTake_Item(take)
+    local tv0 = reaper.time_precise()
     local ok, chunk = reaper.GetItemStateChunk(item, "", false)
+    S.tm_add("view", (reaper.time_precise() - tv0) * 1000); S.tm.chunk = chunk and #chunk or 0
     if not ok then return nil end
     local n = 0
     for i = 0, reaper.CountTakes(item) - 1 do
@@ -2861,11 +2867,16 @@ local function remove_overlay()
         ov.bm, ov.roll = nil, nil
     end
 end
-local function thick(bm, x1, y1, x2, y2, col)
+local function thick(bm, x1, y1, x2, y2, col)          -- a 3 px line: three lines side by side, shifted across the line (up/down for a flat one, left/right for a steep one)
+    local flat = math.abs(x2 - x1) >= math.abs(y2 - y1)
     for d = -1, 1 do
-        reaper.JS_LICE_Line(bm, x1, y1 + d, x2, y2 + d, col, 1, "COPY", true)
-        reaper.JS_LICE_Line(bm, x1 + d, y1, x2 + d, y2, col, 1, "COPY", true)
+        if flat then reaper.JS_LICE_Line(bm, x1, y1 + d, x2, y2 + d, col, 1, "COPY", true)
+        else reaper.JS_LICE_Line(bm, x1 + d, y1, x2 + d, y2, col, 1, "COPY", true) end
     end
+end
+S.off_screen = function(x1, y1, x2, y2)          -- a segment wholly left, right, above or below the roll is not drawn (17 Dec 2026: drawing time)
+    local w, h = ov.w, ov.h
+    return (x1 < -2 and x2 < -2) or (x1 > w + 2 and x2 > w + 2) or (y1 < -2 and y2 < -2) or (y1 > h + 2 and y2 > h + 2)
 end
 local function dashed_rect(bm, x1, y1, x2, y2, col)
     local function seg(a, b, c, d) reaper.JS_LICE_Line(bm, a, b, c, d, col, 0.8, "COPY", false) end
@@ -2880,17 +2891,22 @@ local lbtn_was = false
 local lane_req = nil          -- a lane button was pressed (handled in the next frame)
 local green_range, green_note = nil, nil          -- while an edit waits: the part of that note's curve inside this ppq range is green (editable), the rest yellow
 local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dots, hit)
+    S.tm_mark("args")          -- (from the start of the draw call: working out the faint curves, the selected curves and the snap dots)
     ensure_overlay(st)
     reaper.JS_LICE_Clear(ov.bm, 0)
+    S.tm_mark("clear")
     if faint then
         local rh = mapper.view.rowHeight
         for _, f in ipairs(faint) do
             local base = mapper.y(f.note.pitch)
             local px, py, pp
             local fcol = (S.chan_col and S.chan_colors()) and S.curve_col(f.note) or 0xFFBBBBBB          -- other notes: their channel colour, fainter
-            for _, p in ipairs(f.pts) do
+            local np = #f.pts
+            for ip, p in ipairs(f.pts) do
                 local x, y = mapper.x(p.ppq), C.y_from_value(p.value, base, rh)
-                if px then
+                if px and px > ov.w + 2 then break end          -- (the points run left to right: the rest is off the roll)
+                if px and ip < np and math.abs(x - px) < 1 and math.abs(y - py) < 1 and not (pp and pp.square) then goto next_faint end          -- less than a pixel further: one line covers both
+                if px and not S.off_screen(px, py, x, y) then
                     local a = (f.note.muted and 0.45 or 1) * (fcol ~= 0xFFBBBBBB and 0.85 or 1)
                     if pp and pp.square and y ~= py then          -- a held value: flat, then the step (as REAPER draws it)
                         reaper.JS_LICE_Line(ov.bm, px, py, x, py, fcol, a, "COPY", true)
@@ -2903,9 +2919,11 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
                     reaper.JS_LICE_Line(ov.bm, px, py + 1, x, y + 1, fcol, a, "COPY", true)
                 end
                 px, py, pp = x, y, p
+                ::next_faint::
             end
         end
     end
+    S.tm_mark("faint")
     if note then
         local x1, x2 = mapper.x(note.s), mapper.x(note.e)
         local rh = mapper.view.rowHeight
@@ -2959,9 +2977,13 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
         local px, py
         local run = 0                                   -- along the line, for the dashes
         local pe
-        for _, e in ipairs(shown(c)) do
+        local evs = shown(c)
+        local ne = #evs
+        for ie, e in ipairs(evs) do
             local x, y = mapper.x(e.ppq), C.y_from_value(e.value, base, mapper.view.rowHeight)
-            if px then
+            if px and px > ov.w + 2 then break end          -- (left to right: the rest is off the roll)
+            if px and not dashed and ie < ne and math.abs(x - px) < 1 and math.abs(y - py) < 1 and not pe.square then goto next_yellow end          -- less than a pixel further
+            if px and (dashed or not S.off_screen(px, math.min(py, y), x, math.max(py, y))) then
                 if not dashed then
                     if pe.square and y ~= py then          -- a held value (square shape): flat, then the step
                         thick(ov.bm, px, py, x, py, (gr and (pe.ppq + e.ppq) / 2 >= gr[1] and (pe.ppq + e.ppq) / 2 <= gr[2]) and 0xFF40FF70 or ycol)
@@ -2984,6 +3006,7 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
                 end
             end
             px, py, pe = x, y, e
+            ::next_yellow::
         end
     end
     for _, d in ipairs(dots or {}) do
@@ -3150,6 +3173,7 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             open_spot(x2, y2, 4)
         end
     end
+    S.tm_mark("rest")          -- (up to here: lines, handles, box, red lines; from here: the buttons and their text)
     if btn_font == nil then
         btn_font = false
         pcall(function()
@@ -3218,9 +3242,15 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
         local lh = mapper.view and mapper.view.lanesHeight or 0
         if lh > 0 and lh < st.h then reaper.JS_LICE_FillRect(ov.bm, 0, st.h - lh, st.w, lh, 0, 1, "COPY") end
     end
+    S.tm_mark("btns")
     reaper.JS_Composite(st.roll, 0, 0, st.w, st.h, ov.bm, 0, 0, st.w, st.h, true)
     reaper.JS_Window_InvalidateRect(st.roll, 0, 0, st.w, st.h, false)
-    if box_view and (box_view.waiting or box_view.P or box_view.b.inner or conn) and reaper.JS_Window_Update then reaper.JS_Window_Update(st.roll) end          -- the flashing Apply button must repaint also while the mouse rests
+    S.tm_mark("comp")
+    local v = mapper.view          -- the roll scrolled or zoomed: repaint at once, not at REAPER's next paint (17 Dec 2026: the curves lagged behind the notes)
+    local vsig = string.format("%s %s %s %s %d %d", v.left, v.zoom, v.topPitch, v.rowHeight, st.w, st.h)
+    local moved = vsig ~= S.last_vsig
+    S.last_vsig = vsig
+    if (moved or (box_view and (box_view.waiting or box_view.P or box_view.b.inner or conn))) and reaper.JS_Window_Update then reaper.JS_Window_Update(st.roll) end          -- (and the flashing Apply button must repaint also while the mouse rests)
 end
 
 -- ---------- snapping to the corners of the notes ----------
@@ -4512,10 +4542,12 @@ local function frame()
         if pend and pend.pre and pend.pre.glo and (preview == nil or preview == pend.pre) then green_range, green_note = { pend.pre.glo, pend.pre.ghi }, pend.pre.note
         elseif pstroke and cur_box then green_range, green_note = { cur_box.lo, cur_box.hi }, cur_box.note
         elseif S.tool == 4 and active and active.take == st.take and active.reduced and active.pre then green_range, green_note = { active.lo, active.hi }, active.note end          -- thinned (and edited) handles wait for Apply: green
+        local td0 = reaper.time_precise(); S.tm.mk = td0
         draw(st, mapper, show, stroke and (stroke.tool == 1 or stroke.kind == "draw" or (stroke.tool == 3 and not S.bypass and not stroke.weaker)) and stroke.pts or nil, S.tool ~= 6 and (preview or (pend and pend.pre) or (S.tool == 4 and active and active.reduced and active.take == st.take and active.pre) or written) or nil, S.show and faint_curves(st.take, mapper, st.w, S.tool == 6) or nil,
              S.tool == 4 and active and active.take == st.take and active or nil,
              S.show_sel and S.tool ~= 6 and selected_curves(st.take, (stroke and stroke.note) or (pend and pend.pre and find_note(st.take, pend.b.note))) or nil,
              S.snap and inside and snap_dots(mapper, rx, ry, 50) or nil, stroke and snap_hit or nil)
+        S.tm_add("draw", (reaper.time_precise() - td0) * 1000)
     end
 end
 
@@ -4689,6 +4721,13 @@ local function gui()
                 reaper.ImGui_Text(ctx, string.format("last write %.0f ms; preview refresh %.0f ms; box preview %.0f ms (%d CC events)", S.t_write or 0, S.t_cache or 0, S.t_prev or 0, S.n_events or 0))
                 reaper.ImGui_Text(ctx, string.format("Undo steps since the script started: %d (last: %s)", undo_count, undo_last))
                 reaper.ImGui_Text(ctx, (S.raw_state or "") .. "   " .. (S.lim_note or ""))
+                bottom = reaper.ImGui_GetCursorPosY(ctx) - 12
+            end
+            if S.tm.shown then          -- the timing line (17 Dec 2026, for the lag while scrolling; temporary, always shown for now)
+                reaper.ImGui_SetCursorPos(ctx, 10, bottom + 12)
+                reaper.ImGui_PushTextWrapPos(ctx, SET.width - 22)
+                reaper.ImGui_TextColored(ctx, 0xA0A0A0FF, S.tm.shown)
+                reaper.ImGui_PopTextWrapPos(ctx)
                 bottom = reaper.ImGui_GetCursorPosY(ctx) - 12
             end
             reaper.ImGui_SetCursorPos(ctx, 8, bottom + 11)
@@ -4947,9 +4986,29 @@ local function gui()
 end
 
 local function main()
+    local tf0 = reaper.time_precise()
+    local t = S.tm
+    if t.last then S.tm_add("gap", (tf0 - t.last) * 1000) end
+    t.last = tf0
     local open = gui()
     if open and S.rs.close_asked() then open = false end
     frame()
+    S.tm_add("frame", (reaper.time_precise() - tf0) * 1000); t.n = t.n + 1
+    if tf0 - t.t0 >= 2 then          -- every 2 seconds: averages and the worst of that stretch, for the line on the Settings page
+        local n = math.max(1, t.n)
+        t.shown = string.format("per frame (avg / worst, last 2 s): item read %.1f / %.1f ms (%d kB), drawing %.1f / %.1f ms, whole frame %.1f / %.1f ms, time between frames %.0f / %.0f ms",
+            t.view / n, t.view_max, t.chunk // 1024, t.draw / n, t.draw_max, t.frame / n, t.frame_max, t.gap / n, t.gap_max)
+            .. string.format("\ndrawing in parts: curves worked out %.1f / %.1f, bitmap cleared %.1f / %.1f, grey curves %.1f / %.1f, lines, box and handles %.1f / %.1f, buttons and text %.1f / %.1f, handed to REAPER %.1f / %.1f ms (%d x %d px)",
+            t.args / n, t.args_max, t.clear / n, t.clear_max, t.faint / n, t.faint_max, t.rest / n, t.rest_max, t.btns / n, t.btns_max, t.comp / n, t.comp_max, ov.w or 0, ov.h or 0)
+        if S.page == "settings" and not MPECREATOR_TEST then          -- while the Settings page is open, every reading also goes to captures/timing.txt (no screenshots needed)
+            local folder = dir .. "captures"
+            reaper.RecursiveCreateDirectory(folder, 0)
+            local f = io.open(folder .. "/timing.txt", "a")
+            if f then f:write(os.date("%H:%M:%S  "), (t.shown:gsub("\n", "\n          ")), "\n"); f:close() end
+        end
+        for _, k in ipairs({ "view", "draw", "frame", "gap", "args", "clear", "faint", "rest", "btns", "comp" }) do t[k] = 0; t[k .. "_max"] = 0 end
+        t.n = 0; t.t0 = tf0
+    end
     if open then reaper.defer(main) else remove_overlay() end
 end
 reaper.atexit(remove_overlay)

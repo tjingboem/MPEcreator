@@ -184,6 +184,7 @@ R.ImGui_GetWindowWidth = function() return 540 end; R.ImGui_GetWindowHeight = fu
 R.ImGui_CalcTextSize = function(_, s) return #tostring(s) * 8, 18 end
 R.ImGui_SetCursorPosX = function() end; R.ImGui_SetCursorPosY = function() end; R.ImGui_GetCursorPosY = function() return 500 end
 R.ImGui_PushTextWrapPos = function() end; R.ImGui_PopTextWrapPos = function() end
+R.ImGui_TextColored = function() end
 R.ImGui_BeginTabBar = function() return true end
 R.ImGui_BeginTabItem = function() return true end
 R.ImGui_EndTabItem = function() end
