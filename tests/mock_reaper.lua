@@ -4120,5 +4120,25 @@ SA.test_handles = true
 MPECREATOR_TEST.reset_boxes(); MPECREATOR_TEST.write_now(true)
 W.ccs = {}; step(3)
 end
+do
+-- (132) the last note of an item: the release hold (2 s) would run past the item's right edge, where REAPER keeps nothing, and every write on
+-- that note failed (his report 17 Dec 2026). Now the hold stops and the pitch goes back to neutral one tick before the edge.
+local SE = MPECREATOR_TEST.S()
+MPECREATOR_TEST.reset_boxes(); MPECREATOR_TEST.write_now(true)
+local p0, l0 = MOCK_ITEMV.D_POSITION, MOCK_ITEMV.D_LENGTH
+MOCK_ITEMV.D_POSITION, MOCK_ITEMV.D_LENGTH = 0, 2000 / 1920          -- the item ends at tick 2000
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 3, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(6)
+mouse(px(500), py(60) - 10, SHIFTWIN); step()
+for i = 1, 10 do mouse(px(500 + i * 90), py(60) - 10 - i * 3, SHIFTWIN); step() end
+mouse(px(1400), py(60) - 40, 0); step(8)
+local maxp, at_edge = -1, nil
+for _, c in ipairs(ccs_on(3)) do maxp = math.max(maxp, c.ppq); if c.ppq == 1999 then at_edge = c.m2 | (c.m3 << 7) end end
+check(#ccs_on(3) > 2 and maxp <= 1999, "(132) nothing is written past the item's edge (" .. #ccs_on(3) .. " bends, last at " .. maxp .. ")")
+check(at_edge == 8192, "(132) the pitch goes back to neutral just before the edge (" .. tostring(at_edge) .. ")")
+MOCK_ITEMV.D_POSITION, MOCK_ITEMV.D_LENGTH = p0, l0
+MPECREATOR_TEST.reset_boxes(); W.ccs = {}; step(3)
+end
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

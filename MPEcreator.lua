@@ -513,7 +513,22 @@ end
 -- member channel that has no notes and no channel events anywhere in this take. nil = none left (the edit is refused).
 -- With members_only off: the note's own channel unless an overlapping note uses it, else the first channel free at that time.
 local mark_managed
+-- why write_curve returned nothing: no channel (choose_channel), or the MIDI did not come back as written (write_stream; S.ws_fail)
+-- the last tick inside the item (its right edge, in the take's ticks): REAPER does not keep events written past it (his report 17 Dec 2026:
+-- the release hold of the last note, 2 s after it, made every write on that note fail). nil when it cannot be read.
+S.item_last = function(take)
+    local item = reaper.GetMediaItemTake_Item and reaper.GetMediaItemTake_Item(take)
+    if not item then return nil end
+    if reaper.GetMediaItemInfo_Value(item, "B_LOOPSRC") == 1 then return nil end          -- (a looped item: its source length is what counts; left alone)
+    local e = reaper.GetMediaItemInfo_Value(item, "D_POSITION") + reaper.GetMediaItemInfo_Value(item, "D_LENGTH")
+    return math.floor(reaper.MIDI_GetPPQPosFromProjTime(take, e)) - 1
+end
+S.refused_msg = function()
+    if S.ws_fail then return "not written: the MIDI did not come back as written, the old MIDI was restored (" .. S.ws_fail .. ")" end
+    return "refused: no free member channel (2-16) left in this take; " .. (S.refuse_why or "")
+end
 local function choose_channel(take, note)
+    S.ws_fail = nil
     refresh_cache(take)            -- notes and channels of all events, read once per change of the take
     local busy, used = {}, {}
     for i, n in ipairs(cache.notes) do
@@ -636,6 +651,11 @@ local function write_stream(take, st, keep, adds, ch)
     reaper.MIDI_SetAllEvts(take, stream_to_buf(out))
     local _, notes1, cc1, tx1 = reaper.MIDI_CountEvts(take)
     if notes1 ~= notes0 or tx1 ~= tx0 or cc1 ~= cc0 - deleted + #adds then
+        local last = 0
+        for _, a_ in ipairs(adds) do if a_[1] > last then last = a_[1] end end
+        local fin = st.evs[#st.evs]
+        S.ws_fail = string.format("notes %d -> %d, CC %d -> %d where %d was meant, text %d -> %d; last new bend at %d, last event of the take at %d",
+            notes0, notes1, cc0, cc1, cc0 - deleted + #adds, tx0, tx1, last, fin and fin.ppq or -1)
         reaper.MIDI_SetAllEvts(take, st.buf)          -- not what was meant: put the old stream back
         return false
     end
@@ -810,6 +830,15 @@ local function write_curve(take, note, events, label, lead)
         events = cut
         if #events == 0 then events = { { ppq = note.s, value = 8192 } } end
     end
+    -- nothing is written past the item's right edge (REAPER would not keep it); a curve that runs on past it ends one tick before the edge,
+    -- so the jump back to neutral still fits at the edge
+    local edge = S.item_last(take)
+    if edge and events[#events] and events[#events].ppq >= edge then
+        local cut = {}
+        for _, e in ipairs(events) do if e.ppq < edge - 1 then cut[#cut + 1] = e end end
+        if edge - 1 > (cut[#cut] and cut[#cut].ppq or -1) and events[1].ppq <= edge - 1 then cut[#cut + 1] = { ppq = edge - 1, value = math.floor(C.value_at(events, edge - 1) + 0.5) } end
+        if #cut > 0 then events = cut; ext = events[#events].ppq; has_tail = ext >= note.e end
+    end
     local first = events[1] and events[1].ppq or note.s
     local pre = first < note.s
     local find_leadin_cached = not lead and find_leadin(take, note, ch) ~= nil     -- an existing lead-in stays: no reset cutting it off
@@ -901,6 +930,7 @@ local function write_curve(take, note, events, label, lead)
             end
         end
         if S.glide_writing then jump = nil end          -- Glide: no jump back to neutral, the last pitch stays
+        if jump and edge and jump > edge then jump = edge end          -- the release is cut short at the item's edge: back to neutral just before it
         if jump and (jump > lim or jump <= (events[#events].ppq or 0)) then jump = nil end
     end
     S.t_ins0 = (reaper.time_precise() - tp) * 1000; tp = reaper.time_precise()
@@ -1739,7 +1769,7 @@ local function redo_raw(take)
     end
     local events = raw_events(raw, n)
     local ch = write_curve(take, n, events, "redo from the raw stroke", true)
-    if not ch then S.status = "refused: no free member channel (2-16) left in this take; " .. (S.refuse_why or ""); return end
+    if not ch then S.status = S.refused_msg(); return end
     written = nil
     local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
     pers_set(take, "raw", note_key(take, n), { hash = hashstr(C.serialize(note_bends(take, moved, ch))), raw = raw })
@@ -1826,7 +1856,7 @@ local function pstroke_trial(take)
     local n, out, lead, raw = pstroke_result(take)
     if not n or not out then S.status = S.lim_note or "nothing to write"; return false end
     local ch = write_curve(take, n, out, "pitch curve (stroke waiting)", lead)
-    if not ch then S.status = "refused: no free member channel (2-16) left in this take; " .. (S.refuse_why or ""); return false end
+    if not ch then S.status = S.refused_msg(); return false end
     S.chan_note = string.format("note channel %d -> %d%s", n.ch + 1, ch + 1, (cache.mpe_like and ch == n.ch and ch ~= 0) and ", the take looks like MPE: notes keep their channel" or "")
     local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
     if lead then
@@ -2482,6 +2512,18 @@ S.capture = function(take)
     add("settings: range %s, release hold %s (%s s), smoothing %s, Smooth button %s, tool %s, members only %s, snap %s, show release %s",
         f(S.range), f(S.hold_on), f(S.hold_s), f(S.smooth_amt), f(S.smooth_btn), f(S.tool), f(S.members_only), f(S.snap), f(S.show_release))
     add("note: start %d, end %d, channel %d, pitch %d (ticks of the item; one bend unit = %.3f cents)", note.s, note.e, note.ch + 1, note.pitch, S.range * 100 / 8192)
+    do
+        local item = reaper.GetMediaItemTake_Item and reaper.GetMediaItemTake_Item(take)
+        local ipos = item and reaper.GetMediaItemInfo_Value(item, "D_POSITION") or 0
+        local ilen = item and reaper.GetMediaItemInfo_Value(item, "D_LENGTH") or 0
+        local endppq = reaper.MIDI_GetPPQPosFromProjTime(take, ipos + ilen)
+        local _, nn, nc, nt = reaper.MIDI_CountEvts(take)
+        local st_ = read_stream(take)
+        local fin = st_ and st_.evs[#st_.evs]
+        add("item: end at tick %.0f; %d notes, %d CC, %d text; last event of the take at %s (%s)", endppq, nn, nc, nt, fin and tostring(fin.ppq) or "?",
+            fin and string.format("%02X", fin.msg:byte(1) or 0) or "?")
+        add("last refusal: %s", S.ws_fail or "-")
+    end
     local others = {}
     for _, n in ipairs(cache.notes) do
         if n.ch == note.ch and not (n.s == note.s and n.pitch == note.pitch) and n.e >= note.s - 20000 and n.s <= note.e + 40000 then others[#others + 1] = string.format("%d-%d pitch %d", n.s, n.e, n.pitch) end
@@ -3551,7 +3593,7 @@ local function commit_ctl(take)
     else events = limited(take, n, ctl_events(n, active.ctl), { active.lo, active.hi }, true) end
     if not events then S.status = S.lim_note or "nothing to change here"; return end
     local ch = write_curve(take, n, events, "smooth curve")
-    if not ch then S.status = "refused: no free member channel (2-16) left in this take; " .. (S.refuse_why or ""); return end
+    if not ch then S.status = S.refused_msg(); return end
     written = { note = n, events = written_events(take, n, ch, events[1] and events[1].ppq), t = reaper.time_precise(), hash = cache.hash }
     local moved = { s = n.s, e = n.e, pitch = n.pitch, ch = ch }
     pers_set(take, "ctl", ctl_key(take, n, active.lo, active.hi), { ctl = C.copy_ctl(active.ctl), hash = hashstr(C.serialize(note_bends(take, moved, ch))) })
@@ -4764,7 +4806,7 @@ local function frame()
             end
             local ch = write_curve(st.take, n, events, stroke.tool == 2 and "flat" or "pitch curve", lead)
             if not ch then
-                S.status = "refused: no free member channel (2-16) left in this take; " .. (S.refuse_why or "")
+                S.status = S.refused_msg()
                 stroke = nil
                 goto done
             end
