@@ -2651,6 +2651,10 @@ end
 local function glide_guard(take, G)
     local bad = glide_conflicts(take, G)
     if #bad == 0 then return true end
+    if S.keep_channels then          -- 17 Dec 2026 (his rule): Never move notes to another channel holds here too; a glide without room is not written
+        S.status = string.format("Connect: %d notes in the way on the channel, and Never move notes to another channel is ticked: nothing written", #bad)
+        return false
+    end
     local single = #glide_notes(take) == 1 and G.items[1] and G.items[1].B or nil
     local moved = assign_channels(take, single, G.targets)
     local again = glide_conflicts(take, G)

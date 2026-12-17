@@ -3796,5 +3796,25 @@ check(MPECREATOR_TEST.S().ch_list == nil and #W.ccs == 0, "(118) released: the n
 local joined = table.concat(W.log, ",")
 check(not joined:find("cmd 42"), "(118) Ch? runs no lane action (" .. joined .. ")")
 end
+do
+-- (121) Never move notes to another channel also holds in Connect notes (17 Dec 2026): a glide with a note in the way is not written, nothing moves
+local S121 = MPECREATOR_TEST.S()
+W.ccs = {}
+W.notes = { { s = 0, e = 300, ch = 1, pitch = 60, sel = true }, { s = 400, e = 900, ch = 1, pitch = 62, sel = false },
+            { s = 1000, e = 1300, ch = 3, pitch = 64, sel = false }, { s = 1500, e = 1800, ch = 4, pitch = 67, sel = true } }
+want_tool = 1; step(4)
+S121.keep_channels = true
+want_tool = 6; step(8)
+MPECREATOR_TEST.glide_all(); step(8)
+local g121 = MPECREATOR_TEST.glide()
+local chs = {}
+for i, n in ipairs(W.notes) do chs[i] = n.ch end
+check(not (g121 and g121.written) and #ccs_on(1) == 0, "(121) Never move: the glide with a note in the way is not written (" .. tostring(S121.status) .. ")")
+check(chs[1] == 1 and chs[2] == 1 and chs[3] == 3 and chs[4] == 4, "(121) Never move: no note changed channel (" .. table.concat(chs, ",") .. ")")
+check((S121.status or ""):find("Never move", 1, true) ~= nil, "(121) the status names the setting")
+S121.keep_channels = false
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(8)
+want_tool = 1; step(8)
+end
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)
