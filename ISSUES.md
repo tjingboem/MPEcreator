@@ -33,8 +33,7 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 
 ### 5. Manual
 
-- The odt does not have the changes of 14 Dec yet: the channel check when a note is selected, one kind of connection for Freehand and Connect notes, the movable glide arrow, glides only to later notes, the white box as the canvas and the selection as a window in it (Shift+Ctrl+Win inside the box in edit mode makes a selection; a new box needs a drag that starts outside it). The md has them.
-- The odt chapters "The box" (A smaller box) and "Editing part of a note" (Shift+Ctrl+Win: make the box) still describe the old rule for Shift+Ctrl+Win.
+- The main-page screenshot in the odt shows the old window.
 
 ## New
 
