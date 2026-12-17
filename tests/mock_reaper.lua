@@ -2969,9 +2969,9 @@ check(S94.in_edit and not S94.edit_changed and MPECREATOR_TEST.pstroke() == nil 
 reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
 check(not S94.in_edit, "(94) Edit before any change leaves the edit")
 reaper.SetExtState("MPEcreator", "cmd", "flat_box", false); step(6)
-check(S94.in_edit and S94.edit_changed and S94.sess and S94.sess.pos == 2, "(94) Clear curve outside edit mode starts edit mode by itself (" .. tostring(MPECREATOR_TEST.status()) .. ")")
+check(S94.in_edit and S94.edit_changed and S94.sess and S94.sess.pos == (S94.sess.base or 1) + 1, "(94) Clear curve outside edit mode starts edit mode by itself (" .. tostring(MPECREATOR_TEST.status()) .. ")")
 reaper.SetExtState("MPEcreator", "cmd", "undo_box", false); step(6)
-check(S94.sess and S94.sess.pos == 1 and not S94.edit_changed, "(94) Undo brings the curve back")
+check(S94.sess and S94.sess.pos == (S94.sess.base or 1) and not S94.edit_changed, "(94) Undo brings the curve back (the history goes on from the last Apply)")
 reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
 MPECREATOR_TEST.import({ entry = { kind = "curve", name = "x", points = { { t = 0, v = 0.5 }, { t = 0.5, v = 1 }, { t = 1, v = 0.5 } } } }); step(6)
 check(S94.in_edit and (MPECREATOR_TEST.status() or ""):find("imported") ~= nil, "(94) Import outside edit mode starts edit mode by itself (" .. tostring(MPECREATOR_TEST.status()) .. ")")
@@ -3630,12 +3630,13 @@ reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
 MPECREATOR_TEST.import({ entry = { kind = "curve", name = "x", points = { { t = 0, v = 0.7 }, { t = 0.5, v = 0.9 }, { t = 1, v = 0.7 } } } }); step(8)
 reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+local nb = #S112.sess.hist          -- (the history goes on from the Apply: the import and the applied step are in it)
 local b = MPECREATOR_TEST.box()
 local x = px(b.lo + 0.25 * (b.hi - b.lo))
 local ytop = py(60) - b.At / 8192 * 48 * ROWH
 mouse(x, ytop, SHIFTWIN); step(); mouse(x, ytop, 0); step(8)
 local n0 = #S112.sess.hist
-check(MPECREATOR_TEST.pend() and #MPECREATOR_TEST.pend().dots == 1 and n0 == 1, "(112) a click on the top line adds a dot; no step yet (" .. n0 .. " entries)")
+check(MPECREATOR_TEST.pend() and #MPECREATOR_TEST.pend().dots == 1 and n0 == nb, "(112) a click on the top line adds a dot; no step yet (" .. n0 .. " entries)")
 mouse(x, ytop - 14, SHIFTWIN); step(); mouse(x, ytop - 24, SHIFTWIN); step(); mouse(x, ytop - 44, SHIFTWIN); step(); mouse(x, ytop - 44, 0); step(8)
 local P = MPECREATOR_TEST.pend()
 check(#S112.sess.hist == n0 + 1 and S112.sess.hist[#S112.sess.hist].name == "dot", "(112) dragging the dot is a step named dot")
@@ -4066,6 +4067,58 @@ for _, c in ipairs(ccs_on(1)) do if c.ppq == 959 then r = val(c) end; if c.ppq =
 check(r == 8192 and not j, "(129) no curve: a neutral bend one tick before the note, the old jump inside it gone (" .. tostring(r) .. ", " .. tostring(j) .. ")")
 reaper.GetSetMediaItemTakeInfo_String(nil, "P_EXT:MPEcreator_resets", "", true)
 W.ccs = {}; W.notes = { { s = 0, e = 960, ch = 0, pitch = 60, sel = false } }; step(3)
+end
+do
+-- (130) the History page names the note of each step ("C4 ch2"), or the number of notes (17 Dec 2026, his request)
+MPECREATOR_TEST.reset_boxes()
+local SH = MPECREATOR_TEST.S()
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 60, sel = true }, { s = 1000, e = 1500, ch = 2, pitch = 73, sel = false } }
+want_tool = 1; step(3)
+local tk = "T130"
+check(SH.note_label(tk) == "C4 ch2", "(130) one selected note: C4 ch2 (" .. tostring(SH.note_label(tk)) .. ")")
+W.notes[2].sel = true
+check(SH.note_label(tk) == "2 notes", "(130) two selected notes: 2 notes (" .. tostring(SH.note_label(tk)) .. ")")
+W.notes[1].sel = false
+check(SH.note_label(tk) == "C#5 ch3", "(130) C#5 on channel 3 (" .. tostring(SH.note_label(tk)) .. ")")
+SH.sess = nil
+SH.sess_begin(tk); W.ccs = { { ppq = 1100, msg = 0xE0, ch = 2, m2 = 0, m3 = 70 } }; SH.sess_push(tk, "stroke")
+check(SH.sess and SH.sess.hist[2] and SH.sess.hist[2].note == "C#5 ch3", "(130) the history step keeps its note (" .. tostring(SH.sess and SH.sess.hist[2] and SH.sess.hist[2].note) .. ")")
+SH.sess = nil; W.ccs = {}; W.notes[2].sel = false; step(3)
+end
+do
+-- (131) the history runs past Apply (17 Dec 2026, his request): Apply keeps the steps with an "applied" step; a click on an old step goes back
+-- into edit mode there, Cancel returns to the applied state; a change from outside (REAPER's Undo, its own tools) drops the history
+local SA = MPECREATOR_TEST.S()
+MPECREATOR_TEST.reset_boxes(); MPECREATOR_TEST.write_now(false)
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 3, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+SA.test_handles = false
+local function sig() local t = {} for _, c in ipairs(W.ccs) do t[#t + 1] = c.ppq .. "/" .. c.ch .. "/" .. c.m2 .. "/" .. c.m3 end return table.concat(t, ",") end
+local flat = sig()
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+MPECREATOR_TEST.import({ entry = { kind = "curve", name = "x", points = { { t = 0, v = 0.5 }, { t = 0.5, v = 0.9 }, { t = 1, v = 0.5 } } } }); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local P = SA.sess_past
+local curved = sig()
+check(not SA.sess and not SA.in_edit and P and #P.hist >= 2 and P.hist[#P.hist].applied, "(131) after Apply: edit mode is over, the steps stay, the last one applied (" .. tostring(P and #P.hist) .. ")")
+check(curved ~= flat, "(131) the import is written")
+reaper.SetExtState("MPEcreator", "cmd", "hist_1", false); step(6)
+check(SA.sess and SA.sess.pos == 1 and SA.in_edit and sig() == flat, "(131) a click on the first step: edit mode again, the take as it was (" .. tostring(SA.status) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
+check(not SA.sess and SA.sess_past and sig() == curved, "(131) Cancel: back to the applied state, the history stays")
+W.notes[1].sel = false; step(3); W.notes[1].sel = true; step(3)
+check(SA.sess_past ~= nil, "(131) selecting notes does not drop the history")
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+check(SA.sess and SA.sess.base == #SA.sess.hist and SA.sess.pos == SA.sess.base and not SA.edit_changed, "(131) Edit goes on from the history: it starts at the applied step")
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+check(not SA.sess and SA.sess_past ~= nil, "(131) Edit again without a change: the history stays")
+W.ccs[#W.ccs + 1] = { ppq = 2000, msg = 0xE0, ch = 3, m2 = 0, m3 = 70 }; step(4)          -- a change made with REAPER's own tools
+check(SA.sess_past == nil, "(131) a change from outside drops the history")
+SA.test_handles = true
+MPECREATOR_TEST.reset_boxes(); MPECREATOR_TEST.write_now(true)
+W.ccs = {}; step(3)
 end
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

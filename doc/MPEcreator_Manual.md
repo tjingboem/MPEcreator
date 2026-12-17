@@ -54,6 +54,7 @@
   - Freehand / Points
 - MPEcreator and ReaSnap
 - Undo
+  - Ctrl+Z or the History page
 - Things to know
 - If something goes wrong
 - Other systems
@@ -142,7 +143,7 @@ The Settings page holds what you set once; see Settings for every item.
 
 ### History
 
-The History page lists the steps you can go back and forth between: in Freehand and Points the steps of the edit session (see The edit session and its steps), in Connect notes the steps of the connections (see The history of Connect notes). Click a step to go there. Undo, Redo, Apply and Cancel are on the page too. When there are no steps, the page says so.
+The History page lists the steps you can go back and forth between: in Freehand and Points the steps of the edit session (see The edit session and its steps), in Connect notes the steps of the connections (see The history of Connect notes). The title says which one it is: **Edit** or **Connect notes**. Each step names the note it was made on, with its channel ("C4 ch2   handle moved"), or the number of notes when several were selected ("3 notes   Connect! ..."). Click a step to go there. Undo, Redo, Apply and Cancel are on the page too. When there are no steps, the page says so. The red status box under the list is the same as on the main page.
 
 ## Shortcut card
 
@@ -386,10 +387,10 @@ Press Edit, add Ctrl to your gesture and drag across a stretch of the note, star
 Edit mode is one session on the take. It starts when you press Edit, or by itself with the first action: a Freehand stroke, a stroke in Points, an import, Paste, Clear curve or Smooth. Everything you do until you press **Apply** belongs to the session, on one note or on several: selecting another note does not end it.
 
 - **Steps.** Every finished action is a step: a run of strokes, an import, a paste, Clear curve, a box edit, a change of the Points handles (moved, added, deleted, a segment bent). The **Undo** button goes back one step and stays in the session; **Redo** (it shows up when there is a step to go forward to) goes forward again. If you do something new after going back, the steps ahead are dropped. The session keeps the last 50 steps.
-- **The History page.** The **History** button, left of Settings, opens a page with the steps of the session, in order, the current one marked. Click any step and the take goes there, back or forward. A step that waits for Apply shows in green at the end. The page has Undo, Redo, Apply and Cancel too, and the red status line, and the "<" button takes you back to the main page. Without a session the page says so. The **Capture** button under the list writes the curve of the selected note at every step of the session, with the box and the settings, to a text file in the `captures` folder next to the script. Press it right after something went wrong that you cannot repeat; it changes nothing.
-- **Apply.** One click ends the session: all the steps stay, the boxes are fixed (solid).
-- **Cancel.** One click puts the take back as it was when the session started.
-- **After Apply.** Undo is REAPER's own Undo again.
+- **The History page.** The **History** button, left of Settings, opens a page with the steps of the session, in order, the current one marked. Click any step and the take goes there, back or forward. A step that waits for Apply shows in green at the end. The page has Undo, Redo, Apply and Cancel too, and the red status line, and the "<" button takes you back to the main page. After Apply the steps stay on the page (see After Apply below); with no steps at all the page says so. The **Capture** button under the list writes the curve of the selected note at every step of the session, with the box and the settings, to a text file in the `captures` folder next to the script. Press it right after something went wrong that you cannot repeat; it changes nothing.
+- **Apply.** One click ends the session: the boxes are fixed (solid) and edit mode is over. The steps stay in the history, with a yellow **applied** step at the end.
+- **Cancel.** One click puts the take back as it was when the session started: at the last Apply, or at the start.
+- **After Apply.** The Undo button on the roll is REAPER's own Undo again, but the History page keeps the steps. Click an older step and edit mode starts again at that step; Apply keeps the take from there (the steps after it go), Cancel goes back to the last applied step. The next edit of the take (Edit, a stroke, an import ...) goes on in the same history. The history ends when the MIDI of the take is changed by anything else than MPEcreator, because going back to an old step puts the whole take back and would wipe that change: REAPER's Ctrl+Z, an edit with REAPER's own tools, Connect notes. Selecting notes does not end it. Another take, or closing MPEcreator, ends it too.
 
 ### The selection
 
@@ -639,7 +640,22 @@ MPEcreator works together with ReaSnap, but does not need it: without ReaSnap no
 
 Every edit is a REAPER undo step: Ctrl+Z takes it back and Ctrl+Shift+Z brings it back. The curves and the handles follow.
 
-The **Undo** button on the roll does the same as Ctrl+Z, except in three cases. During an edit session (Freehand and Points) it goes back one step of the session (see The edit session and its steps). In Connect notes, once a glide waits (after Connect!, a shape, the end spot or the arrow), it goes back one step of the history of Connect notes (see The history of Connect notes). When something else waits for Apply outside a session (a paste, thinned points), Undo cancels it. Both histories are on the History page, with Redo. **Cancel** takes a whole session or history back at once. After Apply, the Undo button is REAPER's own Undo again.
+The **Undo** button on the roll does the same as Ctrl+Z, except in three cases. During an edit session (Freehand and Points) it goes back one step of the session (see The edit session and its steps). In Connect notes, once a glide waits (after Connect!, a shape, the end spot or the arrow), it goes back one step of the history of Connect notes (see The history of Connect notes). When something else waits for Apply outside a session (a paste, thinned points), Undo cancels it. Both histories are on the History page, with Redo. **Cancel** takes a whole session or history back at once. After Apply, the Undo button is REAPER's own Undo again; the History page still holds the steps (see After Apply).
+
+### Ctrl+Z or the History page
+
+| | Ctrl+Z (REAPER's Undo) | The History page |
+|---|---|---|
+| What it goes back over | Every change in the project, MPEcreator's and yours, one at a time | Only MPEcreator's steps on this take (Freehand and Points; Connect notes has its own history) |
+| How far per click | One step per press | Any step: click it, back or forward |
+| Forward again | Ctrl+Shift+Z | Redo, or click a later step |
+| After Apply | Goes on as always | The steps stay; a click on one starts edit mode there |
+| A change made with REAPER's own tools | Taken back like any other | Ends the history (Ctrl+Z after Apply too) |
+| Other takes, items, tracks | Yes | No: one take; another take ends it |
+| How many steps | As set in REAPER | The last 50 |
+| Names of the steps | "MPEcreator: ..." in REAPER's Undo History | The note and the action ("C4 ch2   handle moved") |
+| The whole edit at once | No: one step per press | Cancel: back to the start of the edit or the last Apply |
+| After closing MPEcreator | Still there (it is REAPER's) | Gone |
 
 ## Things to know
 

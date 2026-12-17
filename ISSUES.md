@@ -26,6 +26,7 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 
 - REAPER's own Undo (Ctrl+Z) after Apply takes back one step of the edit session, not the whole session in one go.
 
+
 ### 4. Confusing (it works, but it is hard to know what to do)
 
 - The History page has no layout of its own in ReaLayout yet (the places are set in the code).
@@ -39,6 +40,7 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 
 ## Done
 
+- 17 Dec - History - click Apply - the History page is empty: the steps are gone (his question). Built 17 Dec on his choice: the history runs past Apply (test 131); CONFIRMED by him in REAPER.
 - 16 Dec - any mode - move a note to another channel by hand (right-click in REAPER), close after a note on that channel that has a curve - the earlier note's held pitch (release time, e.g. 2 s) carries into the moved note: no reset to 0 just before it, and the jump back to 0 lands inside it. Found by Claude reading the code (his question), not seen yet. When MPEcreator writes a curve and the next note on the channel is already there, it is right: the hold stops and the reset goes in one tick before that note (write_curve: `lim`, `next_reset`). Only a note that arrives on the channel later is not handled. Fix proposed; was ON HOLD on his word. 17 Dec: BUILT on his word (`S.tidy_channels`: bends come along, the earlier hold is cut, a neutral on the old channel; undo guard: a bend one tick before the note on its new channel = already there; notes this script moved itself are not cut). Mock test 129. CONFIRMED by him in REAPER 17 Dec. Corrections #61.
 - 17 Dec - Points - Shift+Win double-click on the curve - REAPER inserts a note (and the handle is added). Built (his decision, pushed 981b515): Shift+Ctrl+Win click on the curve adds a handle, the double-click is gone (test 124, older tests changed).
 - 17 Dec - Points - Shift+Win+Alt click removes a handle; then Apply - the handles stay on the roll and can still be moved, but the white box is gone. Fix built (uncommitted): handles of the selected note go when no note is selected (test 123). Not yet clear why the note lost its selection; probably REAPER's own Shift+Alt+Win click outside the note. Also built (his decision): Points handles work in edit mode only (Edit first), every change is a step of the session, a stroke starts edit mode by itself, Apply/Cancel/Undo as in Freehand; a handle of the curve wins over a box handle in the same spot (test 124). Later the same day, his test: Shift+Win+Alt on a handle still removed the white box, the handles and edit mode (REAPER deselected the note). Built: a selection lost during a gesture press in edit mode is put back at once (test 125). Still happened after that (his report): now also when REAPER deselects on the release of the click (test 127); if it still happens, the red status line text tells more. CONFIRMED by him in REAPER 17 Dec after 4376f8a: deleting a handle stays in edit mode.

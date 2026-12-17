@@ -2258,15 +2258,91 @@ local function boxes_sig(b)
     end
     return table.concat(out, ";")
 end
+-- the note(s) a history step belongs to, as the History page shows it: "C4 ch2", or "3 notes" (pitch 60 = C4, as REAPER names it by default)
+S.note_label = function(take, notes)
+    local NN = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }
+    if not notes then
+        notes = {}
+        local i = reaper.MIDI_EnumSelNotes(take, -1)
+        while i and i >= 0 and #notes < 3 do
+            local n = note_info(take, i)
+            if n then notes[#notes + 1] = n end
+            i = reaper.MIDI_EnumSelNotes(take, i)
+        end
+        if #notes == 0 and S.sess and S.sess.take == take and #S.sess.touched > 0 then notes = { S.sess.touched[#S.sess.touched] } end
+    end
+    if #notes == 0 then return nil end
+    if #notes > 1 then
+        local k, i = 0, reaper.MIDI_EnumSelNotes(take, -1)
+        while i and i >= 0 do k = k + 1; i = reaper.MIDI_EnumSelNotes(take, i) end
+        return string.format("%d notes", math.max(k, #notes))
+    end
+    local n = notes[1]
+    return string.format("%s%d ch%d", NN[n.pitch % 12 + 1], n.pitch // 12 - 1, n.ch + 1)
+end
 local function sess_entry(take, name, snap)
     snap = snap or take_snapshot(take)
     if not snap then return nil end
     local is
     if isel then is = { key = isel.key, outer = {} }; for a, b in pairs(isel.outer or {}) do is.outer[a] = b end end
-    return { name = name, snap = snap, boxes = boxes_copy(boxes), isel = is }
+    return { name = name, snap = snap, boxes = boxes_copy(boxes), isel = is, note = S.note_label(take) }
+end
+-- The history runs past Apply (his request, 17 Dec 2026): Apply and Cancel close the session into S.sess_past (same steps, an "applied" step
+-- at the end); the next edit of that take continues it (`base` = the step it started from: Cancel goes back there). A change of the MIDI that
+-- MPEcreator did not make (REAPER's Undo, an edit with REAPER's tools, Connect notes) drops it: going to an old step puts the whole take back,
+-- which would wipe that change. The comparison ignores the selection (S.midi_sig).
+S.midi_sig = function(take)
+    local ok, buf = reaper.MIDI_GetAllEvts(take, "")
+    if not ok or not buf then return nil end
+    local out, pos, n = {}, 1, #buf
+    while pos <= n - 8 do
+        local off, flags, msg
+        off, flags, msg, pos = string.unpack("<i4Bs4", buf, pos)
+        out[#out + 1] = string.pack("<i4Bs4", off, flags & 0xFE, msg)          -- (bit 1 = selected)
+    end
+    return table.concat(out)
+end
+S.past_check = function(take)          -- drops the closed history when the take changed from outside
+    local p = S.sess_past
+    if not p then return end
+    if p.take ~= take then S.sess_past = nil; return end
+    local _, h = reaper.MIDI_GetHash(take, false, "")
+    if h == p.hash then return end
+    local sg = S.midi_sig(take)
+    if sg and sg == p.sig then p.hash = h else S.sess_past = nil end          -- (no signature: not sure, so it goes)
+end
+S.sess_close = function(take, upto)          -- the session ends; its steps (up to `upto`) stay as the history of the take
+    local s = S.sess
+    S.sess = nil
+    if not s then return end
+    for i = #s.hist, (upto or s.pos) + 1, -1 do s.hist[i] = nil end
+    local real = 0
+    for _, e in ipairs(s.hist) do if e.name ~= "start" then real = real + 1 end end
+    if real == 0 then S.sess_past = nil; return end
+    local _, h = reaper.MIDI_GetHash(take, false, "")
+    S.sess_past = { take = take, hist = s.hist, hash = h, sig = S.midi_sig(take) }
+end
+S.past_push = function(take, name)          -- a change made by MPEcreator outside an edit (a note moved to its own channel) is a step of the closed history
+    local p = S.sess_past
+    if not p or p.take ~= take then return end
+    local e = sess_entry(take, name)
+    if not e then return end
+    p.hist[#p.hist + 1] = e
+    if #p.hist > HIST_MAX then table.remove(p.hist, 1) end
+    local _, h = reaper.MIDI_GetHash(take, false, "")
+    p.hash, p.sig = h, S.midi_sig(take)
 end
 S.sess_begin = function(take)          -- returns the snapshot when the session was started just now
     if S.sess and S.sess.take == take then return nil end
+    S.past_check(take)
+    local p = S.sess_past
+    if p and p.take == take then          -- the edit goes on from the history of this take
+        S.sess_past = nil
+        S.sess = { take = take, hist = p.hist, pos = #p.hist, base = #p.hist, touched = {} }
+        local last = p.hist[#p.hist]
+        last.boxes = boxes_copy(boxes)          -- (the boxes as they are now: the step's own were from when it was made)
+        return last.snap
+    end
     local e = sess_entry(take, "start")
     if not e then return nil end
     S.sess = { take = take, hist = { e }, pos = 1, touched = {} }
@@ -2285,7 +2361,8 @@ S.sess_push = function(take, name)          -- the take as it is now becomes the
     if last and last.snap.evs == e.snap.evs and last.snap.mem == e.snap.mem and boxes_sig(last.boxes) == boxes_sig(e.boxes) and ((last.isel and 1 or 0) == (e.isel and 1 or 0)) then return end          -- nothing changed: no entry
     s.hist[#s.hist + 1] = e
     if #s.hist > HIST_MAX then
-        table.remove(s.hist, 2)          -- the oldest steps go, the start stays (Cancel needs it)
+        if (s.base or 1) > 1 then table.remove(s.hist, 1); s.base = s.base - 1          -- the oldest step goes; the step this edit started from stays (Cancel needs it)
+        else table.remove(s.hist, 2) end
     end
     s.pos = #s.hist
 end
@@ -2351,8 +2428,9 @@ end
 S.sess_cancel = function(take)
     local s = S.sess
     if not s then return end
-    sess_restore(take, s.hist[1])
-    S.sess = nil
+    local base = s.base or 1
+    sess_restore(take, s.hist[base])
+    S.sess_close(take, base)
     S.status = "cancelled: the take is as it was when the edit started"
 end
 S.sess_apply = function(take)
@@ -2380,10 +2458,14 @@ S.sess_apply = function(take)
         local n = find_note(take, nt)
         if n then fix_box(take, n) end
     end
-    local steps = #s.hist - 1
-    S.sess = nil
+    local steps = s.pos - (s.base or 1)
     S.isel_apply(take)
     written = nil
+    local n0 = #s.hist
+    S.sess_push(take, "applied")
+    if #s.hist == n0 then s.pos = #s.hist end
+    s.hist[s.pos].applied = true
+    S.sess_close(take, s.pos)
     S.status = (steps > 0 and string.format("applied: %d step(s), the lines are final, the boxes fit them", steps) or "applied") .. (erased > 0 and "; the curve outside the moved box is erased (Undo brings it back)" or "")
 end
 end
@@ -2897,7 +2979,7 @@ do
         for i = #s.hist, s.pos + 1, -1 do s.hist[i] = nil end
         local snap = take_snapshot(take)
         if not snap then return end
-        s.hist[#s.hist + 1] = { name = name, snap = snap, glide = gcopy(glide) }
+        s.hist[#s.hist + 1] = { name = name, snap = snap, glide = gcopy(glide), note = S.note_label(take) }
         if #s.hist > 50 then table.remove(s.hist, 2) end
         s.pos = #s.hist
         s.hash = mhash(take)
@@ -3665,6 +3747,7 @@ local function maybe_runup(take)
 end
 local function frame()
     local st = editor_state()
+    if st and S.sess_past and not S.sess then S.past_check(st.take) end          -- the history after Apply goes when the take is changed from outside
     if st and not stroke and (reaper.JS_Mouse_GetState(1) & 1) == 0 and reaper.GetPlayState() == 0 then S.tidy_channels(st.take) end          -- before the resets: a hand-moved note takes its reset along
     if st and not stroke and (reaper.JS_Mouse_GetState(1) & 1) == 0 then reconcile_resets(st.take) end
     if not (S.enabled and st) then
@@ -3783,7 +3866,8 @@ local function frame()
                     if moved < 0 then S.status = "the note could not be moved to another channel (the take was left as it was)"
                     else
                         S.status = string.format("note moved from channel %d to channel %d (%s)", cs.ch + 1, to + 1, why)
-                        if S.sess and S.sess.take == st.take then S.sess_push(st.take, string.format("channel %d -> %d", cs.ch + 1, to + 1)) end
+                        if S.sess and S.sess.take == st.take then S.sess_push(st.take, string.format("channel %d -> %d", cs.ch + 1, to + 1))
+                        else S.past_push(st.take, string.format("channel %d -> %d", cs.ch + 1, to + 1)) end
                     end
                 elseif not to then
                     S.status = "this note has no channel of its own and none is free: " .. (S.refuse_why or "all member channels are in use")
@@ -4015,7 +4099,7 @@ local function frame()
     -- edit mode (his model, 13 Dec 2026): the box and its line are in ONE mode. Edit (button) starts it, a stroke waiting, a paste, thinned points
     -- or a box edit are in it too. `changed` = something is different from the written line: then Apply blinks; before that the Edit button blinks.
     if S.sess and S.sess.take ~= st.take then S.sess = nil end          -- another take: the session is over (nothing is lost, it was written all along)
-    S.edit_changed = (pstroke ~= nil or paste ~= nil or (active and active.reduced and S.tool == 4) or (glide and glide.written) or (pend ~= nil and S.pend_changed(pend)) or (S.sess ~= nil and S.sess.pos > 1)) and true or false
+    S.edit_changed = (pstroke ~= nil or paste ~= nil or (active and active.reduced and S.tool == 4) or (glide and glide.written) or (pend ~= nil and S.pend_changed(pend)) or (S.sess ~= nil and S.sess.pos ~= (S.sess.base or 1))) and true or false
     S.in_edit = S.edit_changed or pend ~= nil or S.sess ~= nil
     local btn = cur_box and gesture and not stroke and inside and not S.bypass and button_at(mapper, cur_box, pend, st.w, rx, ry, pstroke ~= nil or paste ~= nil or (active and active.reduced and S.tool == 4) or (glide and glide.written) or false) or nil
     local lbtn = gesture and not stroke and inside and not S.bypass and lane_button_at(st.w, rx, ry) or nil
@@ -4082,7 +4166,9 @@ local function frame()
         elseif cmd == "cancel_box" and S.gsess and S.tool == 6 and not stroke then S.gsess_cancel(st.take)
         elseif cmd == "undo_hist" then S.sess_undo(st.take)
         elseif cmd == "redo_hist" then S.sess_redo(st.take)
-        elseif cmd:sub(1, 5) == "hist_" then S.sess_goto(st.take, tonumber(cmd:sub(6)) or 1)
+        elseif cmd:sub(1, 5) == "hist_" then
+            if not S.sess then S.sess_begin(st.take) end          -- a step of the history after Apply: edit mode again, from there
+            S.sess_goto(st.take, tonumber(cmd:sub(6)) or 1)
         elseif cmd == "apply_box" and S.sess and S.tool ~= 6 and not stroke and not (active and active.reduced) then S.sess_apply(st.take)
         elseif cmd == "cancel_box" and S.sess and S.tool ~= 6 and not stroke and not (active and active.reduced) then S.sess_cancel(st.take)
         elseif cmd == "apply_box" then
@@ -4110,7 +4196,7 @@ local function frame()
         elseif cmd == "edit_box" then
             if S.tool == 6 or stroke or not cur_box then S.status = "Edit: select exactly one note (not in Connect notes)"
             elseif S.edit_changed then S.status = "something has changed: Apply or Cancel"
-            elseif pend or S.sess then drop_pend(st.take); S.sess = nil; S.status = "edit mode off"          -- Edit again, before any change: leave edit mode
+            elseif pend or S.sess then drop_pend(st.take); S.sess_close(st.take, S.sess and (S.sess.base or 1)); S.status = "edit mode off"          -- Edit again, before any change: leave edit mode
             else
                 pend = new_pend(st.take, cur_box)          -- box and line in edit mode: dashed box, green line, until Apply
                 S.status = "edit mode: change the line or the box; Apply fixes it"
@@ -5068,6 +5154,39 @@ local function gui()
                 end)
             end
         end
+        local function status_box(sx, sy, sw, sh)          -- the red status text, centred line by line in its box; a faint grey X when there is nothing to say
+            local pushed_f = status_font and (pcall(reaper.ImGui_PushFont, ctx, status_font, 15))
+            reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), 0xD03030FF)
+            local msg = S.status or ""
+            reaper.ImGui_SetCursorPos(ctx, sx, sy)
+            if msg == "" then          -- a big grey X from corner to corner of the status box: this space is empty on purpose
+                local dl = reaper.ImGui_GetWindowDrawList(ctx)
+                local wx, wy = reaper.ImGui_GetWindowPos(ctx)
+                local x0, y0, x1, y1 = wx + sx, wy + sy, wx + sx + sw, wy + sy + sh
+                reaper.ImGui_DrawList_AddLine(dl, x0, y0, x1, y1, 0x6E6E6E70, 1)
+                reaper.ImGui_DrawList_AddLine(dl, x0, y1, x1, y0, 0x6E6E6E70, 1)
+            else          -- the message is centred: broken into lines by words, every line in the middle of the box
+                local function tw(t) local ok, w = pcall(reaper.ImGui_CalcTextSize, ctx, t); return ok and w or #t * 8 end
+                local lines_, cur = {}, ""
+                for para in (msg .. "\n"):gmatch("([^\n]*)\n") do          -- a new line in the message stays a new line
+                    cur = ""
+                    for word in para:gmatch("%S+") do
+                        local try = cur == "" and word or (cur .. " " .. word)
+                        if cur ~= "" and tw(try) > sw then lines_[#lines_ + 1] = cur; cur = word else cur = try end
+                    end
+                    lines_[#lines_ + 1] = cur
+                end
+                local lh = reaper.ImGui_GetTextLineHeight and (reaper.ImGui_GetTextLineHeight(ctx) - 1) or 14          -- lines close together (no item spacing), so four fit in the box
+                for k, l in ipairs(lines_) do
+                    reaper.ImGui_SetCursorPos(ctx, sx + (sw - tw(l)) / 2, sy + (k - 1) * lh)
+                    reaper.ImGui_Text(ctx, l)
+                end
+            end
+            reaper.ImGui_SetCursorPos(ctx, 8, sy + sh - 1)
+            reaper.ImGui_Dummy(ctx, sw, 1)
+            reaper.ImGui_PopStyleColor(ctx)
+            if pushed_f then reaper.ImGui_PopFont(ctx) end
+        end
         local function history_page()          -- the History page: the steps of the edit session; a click goes to that step
             local HL = LAY.history or {}
             local function at(id, d) local e = HL[id] or d; reaper.ImGui_SetCursorPos(ctx, e.x, e.y); return e end
@@ -5075,8 +5194,11 @@ local function gui()
             if reaper.ImGui_Button(ctx, "<##hback", back.w, back.h) then S.page = "main" end
             tip("Back to the main page")
             local tt = at("lbl_title", { x = 50, y = 33 })
-            reaper.ImGui_Text(ctx, "History")
+            reaper.ImGui_Text(ctx, S.tool == 6 and "Connect notes" or "Edit")
+            tip(S.tool == 6 and "The history of the connections: every Connect!, shape, end spot or arrow drag" or "The history of the edit: every stroke, handle change, import, paste or clear until Apply or Cancel")
             local sess = S.tool == 6 and S.gsess or S.sess          -- Connect notes has its own history (the connections)
+            local past = false
+            if not sess and S.tool ~= 6 and S.sess_past then sess = S.sess_past; sess.pos = #sess.hist; past = true end          -- the history after Apply: a click goes back into edit mode at that step
             local function cmd_btn(id, label, hid, d, cmd, enabled)
                 local e = at(id, d)
                 if not enabled then reaper.ImGui_BeginDisabled(ctx) end
@@ -5084,11 +5206,11 @@ local function gui()
                 if not enabled then reaper.ImGui_EndDisabled(ctx) end
             end
             local waiting = S.tool ~= 6 and (pstroke or paste or pend) and true or false
-            cmd_btn("btn_undo", "Undo", "##hundo", { x = 112, y = 30, w = 50, h = 19 }, "undo_box", sess and (sess.pos > 1 or waiting))
-            cmd_btn("btn_redo", "Redo", "##hredo", { x = 166, y = 30, w = 48, h = 19 }, "redo_hist", sess and sess.pos < #sess.hist and not waiting)
-            cmd_btn("btn_apply", "Apply", "##happly", { x = 218, y = 30, w = 56, h = 19 }, "apply_box", sess ~= nil)
-            cmd_btn("btn_cancel", "Cancel", "##hcancel", { x = 278, y = 30, w = 60, h = 19 }, "cancel_box", sess ~= nil)
-            local lst = HL.list or { x = 8, y = 62, w = S.win_w - 16, h = 240 }
+            cmd_btn("btn_undo", "Undo", "##hundo", { x = 112, y = 30, w = 50, h = 19 }, past and sess and ("hist_" .. (sess.pos - 1)) or "undo_box", sess and (sess.pos > 1 or waiting))
+            cmd_btn("btn_redo", "Redo", "##hredo", { x = 166, y = 30, w = 48, h = 19 }, "redo_hist", sess and sess.pos < #sess.hist and not waiting and not past)
+            cmd_btn("btn_apply", "Apply", "##happly", { x = 218, y = 30, w = 56, h = 19 }, "apply_box", sess ~= nil and not past)
+            cmd_btn("btn_cancel", "Cancel", "##hcancel", { x = 278, y = 30, w = 60, h = 19 }, "cancel_box", sess ~= nil and not past)
+            local lst = HL.list or { x = 8, y = 62, w = S.win_w - 16, h = 200 }
             reaper.ImGui_SetCursorPos(ctx, lst.x, lst.y)
             if reaper.ImGui_BeginChild(ctx, "##histlist", lst.w, lst.h) then
                 if not sess and S.tool == 6 then
@@ -5100,15 +5222,18 @@ local function gui()
                         if waiting and i > sess.pos then break end          -- (the steps ahead go as soon as the waiting step is kept)
                         local e = sess.hist[i]
                         local ahead = i > sess.pos
-                        if ahead then reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), 0x8C8C8CFF) end
-                        local txt = string.format("%d   %s%s", i, i == 1 and "start (the take as it was)" or e.name, i == sess.pos and not waiting and "   <" or "")
+                        local col = ahead and 0x8C8C8CFF or (e.applied and 0xF0D040FF) or nil          -- applied steps in yellow, like a written line
+                        if col then reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), col) end
+                        local what = e.name == "start" and "start (the take as it was)" or e.applied and "applied" or ((e.note and (e.note .. "   ") or "") .. e.name)
+                        local txt = string.format("%d   %s%s", i, what, i == sess.pos and not waiting and "   <" or "")
                         if reaper.ImGui_Selectable(ctx, txt .. "##h" .. i, i == sess.pos and not waiting) then reaper.SetExtState("MPEcreator", "cmd", "hist_" .. i, false) end
-                        if ahead then reaper.ImGui_PopStyleColor(ctx, 1) end
+                        if col then reaper.ImGui_PopStyleColor(ctx, 1) end
                     end
                     if waiting then
                         reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), 0x4CD964FF)
                         local wname = pend and "box edit" or paste and "paste" or (pstroke and (pstroke.label or "stroke")) or "step"
-                        reaper.ImGui_Selectable(ctx, string.format("%d   %s (waiting)   <##hw", sess.pos + 1, wname), true)
+                        local wn = S.note_label(sess.take)
+                        reaper.ImGui_Selectable(ctx, string.format("%d   %s%s (waiting)   <##hw", sess.pos + 1, wn and (wn .. "   ") or "", wname), true)
                         reaper.ImGui_PopStyleColor(ctx, 1)
                     end
                 end
@@ -5117,57 +5242,15 @@ local function gui()
             local cap = at("btn_capture", { x = 8, y = lst.y + lst.h + 6, w = 78, h = 19 })
             if reaper.ImGui_Button(ctx, "Capture##hcapture", cap.w, cap.h) then reaper.SetExtState("MPEcreator", "cmd", "capture", false) end
             tip("Writes the curve of the selected note at every step of this edit to a file in the captures folder, for Claude to look at. Press it right after something went wrong. Changes nothing.")
-            reaper.ImGui_SetCursorPos(ctx, 8, lst.y + lst.h + 32)
-            reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), 0xD03030FF)
-            reaper.ImGui_PushTextWrapPos(ctx, S.win_w - 8)
-            reaper.ImGui_TextWrapped(ctx, S.status or "")
-            reaper.ImGui_PopTextWrapPos(ctx)
-            reaper.ImGui_PopStyleColor(ctx, 1)
-            reaper.ImGui_SetCursorPos(ctx, 8, lst.y + lst.h + 82)
-            reaper.ImGui_Dummy(ctx, S.win_w - 16, 1)
+            local sb = HL.status or { x = 8, y = lst.y + lst.h + 34, w = S.win_w - 16, h = 66 }
+            status_box(sb.x, sb.y, sb.w, sb.h)          -- the same red box as on the main page
         end
         if on_settings or S.test_both then settings_page() end
         if on_history or S.test_both then history_page() end
         if not on_settings and not on_history then
-            local pushed_f = status_font and (pcall(reaper.ImGui_PushFont, ctx, status_font, 15))
-            reaper.ImGui_PushStyleColor(ctx, reaper.ImGui_Col_Text(), 0xD03030FF)
-            local pad = 12
-            local ww, wh = reaper.ImGui_GetWindowWidth(ctx), reaper.ImGui_GetWindowHeight(ctx)
-            local msg = S.status or ""
-            do
-                -- the main page has the size of its contents: the red line sits where the layout puts it; a last item at the bottom right fixes the window size
-                local e = LAY.connect.status or part.status          -- one place in both modes: where Connect notes has it (his choice)
-                local sy = e and e.y or 194
-                local sx, sw, sh = e and e.x or 8, e and e.w or 344, e and e.h or 66
-                reaper.ImGui_SetCursorPos(ctx, sx, sy)
-                if msg == "" then          -- a big grey X from corner to corner of the status box: this space is empty on purpose
-                    local dl = reaper.ImGui_GetWindowDrawList(ctx)
-                    local wx, wy = reaper.ImGui_GetWindowPos(ctx)
-                    local x0, y0, x1, y1 = wx + sx, wy + sy, wx + sx + sw, wy + sy + sh
-                    reaper.ImGui_DrawList_AddLine(dl, x0, y0, x1, y1, 0x6E6E6E70, 1)
-                    reaper.ImGui_DrawList_AddLine(dl, x0, y1, x1, y0, 0x6E6E6E70, 1)
-                else          -- the message is centred: broken into lines by words, every line in the middle of the box
-                    local function tw(t) local ok, w = pcall(reaper.ImGui_CalcTextSize, ctx, t); return ok and w or #t * 8 end
-                    local lines_, cur = {}, ""
-                    for para in (msg .. "\n"):gmatch("([^\n]*)\n") do          -- a new line in the message stays a new line
-                        cur = ""
-                        for word in para:gmatch("%S+") do
-                            local try = cur == "" and word or (cur .. " " .. word)
-                            if cur ~= "" and tw(try) > sw then lines_[#lines_ + 1] = cur; cur = word else cur = try end
-                        end
-                        lines_[#lines_ + 1] = cur
-                    end
-                    local lh = reaper.ImGui_GetTextLineHeight and (reaper.ImGui_GetTextLineHeight(ctx) - 1) or 14          -- lines close together (no item spacing), so four fit in the box
-                    for k, l in ipairs(lines_) do
-                        reaper.ImGui_SetCursorPos(ctx, sx + (sw - tw(l)) / 2, sy + (k - 1) * lh)
-                        reaper.ImGui_Text(ctx, l)
-                    end
-                end
-                reaper.ImGui_SetCursorPos(ctx, 8, sy + sh - 1)
-                reaper.ImGui_Dummy(ctx, LAY.width - 16, 1)
-            end
-            reaper.ImGui_PopStyleColor(ctx)
-            if pushed_f then reaper.ImGui_PopFont(ctx) end
+            -- the main page has the size of its contents: the red line sits where the layout puts it; a last item at the bottom right fixes the window size
+            local e = LAY.connect.status or part.status          -- one place in both modes: where Connect notes has it (his choice)
+            status_box(e and e.x or 8, e and e.y or 194, e and e.w or 344, e and e.h or 66)
         end
         reaper.ImGui_End(ctx)
     end
@@ -5182,6 +5265,6 @@ local function main()
 end
 reaper.atexit(remove_overlay)
 if MPECREATOR_TEST then MPECREATOR_TEST.written = function() return written end; MPECREATOR_TEST.sel = function() return sel_cache.list end
-    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.conn = function() return conn end; MPECREATOR_TEST.rs = S.rs; S.test_both = true; S.test_handles = true; MPECREATOR_TEST.S = function() return S end; MPECREATOR_TEST.links = function() local n = 0; for _ in pairs(pers_load(cache.take).link) do n = n + 1 end; return n end; MPECREATOR_TEST.sel_fix = function() return sel_fix end; MPECREATOR_TEST.reset_boxes = function() S.sess = nil; boxes = {}; isel = nil; conn = nil; last_sel = nil; detach_press = false; box_memo = { key = nil, box = nil } end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.runup = function(v) S.runup = v and true or false end; MPECREATOR_TEST.show_box = function(v) if v ~= nil then S.show_box = v end; return S.show_box end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.endpt = function() if endpt_view then return endpt_view.x, endpt_view.y end end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.autoconnect = function(a, b, c, reach, skip) S.ac_seed_a, S.ac_seed_b, S.ac_seed_c = a, b, c; S.ac_reach, S.ac_skip = reach or 3, skip or 0; S.ac_req = true end; MPECREATOR_TEST.preset = function(n) glide_preset_req = n end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
+    MPECREATOR_TEST.active = function() return active end; MPECREATOR_TEST.box = function() return box_view end; MPECREATOR_TEST.pend = function() return pend end; MPECREATOR_TEST.forget = function() PERS = {} end; MPECREATOR_TEST.conn = function() return conn end; MPECREATOR_TEST.rs = S.rs; S.test_both = true; S.test_handles = true; MPECREATOR_TEST.S = function() return S end; MPECREATOR_TEST.links = function() local n = 0; for _ in pairs(pers_load(cache.take).link) do n = n + 1 end; return n end; MPECREATOR_TEST.sel_fix = function() return sel_fix end; MPECREATOR_TEST.reset_boxes = function() S.sess = nil; S.sess_past = nil; boxes = {}; isel = nil; conn = nil; last_sel = nil; detach_press = false; box_memo = { key = nil, box = nil } end; MPECREATOR_TEST.write_now = function(v) S.write_now = v end; MPECREATOR_TEST.runup = function(v) S.runup = v and true or false end; MPECREATOR_TEST.show_box = function(v) if v ~= nil then S.show_box = v end; return S.show_box end; MPECREATOR_TEST.pstroke = function() return pstroke end; MPECREATOR_TEST.endpt = function() if endpt_view then return endpt_view.x, endpt_view.y end end; MPECREATOR_TEST.status = function() return S.status end; MPECREATOR_TEST.import = function(t) import_req = t end; MPECREATOR_TEST.assign = function() assign_req = true end; MPECREATOR_TEST.glide_all = function() glide_req = true end; MPECREATOR_TEST.autoconnect = function(a, b, c, reach, skip) S.ac_seed_a, S.ac_seed_b, S.ac_seed_c = a, b, c; S.ac_reach, S.ac_skip = reach or 3, skip or 0; S.ac_req = true end; MPECREATOR_TEST.preset = function(n) glide_preset_req = n end; MPECREATOR_TEST.glide = function() return glide, glide_draw end
     MPECREATOR_TEST.roundtrip = function(ctl) return dec_ctl(enc_ctl(ctl)) end; MPECREATOR_TEST.activate = function(take, note) activate(take, note) return active.ctl end end   -- for tests/mock_reaper.lua only
 main()
