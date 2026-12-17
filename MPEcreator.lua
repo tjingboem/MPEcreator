@@ -3160,6 +3160,9 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             btn_font = f
         end)
     end
+    if S.yoff > 0 and S.yoff < st.h then          -- nothing of the curves is drawn over the ruler above the notes (his screenshot 17 Dec 2026); the buttons
+        reaper.JS_LICE_FillRect(ov.bm, 0, 0, st.w, S.yoff, 0, 1, "COPY")          -- on the roll are drawn after this, so they stay. Offset Y is where the rows start
+    end
     for _, bt in ipairs(lane_buttons(st.w)) do          -- the lane buttons (always there)
         local held = bt.cmd == "lane_chan" and S.ch_list ~= nil
         reaper.JS_LICE_FillRect(ov.bm, bt.x, bt.y, bt.w, bt.h, held and 0xFFFFD040 or 0xFF8C8C8C, 1, "COPY")
