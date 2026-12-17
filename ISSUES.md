@@ -33,7 +33,7 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 
 ### 5. Manual
 
-- The main-page screenshot in the odt shows the old window.
+(none known)
 
 ## New
 
