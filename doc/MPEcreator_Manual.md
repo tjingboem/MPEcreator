@@ -31,6 +31,7 @@
   - The selection
   - Alt-smoothing
 - Connect notes
+  - Two views of one curve
   - Connect!
   - The seeds, Reach and the shapes
   - The red line
@@ -69,7 +70,7 @@ MPEcreator is a script for REAPER. It was written and tried on **Linux** with KD
 - **Points**: a curve with handles, which you move, bend, add and delete.
 - **Connect notes**: connect one note to another, as a legato: the pitch of the first note bends to the pitch where the second note starts, so the two flow into each other (a portamento, by contrast, moves one pitch to another without playing the second note). Select several notes and press **Connect!**: the notes are connected by chance, with seeds you can keep or roll again, and you shape each glide with presets or with the arrow handle on its red line.
 
-Freehand and Points work on the **white box** around a selected note: in it you stretch, shift, scale and warp the curve, you draw, you import curves from ReaCat and ReaNvelopes, and nothing is final until you press **Apply**. Buttons on the piano roll itself (Edit, Apply, Cancel, Clear curve, Smooth, Copy, Paste, Undo, Redo) do the work, and six buttons at the top right help: Ch? shows the channel of each selected note while you hold it, Pitch, CC74, Pressure, Velocity and Lift show those lanes under the roll.
+Freehand and Points work on the **white box** around a selected note: in it you stretch, shift, scale and warp the curve, you draw, you import curves from ReaCat and ReaNvelopes, and nothing is final until you press **Apply**. Buttons on the piano roll itself (Edit, Apply, Cancel, Clear curve, Smooth, Copy, Paste, Undo, Redo) do the work, and seven buttons at the top right help: Connections? (in Connect notes: Freehand?) shows the other view of the curves while you hold it, Ch? shows the channel of each selected note while you hold it, Pitch, CC74, Pressure, Velocity and Lift show those lanes under the roll.
 
 A vibrato is not a tool of MPEcreator: use the LFO of the instrument, an envelope or REAPER's own LFO, or import a vibrato curve from ReaCat or ReaNvelopes.
 
@@ -154,6 +155,7 @@ The gestures on one page. The base is **Shift+Win** with the left mouse button (
 | Select one note (its white box shows) | Shift+Win click on the note | Its channel is checked at once |
 | Press a button on the roll | Shift+Win click on the button | |
 | Take back an edit after Apply | Ctrl+Z | One Ctrl+Z per written step; Ctrl+Shift+Z brings it back |
+| See the other view of the curves | Hold Connections? (in Connect notes: Freehand?) at the top right | Nothing is written; let go to go back |
 
 **Edit mode (Freehand and Points)**
 
@@ -313,7 +315,9 @@ Clear curve is a button on the roll, not a tool. Select a note and press it. Fre
 
 ### The lane buttons: CC74, Pressure, Velocity, Lift
 
-MPE has more than the pitch. In the top right corner of the roll there are five small buttons that show another lane under the piano roll: **Pitch**, **CC74** (Slide), **Pressure** (Press), **Velocity** (Strike) and **Lift** (the note-off velocity). Press them with Shift+Win and a click, like the other buttons on the roll. You then draw in that lane with REAPER's own tools; MPEcreator does not draw these curves.
+MPE has more than the pitch. In the top right corner of the roll are small buttons. Five of them show another lane under the piano roll: **Pitch**, **CC74** (Slide), **Pressure** (Press), **Velocity** (Strike) and **Lift** (the note-off velocity). Press them with Shift+Win and a click, like the other buttons on the roll. You then draw in that lane with REAPER's own tools; MPEcreator does not draw these curves.
+
+**Connections?**, left of Ch?, is not a lane button either. Hold it and the selected notes show as Connect notes sees them: the red line from each note to the pitch it arrives at, with the ring on the note it connects to. In Connect notes the same button is called **Freehand?**: hold it and the red lines step aside, and the curves show as they are, as Freehand and Points see them, with the white box of the selected note. Let go and you are back. Nothing is written and nothing changes. See Two views of one curve.
 
 **Ch?**, left of Pitch, is not a lane button: hold it (Shift+Win and keep the button down) and the channel number of every selected note shows in yellow under the note, as long as you hold it. Let go and the numbers go. It changes nothing.
 
@@ -336,7 +340,7 @@ Select a note, hold your gesture and drag inside its white box. The curve starts
 
 Switching to Points mode turns the curve inside the white box of the selected note into handles at once, so you can start dragging them without a first click. The white box is the universe: the handles exist only inside it, from its start to its end (the first and last handle sit on the box edges), and an edit changes only that stretch. Make the box smaller first (Shift+Win+Ctrl on its handles) to work on one part. A note with an empty box has nothing to turn into handles; a click on a note still shows the handles of the whole note.
 
-Handles are white squares on the curve, no limit. They are built from the bends the note already has. A note without a bend gets two handles, one at each end.
+Handles are white squares on the curve, no limit. They are built from the bends the note already has. A note without a bend gets two handles, one at each end. The pitch bends in the MIDI are the truth, the handles only show them: when the curve changes another way (Connect notes, Freehand, REAPER's Undo), the handles are built again from the bends, also when you come back to Points.
 
 **Edit first.** The handles belong to edit mode, like the handles of the box: press Edit, then move, add or delete them. Outside edit mode a press on a handle does nothing, and the status line says so. Each change is written at once and becomes a step of the edit session (see The edit session and its steps): Undo goes back one step, Apply ends edit mode, Cancel brings the curve back as it was when you pressed Edit. A stroke that draws a new curve starts edit mode by itself. Where a handle of the curve and a handle of the box are in the same spot, the handle of the curve wins.
 
@@ -379,9 +383,9 @@ Press Edit, add Ctrl to your gesture and drag across a stretch of the note, star
 
 ### The edit session and its steps
 
-Edit mode is one session on the take. It starts when you press Edit, or by itself with the first action: a Freehand stroke, an import, Paste, Clear curve or Smooth. Everything you do until you press **Apply** belongs to the session, on one note or on several: selecting another note does not end it.
+Edit mode is one session on the take. It starts when you press Edit, or by itself with the first action: a Freehand stroke, a stroke in Points, an import, Paste, Clear curve or Smooth. Everything you do until you press **Apply** belongs to the session, on one note or on several: selecting another note does not end it.
 
-- **Steps.** Every finished action is a step: a run of strokes, an import, a paste, Clear curve, a box edit. The **Undo** button goes back one step and stays in the session; **Redo** (it shows up when there is a step to go forward to) goes forward again. If you do something new after going back, the steps ahead are dropped. The session keeps the last 50 steps.
+- **Steps.** Every finished action is a step: a run of strokes, an import, a paste, Clear curve, a box edit, a change of the Points handles (moved, added, deleted, a segment bent). The **Undo** button goes back one step and stays in the session; **Redo** (it shows up when there is a step to go forward to) goes forward again. If you do something new after going back, the steps ahead are dropped. The session keeps the last 50 steps.
 - **The History page.** The **History** button, left of Settings, opens a page with the steps of the session, in order, the current one marked. Click any step and the take goes there, back or forward. A step that waits for Apply shows in green at the end. The page has Undo, Redo, Apply and Cancel too, and the red status line, and the "<" button takes you back to the main page. Without a session the page says so. The **Capture** button under the list writes the curve of the selected note at every step of the session, with the box and the settings, to a text file in the `captures` folder next to the script. Press it right after something went wrong that you cannot repeat; it changes nothing.
 - **Apply.** One click ends the session: all the steps stay, the boxes are fixed (solid).
 - **Cancel.** One click puts the take back as it was when the session started.
@@ -401,6 +405,15 @@ Smooths one stretch of a stroke while you draw it (see Freehand).
 ## Connect notes
 
 Choose the red circle **Connect notes**. The tool makes a note glide to the pitch where another note starts. The two notes are on different channels, so the glide is independent of the next note: it never matters whether the notes touch, overlap or have a gap. Apply and Cancel stay available here, and Undo and Clear curve are on the roll.
+
+### Two views of one curve
+
+What you hear is always the pitch bends in the MIDI. MPEcreator shows them in two ways, and both are true, but neither is the whole story.
+
+- **Freehand and Points** show the curve itself: every movement of the pitch, as it is written, also the small turns on the way.
+- **Connect notes** shows the movement from one pitch to another: the red line from the note to the pitch where the next note starts, in one of its own shapes (a straight line, a bend set by the arrow, a preset). A curve with detail inside, made in Freehand or Points, shows there as the nearest simple red line. It keeps sounding as it is, until you change it in Connect notes: moving the end spot or the arrow, or pressing Connect!, replaces it with a glide.
+
+To see the other view without leaving the mode you work in, hold **Connections?** (in Freehand and Points) or **Freehand?** (in Connect notes) at the top right of the roll.
 
 ### Connect!
 
@@ -608,7 +621,7 @@ What is no longer a setting: Snap is always on; strokes always wait for Apply; t
 
 MPEcreator works together with ReaSnap, but does not need it: without ReaSnap nothing changes.
 
-- **What is remembered.** What ReaSnap remembers are the Connect notes settings of an item: the three seeds that were used, Reach, Unconnected (%) and the allowed shapes. The notes and their pitch bends are MIDI and are part of the item anyway; the settings are what you need to make the same kind of connections again, or to roll the dice from the same starting point. The other settings of MPEcreator (the gesture keys, Snap distance, Settings) stay as they are on your computer and are not part of a snapshot.
+- **What is remembered.** What ReaSnap remembers are the Connect notes settings of an item: the three seeds that were used, Reach, Unconnected (%) and the allowed shapes. The notes and their pitch bends are MIDI and are part of the item anyway; the settings are what you need to make the same kind of connections again, or to roll the dice from the same starting point. They are the settings of the Connect! you applied, also when you went back to an earlier one in the History, or moved a slider after it. The other settings of MPEcreator (the gesture keys, Snap distance, Settings) stay as they are on your computer and are not part of a snapshot.
 - **When it is written.** The settings are put on the item when you press Apply after a Connect!, and when you leave Connect notes while connections made by Connect! are still waiting. The seeds written are the ones that were really used, also when a seed was set to 0 (a new random seed every time). So a plan you liked can always be found back, even if you rolled the dice on a seed of 0.
 - **Capture and Restore.** A ReaSnap Capture takes the settings of every item that has them, together with the settings of the other tools. A Restore puts them back on the items. MPEcreator has a row in the ReaSnap Launcher with its own icon, two notes joined by a red curve. As with the other tools, a Restore does not open any windows by itself: select the item and press S on the MPEcreator row, and MPEcreator opens with the seeds, Reach, Unconnected and the shapes of that snapshot. The status line says that ReaSnap restored them, and they are remembered like settings you typed yourself.
 - **Several windows and Close All.** A window that ReaSnap opens is called MPEcreator #1, #2 and so on in the title bar, so that you can tell them apart. The Close All button of ReaSnap closes the MPEcreator windows of the project it belongs to, and leaves the windows of other projects alone.
@@ -633,6 +646,7 @@ The **Undo** button on the roll does the same as Ctrl+Z, except in three cases. 
 - A curve before the note start or after its end belongs to that note: it is replaced when you draw the note again. MPEcreator stops it at the previous and the next note on the same channel.
 - The note you press on is selected, and stays selected afterwards, so you see which note you work on. A selected note is also the one MPEcreator uses when the mouse is not over a note.
 - Looking at a note changes nothing, but selecting one may: a note on channel 1, or one that overlaps another on its channel, is moved to a free channel (see Channels and resets), and with Tick in front the item may grow by one tick. The curve is only rewritten when you press on the note with the gesture.
+- In edit mode the note stays selected while you work beside it. REAPER can deselect it when you press next to the note (for example Shift+Win+Alt on a handle above or below it); MPEcreator then selects it again at once, so the white box, the handles and edit mode stay. A press on another note selects that note, as always.
 - The red line at the bottom of the window is the status line.
 - Vibrato: see What MPEcreator does.
 

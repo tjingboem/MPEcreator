@@ -3949,5 +3949,80 @@ reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
 SP.test_handles = true
 want_tool = 1; step(4)
 end
+do
+-- (126) the Points handles follow the MIDI (17 Dec 2026, his report): changed in another mode and back to Points, or changed from outside while in
+-- Points (REAPER's Undo), the handles are built again from the bends
+MPECREATOR_TEST.reset_boxes()
+local function bend(ppq, v) return { ppq = ppq, msg = 0xE0, ch = 1, m2 = v & 0x7F, m3 = v >> 7 } end
+local function curve(top) W.ccs = { bend(479, 8192), bend(480, 8192), bend(800, top), bend(1100, 8192), bend(1440, 8192) } end
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 64, sel = true } }
+curve(9500)
+want_tool = 4; step(6)
+local function top() local m = 0; for _, h in ipairs(MPECREATOR_TEST.active().ctl) do m = math.max(m, h.value) end return m end
+check(math.abs(top() - 9500) < 30, "(126) the handles show the curve (" .. top() .. ")")
+want_tool = 1; step(4)
+curve(11000); step(4)          -- (changed in another mode)
+want_tool = 4; step(6)
+check(math.abs(top() - 11000) < 30, "(126) back in Points: the handles follow the changed curve (" .. top() .. ")")
+curve(10000); step(4)          -- (changed from outside while in Points, like REAPER's Undo)
+check(math.abs(top() - 10000) < 30, "(126) a change from outside while in Points: the handles follow (" .. top() .. ")")
+want_tool = 1; step(4)
+end
+do
+-- (127) as (125), but REAPER deselects the note on the RELEASE of the click (gesture already up), after Edit (his report 17 Dec 2026, later)
+MPECREATOR_TEST.reset_boxes()
+local SP = MPECREATOR_TEST.S()
+W.ccs = {}
+W.notes = { { s = 0, e = 960, ch = 1, pitch = 65, sel = true } }
+want_tool = 4; step(6)
+SP.test_handles = false
+for i = 0, 10 do mouse(px(40 + i * 80), py(65) - 40 * math.sin(i / 2), SHIFTWIN); step() end
+mouse(px(840), py(65), 0); step(4)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(6)
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(6)
+check(SP.in_edit, "(127) Edit: edit mode")
+local ac = MPECREATOR_TEST.active()
+local n0 = #ac.ctl
+local h = ac.ctl[math.floor(n0 / 2) + 1]
+local hx, hy = px(h.f * 960), py(65) - (h.value - 8192) / 8192 * 48 * ROWH
+mouse(hx, hy, SHIFTWIN | 16); step(); mouse(hx, hy, 0); W.notes[1].sel = false; step(); step(6)
+check(W.notes[1].sel == true, "(127) the note is selected again")
+check(MPECREATOR_TEST.box() ~= nil and SP.in_edit, "(127) the white box and edit mode stay (" .. tostring(SP.status) .. ")")
+check(MPECREATOR_TEST.active() and #MPECREATOR_TEST.active().ctl == n0 - 1, "(127) the handle is deleted (" .. n0 .. " -> " .. tostring(MPECREATOR_TEST.active() and #MPECREATOR_TEST.active().ctl) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
+SP.test_handles = true
+want_tool = 1; step(4)
+end
+do
+-- (128) the momentary button left of Ch?: "Connections?" in Freehand / Points shows the selected notes as Connect notes sees them,
+-- "Freehand?" in Connect notes shows the real curves and the white box; nothing is written (17 Dec 2026, his idea)
+MPECREATOR_TEST.reset_boxes()
+local SP = MPECREATOR_TEST.S()
+W.log = {}; W.ccs = {}
+W.notes = { { s = 0, e = 400, ch = 1, pitch = 60, sel = true }, { s = 600, e = 900, ch = 2, pitch = 64, sel = false } }
+want_tool = 1; step(6)
+local function peekbtn() for _, b in ipairs(SP.lane_buttons(WIDTH)) do if b.cmd == "lane_peek" then return b end end end
+local b = peekbtn()
+check(b and b.label == "Connections?", "(128) in Freehand the button says Connections? (" .. tostring(b and b.label) .. ")")
+local before = #W.ccs
+local cx, cy = LEFT + b.x + 10, TOP + b.y + 10
+mouse(cx, cy, SHIFTWIN); step(3)
+local _, gd = MPECREATOR_TEST.glide()
+check(SP.peek and gd and #gd == 1 and MPECREATOR_TEST.box() and MPECREATOR_TEST.box().hidden, "(128) held in Freehand: one red connection, the white box hidden (" .. tostring(SP.status) .. ")")
+mouse(cx, cy, 0); step(3)
+_, gd = MPECREATOR_TEST.glide()
+check(not SP.peek and gd == nil and #W.ccs == before, "(128) let go: back to Freehand, nothing written")
+want_tool = 6; step(6)
+b = peekbtn()
+check(b and b.label == "Freehand?", "(128) in Connect notes the button says Freehand? (" .. tostring(b and b.label) .. ")")
+cx, cy = LEFT + b.x + 10, TOP + b.y + 10
+mouse(cx, cy, SHIFTWIN); step(3)
+_, gd = MPECREATOR_TEST.glide()
+check(SP.peek and gd == nil and MPECREATOR_TEST.box() and not MPECREATOR_TEST.box().hidden, "(128) held in Connect notes: no red lines, the white box shows")
+mouse(cx, cy, 0); step(3)
+_, gd = MPECREATOR_TEST.glide()
+check(not SP.peek and gd ~= nil and #W.ccs == before, "(128) let go: the red line is back, nothing written")
+want_tool = 1; step(4)
+end
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

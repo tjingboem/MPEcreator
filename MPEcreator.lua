@@ -1422,16 +1422,20 @@ local function box_buttons(mapper, b, P, roll_w, waiting)
 end
 -- the lane buttons in the top right corner of the roll: they show another lane under the piano roll (REAPER's own "CC: Set CC lane to ..." actions;
 -- a script cannot set the lane in any other way). Lift (the note-off velocity) has no such action: it loads a lane preset (Settings: slot number).
-local LANE_BTN = { { "lane_chan", "Ch?", nil, 36 }, { "lane_pitch", "Pitch", 40366, 44 }, { "lane_slide", "CC74", 40312, 44 }, { "lane_press", "Pressure", 40368, 66 },
+local LANE_BTN = { { "lane_peek", "Connections?", nil, 96 }, { "lane_chan", "Ch?", nil, 36 }, { "lane_pitch", "Pitch", 40366, 44 }, { "lane_slide", "CC74", 40312, 44 }, { "lane_press", "Pressure", 40368, 66 },
                    { "lane_vel", "Velocity", 40237, 64 }, { "lane_lift", "Lift", nil, 38 } }
 local function lane_buttons(roll_w)
+    -- (17 Dec 2026, his idea) the first button is a momentary look at the other view of the same pitch bends: "Connections?" in Freehand and
+    -- Points (the selected notes as Connect notes sees them), "Freehand?" in Connect notes (the real curves, as Freehand and Points see them)
+    local function lw(d) if d[1] == "lane_peek" then return S.tool == 6 and 76 or 96 end return d[4] end
+    local function ll(d) if d[1] == "lane_peek" then return S.tool == 6 and "Freehand?" or "Connections?" end return d[2] end
     local total = 0
-    for _, d in ipairs(LANE_BTN) do total = total + d[4] + 4 end
+    for _, d in ipairs(LANE_BTN) do total = total + lw(d) + 4 end
     local x = roll_w - total - 22          -- (the scroll bar of the roll is at the far right)
     local out = {}
     for _, d in ipairs(LANE_BTN) do
-        out[#out + 1] = { cmd = d[1], label = d[2], x = math.floor(x), y = 4, w = d[4], h = 22, action = d[3] }
-        x = x + d[4] + 4
+        out[#out + 1] = { cmd = d[1], label = ll(d), x = math.floor(x), y = 4, w = lw(d), h = 22, action = d[3] }
+        x = x + lw(d) + 4
     end
     return out
 end
@@ -3197,7 +3201,7 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
         reaper.JS_LICE_FillRect(ov.bm, 0, 0, st.w, S.yoff, 0, 1, "COPY")          -- on the roll are drawn after this, so they stay. Offset Y is where the rows start
     end
     for _, bt in ipairs(lane_buttons(st.w)) do          -- the lane buttons (always there)
-        local held = bt.cmd == "lane_chan" and S.ch_list ~= nil
+        local held = (bt.cmd == "lane_chan" and S.ch_list ~= nil) or (bt.cmd == "lane_peek" and S.peek)
         reaper.JS_LICE_FillRect(ov.bm, bt.x, bt.y, bt.w, bt.h, held and 0xFFFFD040 or 0xFF8C8C8C, 1, "COPY")
         reaper.JS_LICE_FillRect(ov.bm, bt.x + 1, bt.y + 1, bt.w - 2, bt.h - 2, held and 0xFF5A4A10 or 0xFF2B2B2B, 1, "COPY")
         if btn_font then pcall(reaper.JS_LICE_DrawText, ov.bm, btn_font, bt.label, #bt.label, bt.x + 5, bt.y + 3, bt.x + bt.w, bt.y + bt.h) end
@@ -3617,7 +3621,9 @@ local function frame()
         local pn = pick_note(st.take, mapper, rx, ry)
         on_other_ = pn ~= nil and not (pn.s == last_sel.note.s and pn.pitch == last_sel.note.pitch)
     end
-    if S.enabled and S.in_edit and gesture and lost_sel_ and not on_other_ and last_sel and last_sel.take == st.take and S.tool ~= 6 then
+    if gesture then S.gesture_t = reaper.time_precise() end          -- (REAPER may deselect on the release of the click, when the gesture is already up)
+    local recent_ = gesture or (S.gesture_t and reaper.time_precise() - S.gesture_t < 0.4)
+    if S.enabled and S.in_edit and recent_ and lost_sel_ and not on_other_ and last_sel and last_sel.take == st.take and S.tool ~= 6 then
         -- (17 Dec 2026, his report) in edit mode a gesture press beside the note (a Points handle or a box handle above or below it, e.g. Shift+Win+Alt
         -- to delete a handle) made REAPER deselect the note: the white box, the handles and edit mode were gone. The note is selected again at once
         -- and for a moment after (REAPER may deselect on the release too).
@@ -3695,9 +3701,14 @@ local function frame()
         local same_range = same_note and active.lo == cur_box.lo and active.hi == cur_box.hi
         -- Points mode: the curve inside the box of the selected note turns into handles at once (a note picked by hand with a click stays)
         local just_switched = S.tool_prev ~= 4
-        if not same_range and (just_switched or not active or active.take ~= st.take or active.auto or same_note) then
+        -- (17 Dec 2026, his report) the handles are a view of the pitch bends in the MIDI, which are the truth: they are built again when you come
+        -- back to Points and whenever the MIDI changed (Connect notes, Freehand, REAPER's Undo). After a Points edit of its own the handles stored
+        -- with the curve come back exactly (activate uses them when the bends match).
+        local changed = same_range and active.mhash ~= cache.hash and not active.reduced
+        if (not same_range and (just_switched or not active or active.take ~= st.take or active.auto or same_note)) or (same_range and just_switched) or changed then
             activate(st.take, cur_box.note, cur_box.lo, cur_box.hi)
             active.auto = true
+            active.mhash = cache.hash
         end
     end
     if paste and ((paste.hash ~= cache.hash and not stroke) or S.tool == 6) then paste = nil end          -- the MIDI changed (or Connect notes opened): the paste stays as it is
@@ -3890,6 +3901,8 @@ local function frame()
     if btn_cmd == "apply_box" and S.tool ~= 6 and not S.in_edit then btn_cmd = nil end          -- Apply is dim until you are in edit mode
     if lbtn and lbtn.cmd == "lane_chan" then          -- Ch? (16 Dec 2026): a momentary button, the channel of each selected note shows under it while held
         if not lbtn_was then stroke = { tool = 5, kind = "none", chanbtn = true, pts = {}, x0 = rx, y0 = ry } end          -- the press is used up (no stroke when the pointer slides off)
+    elseif lbtn and lbtn.cmd == "lane_peek" then          -- Connections? / Freehand? (17 Dec 2026): momentary, nothing is written
+        if not lbtn_was then stroke = { tool = 5, kind = "none", peekbtn = true, pts = {}, x0 = rx, y0 = ry } end
     elseif lbtn and not lbtn_was then lane_req = lbtn end
     lbtn_was = lbtn ~= nil
     S.ch_list = nil
@@ -3903,6 +3916,15 @@ local function frame()
         end
         S.ch_list = l
         S.status = #l == 0 and "Ch?: no note selected" or string.format("Ch?: %d selected note(s)", #l)
+    end
+    S.peek = (stroke and stroke.peekbtn) and true or false
+    if S.peek and S.tool == 6 then
+        glide_draw = nil
+        S.status = "Freehand?: the curves as they are (what you hear); let go to go back to the connections"
+    elseif S.peek then
+        local items, why = glide_items(st.take, glide_notes(st.take))
+        glide_draw = items
+        S.status = items and string.format("Connections?: %d connection(s) as Connect notes sees them; let go to go back", #items) or ("Connections?: " .. tostring(why or "no connection"))
     end
     btn_was = btn ~= nil
     local cmd = reaper.GetExtState("MPEcreator", "cmd")
@@ -4561,7 +4583,7 @@ local function frame()
         if stroke then written = nil end
         box_view = nil
         if cur_box then
-            box_view = { note = cur_box.note, lo = cur_box.lo, hi = cur_box.hi, A = cur_box.A, At = cur_box.At, Ab = cur_box.Ab, b = cur_box, P = pend, hidden = S.tool == 6, waiting = pstroke ~= nil or paste ~= nil or (active and active.reduced and S.tool == 4) or (glide and glide.written) or false, sess = (S.sess ~= nil and S.tool ~= 6),
+            box_view = { note = cur_box.note, lo = cur_box.lo, hi = cur_box.hi, A = cur_box.A, At = cur_box.At, Ab = cur_box.Ab, b = cur_box, P = pend, hidden = (S.tool == 6) ~= (S.peek or false), waiting = pstroke ~= nil or paste ~= nil or (active and active.reduced and S.tool == 4) or (glide and glide.written) or false, sess = (S.sess ~= nil and S.tool ~= 6),
                          round_drag = (stroke and stroke.tool == 5 and stroke.kind == "move") or false }
             mouse_roll = inside and { x = rx, y = ry } or nil
             if stroke and stroke.tool == 5 and stroke.p and not pend then
@@ -4572,7 +4594,7 @@ local function frame()
         end
         if not stroke then edge_snap_x = nil end
         endpt_view = nil          -- the red end point on the right edge of the box
-        if cur_box and (S.tool == 1 or S.tool == 4) and S.enabled then
+        if cur_box and (S.tool == 1 or S.tool == 4) and S.enabled and not S.peek then
             local ex, ey = endpt_xy(st.take, mapper, cur_box)
             if stroke and stroke.tool == 8 then ey = C.y_from_value(stroke.v, mapper.y(cur_box.note.pitch), mapper.view.rowHeight) end
             local over = conn ~= nil or (stroke and stroke.tool == 8) or (S.tool == 4 and stroke and stroke.kind == "handle" and active and stroke.i == #active.ctl)
@@ -4592,9 +4614,10 @@ local function frame()
         if pend and pend.pre and pend.pre.glo and (preview == nil or preview == pend.pre) then green_range, green_note = { pend.pre.glo, pend.pre.ghi }, pend.pre.note
         elseif pstroke and cur_box then green_range, green_note = { cur_box.lo, cur_box.hi }, cur_box.note
         elseif S.tool == 4 and active and active.take == st.take and active.reduced and active.pre then green_range, green_note = { active.lo, active.hi }, active.note end          -- thinned (and edited) handles wait for Apply: green
-        draw(st, mapper, show, stroke and (stroke.tool == 1 or stroke.kind == "draw" or (stroke.tool == 3 and not S.bypass and not stroke.weaker)) and stroke.pts or nil, S.tool ~= 6 and (preview or (pend and pend.pre) or (S.tool == 4 and active and active.reduced and active.take == st.take and active.pre) or written) or nil, S.show and faint_curves(st.take, mapper, st.w, S.tool == 6) or nil,
-             S.tool == 4 and active and active.take == st.take and active or nil,
-             S.show_sel and S.tool ~= 6 and selected_curves(st.take, (stroke and stroke.note) or (pend and pend.pre and find_note(st.take, pend.b.note))) or nil,
+        local vconn = (S.tool == 6) ~= (S.peek or false)          -- the view drawn: Connect notes, or Freehand / Points (the momentary button swaps them)
+        draw(st, mapper, show, stroke and (stroke.tool == 1 or stroke.kind == "draw" or (stroke.tool == 3 and not S.bypass and not stroke.weaker)) and stroke.pts or nil, not vconn and not S.peek and (preview or (pend and pend.pre) or (S.tool == 4 and active and active.reduced and active.take == st.take and active.pre) or written) or nil, S.show and faint_curves(st.take, mapper, st.w, vconn) or nil,
+             S.tool == 4 and not S.peek and active and active.take == st.take and active or nil,
+             S.show_sel and not vconn and selected_curves(st.take, (stroke and stroke.note) or (pend and pend.pre and find_note(st.take, pend.b.note))) or nil,
              S.snap and inside and snap_dots(mapper, rx, ry, 50) or nil, stroke and snap_hit or nil)
     end
 end
