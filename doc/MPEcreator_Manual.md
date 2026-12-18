@@ -657,6 +657,8 @@ The **Undo** button on the roll does the same as Ctrl+Z, except in three cases. 
 | The whole edit at once | No: one step per press | Cancel: back to the start of the edit or the last Apply |
 | After closing MPEcreator | Still there (it is REAPER's) | Gone |
 
+To take back a whole edit after Apply, use the History page, not Ctrl+Z: click the step before the edit and Apply. Ctrl+Z takes back one written step at a time, and once it has changed the MIDI, the History page has nothing left to go back to.
+
 ## Things to know
 
 - MPEcreator edits the active take of the MIDI editor.

@@ -24,7 +24,7 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 
 ### 3. Missing (something you expect is not there)
 
-- REAPER's own Undo (Ctrl+Z) after Apply takes back one step of the edit session, not the whole session in one go.
+- REAPER's own Undo (Ctrl+Z) after Apply takes back one step of the edit session, not the whole session in one go. 18 Dec, his decision: not a fault. The History page goes back over the whole edit after Apply; the manual says so (Ctrl+Z or the History page). CLOSED.
 - 18 Dec - any mode - an item with lots of notes - nothing is written; red line: "this note has no channel of its own and none is free: this note is on channel 1 (10 note(s) overlap it on that channel); channels in use: 1 2 ... 16". More notes sound at once than there are member channels (15), so the note cannot get a channel of its own. His word: think about this later. His idea (18 Dec): a warning plus a way out. SOLVED 18 Dec (a channel free while the note sounds, release included; the red line names the release time and two items as ways out), tested by him. (Corrections #62)
 
 
