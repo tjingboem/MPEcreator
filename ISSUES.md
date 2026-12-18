@@ -22,6 +22,8 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 
 - 18 Dec - any mode - the last note of an item, with a release - the pitch went back to 0 one tick before the item edge while the release was still sounding (the 17 Dec fix, 0db127e). His rule: make the item longer, to the end of the release time of Settings. BUILT 18 Dec (S.item_grow in write_curve, also over the start of the next item, his choice; a locked item is still cut). Test 137. His first try (18 Dec): the item grew but the source stayed short (triangles at the old end) and the curve was refused; cause measured in REAPER (the stream read before the growth put the old end back); fixed the same evening; CONFIRMED by him in REAPER (18 Dec).
 
+- 18 Dec - Freehand - a line on the last note, then Apply - the release after the note was drawn as a slow slope down to 0 (it sounded right: the MIDI holds, then drops; capture_20261218_215508). Only the drawing: a held point 1 tick after a sloping one was skipped. FIXED (test 138), CONFIRMED by him in REAPER (18 Dec).
+
 ### 3. Missing (something you expect is not there)
 
 (none known)

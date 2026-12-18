@@ -4317,5 +4317,27 @@ reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
 W.notes[1].sel = false; MPECREATOR_TEST.reset_boxes(); MPECREATOR_TEST.write_now(true); step(2)
 W.ccs = {}; W.notes = { { s = 0, e = 960, ch = 0, pitch = 60, sel = false } }; step(3)
 end
+do
+-- (138) his screenshot 18 Dec 2026: the release after the last note was drawn as a slow slope to 0, while the MIDI held it (square) and then
+-- jumped. The drawing skipped a point less than a pixel from the one before (2113 and 2114: the last value is written twice, the second one
+-- held), so the held point was dropped and the line ran on from the sloping one. A held point is never skipped now.
+local SX = MPECREATOR_TEST.S(); local sr = SX.show_release; SX.show_release = true
+MPECREATOR_TEST.reset_boxes()
+local function cc(p, v, shape) return { ppq = p, msg = 0xE0, ch = 2, m2 = (8192 + v) & 127, m3 = (8192 + v) >> 7, shape = shape } end
+W.notes = { { s = 211, e = 614, ch = 2, pitch = 62, sel = true } }
+W.ccs = { cc(210, -160, 1), cc(270, -113, 1), cc(508, 73, 1), cc(554, 115, 1), cc(613, 168, 1), cc(614, 168, 0), cc(3270, 0, 0) }
+want_tool = 1; step(6)
+local lines, keep = {}, reaper.JS_LICE_Line
+reaper.JS_LICE_Line = function(bm, x1, y1, x2, y2) lines[#lines + 1] = { x1, y1, x2, y2 } end
+step(2)
+reaper.JS_LICE_Line = keep
+local long, sloped = 0, 0
+for _, l in ipairs(lines) do
+    if l[3] - l[1] > 500 then long = long + 1; if math.abs(l[4] - l[2]) > 0.5 then sloped = sloped + 1 end end
+end
+check(long > 0 and sloped == 0, "(138) the release after the curve is drawn flat (held), not as a slope (" .. long .. " long lines, " .. sloped .. " sloped)")
+SX.show_release = sr
+MPECREATOR_TEST.reset_boxes(); W.ccs = {}; W.notes = { { s = 0, e = 960, ch = 0, pitch = 60, sel = false } }; step(3)
+end
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

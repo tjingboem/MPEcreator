@@ -3358,7 +3358,7 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
             for ip, p in ipairs(f.pts) do
                 local x, y = mapper.x(p.ppq), C.y_from_value(p.value, base, rh)
                 if px and px > ov.w + 2 then break end          -- (the points run left to right: the rest is off the roll)
-                if px and ip < np and math.abs(x - px) < 1 and math.abs(y - py) < 1 and not (pp and pp.square) then goto next_faint end          -- less than a pixel further: one line covers both
+                if px and ip < np and math.abs(x - px) < 1 and math.abs(y - py) < 1 and not (pp and pp.square) and not p.square then goto next_faint end          -- (a held point is never skipped: it carries the hold to the next one)          -- less than a pixel further: one line covers both
                 if px and not S.off_screen(px, py, x, y) then
                     local a = (f.note.muted and 0.45 or 1) * (fcol ~= 0xFFBBBBBB and 0.85 or 1)
                     if pp and pp.square and y ~= py then          -- a held value: flat, then the step (as REAPER draws it)
@@ -3434,7 +3434,7 @@ local function draw(st, mapper, note, pts, curve, faint, handles, selcurves, dot
         for ie, e in ipairs(evs) do
             local x, y = mapper.x(e.ppq), C.y_from_value(e.value, base, mapper.view.rowHeight)
             if px and px > ov.w + 2 then break end          -- (left to right: the rest is off the roll)
-            if px and not dashed and ie < ne and math.abs(x - px) < 1 and math.abs(y - py) < 1 and not pe.square then goto next_yellow end          -- less than a pixel further
+            if px and not dashed and ie < ne and math.abs(x - px) < 1 and math.abs(y - py) < 1 and not pe.square and not e.square then goto next_yellow end          -- (a held point is never skipped: skipping it drew the release as a slope, 18 Dec)          -- less than a pixel further
             if px and (dashed or not S.off_screen(px, math.min(py, y), x, math.max(py, y))) then
                 if not dashed then
                     if pe.square and y ~= py then          -- a held value (square shape): flat, then the step
