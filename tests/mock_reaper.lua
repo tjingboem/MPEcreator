@@ -885,7 +885,7 @@ check(dev_between(300, 600) > mid0 * 1.5, "the dot edit is already in the pitch 
 reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 local mid1, out1 = dev_between(300, 600), dev_between(0, 100)
 check(mid1 > mid0 * 1.5, "Apply: the part under the dot is stronger (" .. mid0 .. " -> " .. mid1 .. ")")
-check(out1 < out0 * 1.45, "...and the ends hardly change (" .. out0 .. " -> " .. out1 .. ")")
+check(out1 / out0 < mid1 / mid0, "...and the ends change less than the part under the dot (" .. out0 .. " -> " .. out1 .. ", middle " .. mid0 .. " -> " .. mid1 .. ")")          -- 18 Dec 2026: scaling is edge to edge now, so the ends move a little too
 check(MPECREATOR_TEST.pend() == nil, "the waiting edit is gone after Apply")
 -- Cancel
 bx = MPECREATOR_TEST.box()
@@ -4252,6 +4252,43 @@ dense(true)
 check(W.notes[1].ch >= 1, "(135) without a release hold the note gets a member channel too (" .. W.notes[1].ch .. ")")
 SD.hold_s, SD.hold_on = hold_was, on_was
 W.notes[1].sel = false; MPECREATOR_TEST.reset_boxes(); step(2)
+W.ccs = {}; W.notes = { { s = 0, e = 960, ch = 0, pitch = 60, sel = false } }; step(3)
+end
+do
+-- (136) scaling is from edge to edge (his rule, 18 Dec 2026: "Scaling must be from top to top"; his screenshots: a straight line through the
+-- middle of the note, the bottom edge dragged down, the line bent at the pitch line): a straight line stays straight, the top stays where it was
+MPECREATOR_TEST.reset_boxes()
+MPECREATOR_TEST.write_now(false)
+local S136 = MPECREATOR_TEST.S()
+S136.test_handles = true
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 1, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+mouse(px(480), py(60) + 30, SHIFTWIN); step()
+for i = 1, 12 do mouse(px(480 + i * 80), py(60) + 30 - 5 * i, SHIFTWIN); step() end
+mouse(px(1440), py(60) - 30, 0); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+local function bends136() local o = {} for _, c in ipairs(ccs_on(1)) do if c.ppq >= 480 and c.ppq <= 1440 then o[#o + 1] = { ppq = c.ppq, v = (c.m2 | (c.m3 << 7)) - 8192 } end end table.sort(o, function(a, b) return a.ppq < b.ppq end) return o end
+local function straightness(t)          -- the largest distance of a bend from the line between the first and the last
+  local a, z, m = t[1], t[#t], 0
+  for _, c in ipairs(t) do m = math.max(m, math.abs(c.v - (a.v + (z.v - a.v) * (c.ppq - a.ppq) / (z.ppq - a.ppq)))) end
+  return m
+end
+local b0 = bends136()
+check(#b0 >= 4 and b0[1].v < -200 and b0[#b0].v > 200 and straightness(b0) < 40, "(136) setup: a straight line from below to above the pitch line (" .. #b0 .. " bends, off the line " .. (#b0 > 1 and straightness(b0) or -1) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+local bx = MPECREATOR_TEST.box()
+local hB = bx.Ab / 8192 * 48 * ROWH
+local xm = px((bx.lo + bx.hi) / 2)
+local cy = py(60)
+mouse(xm, cy + hB + 14, SHIFTWIN); step(); mouse(xm, cy + hB * 1.5 + 14, SHIFTWIN); step(); mouse(xm, cy + hB * 2 + 14, SHIFTWIN); step(); mouse(xm, cy + hB * 2 + 14, 0); step(8)
+local P = MPECREATOR_TEST.pend()
+local b1 = bends136()
+check(P and P.kb > 1.3, "(136) the bottom edge was dragged down (kb " .. tostring(P and P.kb) .. ")")
+check(#b1 >= 4 and straightness(b1) < 60, "(136) the line is still straight (off the line " .. (#b1 > 1 and straightness(b1) or -1) .. ")")
+check(#b1 >= 4 and math.abs(b1[#b1].v - b0[#b0].v) < 40 and b1[1].v < b0[1].v * 1.3, "(136) the top end stays, the bottom end goes down (" .. b0[1].v .. " -> " .. tostring(b1[1] and b1[1].v) .. ", " .. b0[#b0].v .. " -> " .. tostring(b1[#b1] and b1[#b1].v) .. ")")
+reaper.SetExtState("MPEcreator", "cmd", "cancel_box", false); step(6)
+W.notes[1].sel = false; MPECREATOR_TEST.reset_boxes(); MPECREATOR_TEST.write_now(true); step(2)
 W.ccs = {}; W.notes = { { s = 0, e = 960, ch = 0, pitch = 60, sel = false } }; step(3)
 end
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))

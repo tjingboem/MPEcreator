@@ -1445,7 +1445,10 @@ local function pend_events(P)
         out[n + 1] = { ppq = ppq, value = v }
     end
     local pts = {}
-    for _, p in ipairs(b.pts) do pts[#pts + 1] = { u = (p.ppq - b.lo) / span, v = p.value } end
+    for i, p in ipairs(b.pts) do
+        -- the neutral reset one tick before the note (the start of a lead-in) stays neutral when the box is scaled
+        pts[#pts + 1] = { u = (p.ppq - b.lo) / span, v = p.value, reset = (i == 1 and p.ppq < b.note.s and p.value == 8192) or nil }
+    end
     for _, d in ipairs(P.dots) do                  -- a point at every dot, so the scale can change between the original points
         local ppq = b.lo + d.u * span
         pts[#pts + 1] = { u = d.u, v = C.value_at(b.pts, ppq) }
@@ -1458,8 +1461,16 @@ local function pend_events(P)
     for _, p in ipairs(pts) do
         local u2 = pl(wk, p.u, 1, 2)
         local dev = p.v - 8192
-        local k = dev >= 0 and pl(tk, u2, 1, 2) * P.kt or pl(bk, u2, 1, 2) * P.kb
-        local ppq, v = clo + u2 * (P.hi2 - P.lo2), 8192 + dev * k + dv
+        -- scaling stretches the curve from edge to edge (his rule, 18 Dec 2026: "scaling must be from top to top"): the box's old bottom and top
+        -- (B, T) go to the new ones (B2, T2) and every value in between moves in proportion, so a straight line stays straight and the edge
+        -- that is not dragged stays where it is. A box without a curve (flat) keeps the old rule (each side scaled from the pitch line).
+        local T, B = (b.At or 0), -(b.Ab or 0)
+        local T2, B2 = T * pl(tk, u2, 1, 2) * P.kt, B * pl(bk, u2, 1, 2) * P.kb
+        local nd
+        if p.reset then nd = 0
+        elseif T - B >= 1 and not b.flat then nd = B2 + (dev - B) * (T2 - B2) / (T - B)
+        else nd = dev * (dev >= 0 and pl(tk, u2, 1, 2) * P.kt or pl(bk, u2, 1, 2) * P.kb) end
+        local ppq, v = clo + u2 * (P.hi2 - P.lo2), 8192 + nd + dv
         if ppq < ns then
             before = { ppq, v }
         else
