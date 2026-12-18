@@ -18,11 +18,7 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 
 ### 2. Wrong result (it does something, but not what it should)
 
-- 17 Dec - any mode - Clear curve, the channel tidy-up and the note reset on the last note of an item - they do not stop at the item's right edge, so a write past it can fail (REAPER keeps nothing there). Only the stroke writes (write_curve) stop there since 17 Dec (0db127e). Found by Claude, not seen by him yet.
-
-- 18 Dec - any mode - the last note of an item, with a release - the pitch went back to 0 one tick before the item edge while the release was still sounding (the 17 Dec fix, 0db127e). His rule: make the item longer, to the end of the release time of Settings. BUILT 18 Dec (S.item_grow in write_curve, also over the start of the next item, his choice; a locked item is still cut). Test 137. His first try (18 Dec): the item grew but the source stayed short (triangles at the old end) and the curve was refused; cause measured in REAPER (the stream read before the growth put the old end back); fixed the same evening; CONFIRMED by him in REAPER (18 Dec).
-
-- 18 Dec - Freehand - a line on the last note, then Apply - the release after the note was drawn as a slow slope down to 0 (it sounded right: the MIDI holds, then drops; capture_20261218_215508). Only the drawing: a held point 1 tick after a sloping one was skipped. FIXED (test 138), CONFIRMED by him in REAPER (18 Dec).
+(none known)
 
 ### 3. Missing (something you expect is not there)
 
@@ -41,6 +37,9 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 
 ## Done
 
+- 17 Dec - any mode - Clear curve, the channel tidy-up and the note reset on the last note of an item - they do not stop at the item's right edge, so a write past it can fail (REAPER keeps nothing there). Only the stroke writes (write_curve) stop there since 17 Dec (0db127e). Found by Claude, not seen by him yet. 18 Dec: CLOSED (his word): since ff6bfb3 the item grows to hold the release, so nothing is written past the edge any more; he could Clear curve on the last note.
+- 18 Dec - any mode - the last note of an item, with a release - the pitch went back to 0 one tick before the item edge while the release was still sounding (the 17 Dec fix, 0db127e). His rule: make the item longer, to the end of the release time of Settings. BUILT 18 Dec (S.item_grow in write_curve, also over the start of the next item, his choice; a locked item is still cut). Test 137. His first try (18 Dec): the item grew but the source stayed short (triangles at the old end) and the curve was refused; cause measured in REAPER (the stream read before the growth put the old end back); fixed the same evening; CONFIRMED by him in REAPER (18 Dec).
+- 18 Dec - Freehand - a line on the last note, then Apply - the release after the note was drawn as a slow slope down to 0 (it sounded right: the MIDI holds, then drops; capture_20261218_215508). Only the drawing: a held point 1 tick after a sloping one was skipped. FIXED (test 138), CONFIRMED by him in REAPER (18 Dec).
 - 18 Dec - History page - no layout of its own in ReaLayout (the places are set in the code). DROPPED on his word: the page has nothing to arrange.
 - REAPER's own Undo (Ctrl+Z) after Apply takes back one step of the edit session, not the whole session. 18 Dec, his decision: not a fault; the History page goes back over the whole edit, the manual says so (fd50507).
 - 18 Dec - any mode - an item with lots of notes - nothing is written, "no channel of its own and none is free". SOLVED 18 Dec (72aed80): a channel free while the note sounds, release included; the red line names the release time and two items as ways out. Tested by him. (Corrections #62)
