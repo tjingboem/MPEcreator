@@ -18,19 +18,17 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 
 ### 2. Wrong result (it does something, but not what it should)
 
+- 17 Dec - any mode - Clear curve, the channel tidy-up and the note reset on the last note of an item - they do not stop at the item's right edge, so a write past it can fail (REAPER keeps nothing there). Only the stroke writes (write_curve) stop there since 17 Dec (0db127e). Found by Claude, not seen by him yet.
 
-- 13 Dec - Freehand - scale the box (top or bottom handle) - the start of the stroke stays attached to the middle of the pitch instead of scaling with the rest. A fix for the first and last bend is in (13 Dec). 14 Dec: it happens now and then, not yet known when, so it cannot be repeated yet. When it happens: History page, Capture, and say the file name. (TODO.md: OPEN ISSUE 13 Dec) 17 Dec, his rule: acceptable when only the bend one tick before the note stays at the middle and the value AT the note start is already right (the jump then happens before the sound). Not acceptable: a rapid glide from the middle at the very start of the sound. Preferred: the curve starts where it was drawn or imported. So when it happens, the Capture tells which of the two it is: the bend at note start - 1 only (fine) or the bend at the note start or after it (the real fault). 18 Dec, his screenshots (a straight line through the middle of the note, the bottom edge dragged down: the line bent at the pitch line) and his rule "scaling must be from top to top": FIXED, the top and bottom handles now scale from edge to edge (a straight line stays straight); the neutral reset before the note stays neutral. CONFIRMED by him in REAPER (18 Dec): SOLVED.
-
+- 18 Dec - any mode - the last note of an item, with a release - the pitch went back to 0 one tick before the item edge while the release was still sounding (the 17 Dec fix, 0db127e). His rule: make the item longer, to the end of the release time of Settings. BUILT 18 Dec (S.item_grow in write_curve, also over the start of the next item, his choice; a locked item is still cut). Test 137. His first try (18 Dec): the item grew but the source stayed short (triangles at the old end) and the curve was refused; cause measured in REAPER (the stream read before the growth put the old end back); fixed the same evening; CONFIRMED by him in REAPER (18 Dec).
 
 ### 3. Missing (something you expect is not there)
 
-- REAPER's own Undo (Ctrl+Z) after Apply takes back one step of the edit session, not the whole session in one go. 18 Dec, his decision: not a fault. The History page goes back over the whole edit after Apply; the manual says so (Ctrl+Z or the History page). CLOSED.
-- 18 Dec - any mode - an item with lots of notes - nothing is written; red line: "this note has no channel of its own and none is free: this note is on channel 1 (10 note(s) overlap it on that channel); channels in use: 1 2 ... 16". More notes sound at once than there are member channels (15), so the note cannot get a channel of its own. His word: think about this later. His idea (18 Dec): a warning plus a way out. SOLVED 18 Dec (a channel free while the note sounds, release included; the red line names the release time and two items as ways out), tested by him. (Corrections #62)
-
+(none known)
 
 ### 4. Confusing (it works, but it is hard to know what to do)
 
-- The History page has no layout of its own in ReaLayout yet (the places are set in the code).
+(none known)
 
 ### 5. Manual
 
@@ -41,6 +39,10 @@ Put new lines under **New** at the bottom. Claude sorts them into the groups bel
 
 ## Done
 
+- 18 Dec - History page - no layout of its own in ReaLayout (the places are set in the code). DROPPED on his word: the page has nothing to arrange.
+- REAPER's own Undo (Ctrl+Z) after Apply takes back one step of the edit session, not the whole session. 18 Dec, his decision: not a fault; the History page goes back over the whole edit, the manual says so (fd50507).
+- 18 Dec - any mode - an item with lots of notes - nothing is written, "no channel of its own and none is free". SOLVED 18 Dec (72aed80): a channel free while the note sounds, release included; the red line names the release time and two items as ways out. Tested by him. (Corrections #62)
+- 13 Dec - Freehand - scale the box (top or bottom handle) - the start of the stroke stays attached to the middle of the pitch. SOLVED 18 Dec (468e906), his rule "scaling must be from top to top": the top and bottom handles scale from edge to edge, a straight line stays straight, the neutral reset before the note stays neutral. Tested by him.
 - 17 Dec - Freehand - a stroke or an import on the last note of an item - refused: no free member channel (capture_20261217_163609). Cause: the 2 s release hold after the note lay past the item's right edge, REAPER kept nothing there, the count check failed and the MIDI was put back; the message was wrong. His fix (built, test 132, CONFIRMED by him in REAPER): the hold stops and the pitch goes to neutral one tick before the item edge; a curve past the edge ends there. A failed write now says so with the counts (S.refused_msg), Capture records the item end.
 - 17 Dec - History - click Apply - the History page is empty: the steps are gone (his question). Built 17 Dec on his choice: the history runs past Apply (test 131); CONFIRMED by him in REAPER.
 - 16 Dec - any mode - move a note to another channel by hand (right-click in REAPER), close after a note on that channel that has a curve - the earlier note's held pitch (release time, e.g. 2 s) carries into the moved note: no reset to 0 just before it, and the jump back to 0 lands inside it. Found by Claude reading the code (his question), not seen yet. When MPEcreator writes a curve and the next note on the channel is already there, it is right: the hold stops and the reset goes in one tick before that note (write_curve: `lim`, `next_reset`). Only a note that arrives on the channel later is not handled. Fix proposed; was ON HOLD on his word. 17 Dec: BUILT on his word (`S.tidy_channels`: bends come along, the earlier hold is cut, a neutral on the old channel; undo guard: a bend one tick before the note on its new channel = already there; notes this script moved itself are not cut). Mock test 129. CONFIRMED by him in REAPER 17 Dec. Corrections #61.

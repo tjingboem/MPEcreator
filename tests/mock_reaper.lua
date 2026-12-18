@@ -28,6 +28,8 @@ R.MarkProjectDirty = R.MarkProjectDirty or function() end
 local ITEMV = { C_LOCK = 1, B_LOOPSRC = 0, D_POSITION = 10.0, D_LENGTH = 20.0 }          -- locked: the run-up of a first note is left out of the other tests
 R.GetMediaItemInfo_Value = function(_, k) return ITEMV[k] or 0 end
 R.SetMediaItemInfo_Value = function(_, k, v) ITEMV[k] = v; return true end
+R.TimeMap2_timeToQN = function(_, t) return t * 2 end          -- 120 bpm
+R.MIDI_SetItemExtents = function(_, sq, eq) ITEMV.D_POSITION = sq / 2; ITEMV.D_LENGTH = (eq - sq) / 2; return true end
 R.GetMediaItemTakeInfo_Value = function(_, k) if k == "D_PLAYRATE" then return 1 end return 0 end
 R.UpdateItemInProject = function() end
 MOCK_ITEMV = ITEMV
@@ -4141,6 +4143,30 @@ for _, c in ipairs(ccs_on(3)) do maxp = math.max(maxp, c.ppq); if c.ppq == 1999 
 check(#ccs_on(3) > 2 and maxp <= 1999, "(132) nothing is written past the item's edge (" .. #ccs_on(3) .. " bends, last at " .. maxp .. ")")
 check(at_edge == 8192, "(132) the pitch goes back to neutral just before the edge (" .. tostring(at_edge) .. ")")
 MOCK_ITEMV.D_POSITION, MOCK_ITEMV.D_LENGTH = p0, l0
+MPECREATOR_TEST.reset_boxes(); W.ccs = {}; step(3)
+end
+do
+-- (137) his rule 18 Dec 2026: the release must not be cut off by the item's edge; an item that is not locked grows to the end of the release
+-- (the release time of Settings) instead. A locked item is still cut as in (132).
+MPECREATOR_TEST.reset_boxes(); MPECREATOR_TEST.write_now(true)
+local p0, l0, k0 = MOCK_ITEMV.D_POSITION, MOCK_ITEMV.D_LENGTH, MOCK_ITEMV.C_LOCK
+MOCK_ITEMV.D_POSITION, MOCK_ITEMV.D_LENGTH, MOCK_ITEMV.C_LOCK = 0, 2000 / 1920, 0          -- the item ends at tick 2000, not locked
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 3, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(6)
+mouse(px(500), py(60) - 10, SHIFTWIN); step()
+for i = 1, 10 do mouse(px(500 + i * 90), py(60) - 10 - i * 3, SHIFTWIN); step() end
+mouse(px(1400), py(60) - 40, 0); step(8)
+local maxp, jump_at = -1, nil
+for _, c in ipairs(ccs_on(3)) do
+    maxp = math.max(maxp, c.ppq)
+    if c.ppq > 1440 and (c.m2 | (c.m3 << 7)) == 8192 then jump_at = c.ppq end
+end
+local hold = MPECREATOR_TEST.S().hold_s or 2
+local want = 1440 + math.floor(hold * 1920 + 0.5)
+check(jump_at and math.abs(jump_at - want) <= 2, "(137) the release is held for the whole release time, not cut at the old edge (jump at " .. tostring(jump_at) .. ", want about " .. want .. ")")
+check(MOCK_ITEMV.D_LENGTH * 1920 >= maxp + 1, "(137) the item grew to hold the release (ends at tick " .. math.floor(MOCK_ITEMV.D_LENGTH * 1920) .. ", last bend " .. maxp .. ")")
+MOCK_ITEMV.D_POSITION, MOCK_ITEMV.D_LENGTH, MOCK_ITEMV.C_LOCK = p0, l0, k0
 MPECREATOR_TEST.reset_boxes(); W.ccs = {}; step(3)
 end
 do

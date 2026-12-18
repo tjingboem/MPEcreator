@@ -528,7 +528,46 @@ S.item_last = function(take)
     if not item then return nil end
     if reaper.GetMediaItemInfo_Value(item, "B_LOOPSRC") == 1 then return nil end          -- (a looped item: its source length is what counts; left alone)
     local e = reaper.GetMediaItemInfo_Value(item, "D_POSITION") + reaper.GetMediaItemInfo_Value(item, "D_LENGTH")
+    local se = S.src_end(take, item)
+    if se and se < e then e = se end          -- an item longer than its MIDI source (triangles inside the item): the source end counts
     return math.floor(reaper.MIDI_GetPPQPosFromProjTime(take, e)) - 1
+end
+-- S.src_end(take, item): project time where the take's MIDI source ends (start offset 0, rate 1 assumed); nil when it cannot be read
+S.src_end = function(take, item)
+    if not (reaper.GetMediaItemTake_Source and reaper.GetMediaSourceLength) then return nil end
+    local src = reaper.GetMediaItemTake_Source(take)
+    if not src then return nil end
+    local l, isqn = reaper.GetMediaSourceLength(src)
+    if not l or l <= 0 then return nil end
+    local pos = reaper.GetMediaItemInfo_Value(item, "D_POSITION")
+    if isqn then
+        if not (reaper.TimeMap2_timeToQN and reaper.TimeMap2_QNToTime) then return nil end
+        return reaper.TimeMap2_QNToTime(0, reaper.TimeMap2_timeToQN(0, pos) + l)
+    end
+    return pos + l
+end
+-- S.item_grow(take, ppq): make the item end at the tick ppq (only longer, never shorter); not for locked or looped items. MIDI_SetItemExtents
+-- (REAPER's call for MIDI items, it lengthens the source too; measured 18 Dec: D_LENGTH alone does not, so there is no fallback). Sets S.grown = seconds added, for the status.
+S.item_grow = function(take, ppq)
+    local item = reaper.GetMediaItemTake_Item and reaper.GetMediaItemTake_Item(take)
+    if not item then return false end
+    local function iv(k) return reaper.GetMediaItemInfo_Value(item, k) end
+    if (math.floor(iv("C_LOCK")) & 1) == 1 or iv("B_LOOPSRC") == 1 then return false end
+    local pos, len = iv("D_POSITION"), iv("D_LENGTH")
+    local t_end = reaper.MIDI_GetProjTimeFromPPQPos(take, ppq)
+    local have = pos + len
+    local se = S.src_end(take, item)
+    if se and se < have then have = se end          -- a source shorter than the item is made long again too
+    if not (t_end > have) then return false end
+    t_end = math.max(t_end, pos + len)          -- never shorter than the item is
+    if not (reaper.MIDI_SetItemExtents and reaper.TimeMap2_timeToQN) then return false end          -- D_LENGTH alone leaves the source short
+    local qp = reaper.TimeMap2_timeToQN(0, pos)
+    -- a source already shorter than the item: the same extents again change nothing (measured), so first back to the source end, then out
+    if se and se < pos + len - 1e-6 then reaper.MIDI_SetItemExtents(item, qp, reaper.TimeMap2_timeToQN(0, se)) end
+    reaper.MIDI_SetItemExtents(item, qp, reaper.TimeMap2_timeToQN(0, t_end))
+    reaper.UpdateItemInProject(item)
+    S.grown = iv("D_LENGTH") - len
+    return S.grown > 0
 end
 -- The MPE set (his rule, the lane buttons of the roll): Pitch, CC74, Pressure, Velocity, Lift. Velocity and Lift are inside the note; pitch
 -- bend, CC74 and channel pressure are channel messages, and when a note changes channel they go with it. S.is_slide_press(e, ch): a CC74 or
@@ -902,6 +941,24 @@ local function write_curve(take, note, events, label, lead)
     -- nothing is written past the item's right edge (REAPER would not keep it); a curve that runs on past it ends one tick before the edge,
     -- so the jump back to neutral still fits at the edge
     local edge = S.item_last(take)
+    -- 18 Dec 2026 (his rule): the release must not be cut off by the item's edge, so the item is made longer first, to the end of the curve
+    -- (the release time of Settings included), also when that runs over the start of the next item (his choice). Only when that is not
+    -- possible (a locked item) or did not work is the curve cut one tick before the edge as before.
+    -- Measured 18 Dec in REAPER: MIDI_SetItemExtents lengthens the MIDI source too (its end marker moves), D_LENGTH alone does not; and
+    -- MIDI_SetAllEvts with a stream read BEFORE the growth puts the old end marker back, so the source shrinks again (the triangles inside the
+    -- item, and nothing written after them is kept). So the item grows here, before read_stream, to the furthest point this write can reach:
+    -- the end of the curve, or the end of the release after it.
+    if edge and events[#events] then
+        local reach = events[#events].ppq
+        local lv = events[#events].value
+        if lv and math.abs(lv - 8192) > 8 and not S.glide_writing then
+            local from = (reach >= note.e) and reach or note.e
+            if S.hold_on then reach = math.max(reach, math.floor(reaper.MIDI_GetPPQPosFromProjTime(take, reaper.MIDI_GetProjTimeFromPPQPos(take, from) + S.hold_s) + 0.5))
+            else reach = math.max(reach, from + 1) end
+        end
+        reach = math.min(reach, lim)
+        if reach >= edge then S.item_grow(take, reach + 2); edge = S.item_last(take) end
+    end
     if edge and events[#events] and events[#events].ppq >= edge then
         local cut = {}
         for _, e in ipairs(events) do if e.ppq < edge - 1 then cut[#cut + 1] = e end end
