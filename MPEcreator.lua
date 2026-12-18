@@ -5180,6 +5180,8 @@ local function gui()
                 reaper.ImGui_Text(ctx, string.format("last write %.0f ms; preview refresh %.0f ms; box preview %.0f ms (%d CC events)", S.t_write or 0, S.t_cache or 0, S.t_prev or 0, S.n_events or 0))
                 reaper.ImGui_Text(ctx, string.format("Undo steps since the script started: %d (last: %s)", undo_count, undo_last))
                 reaper.ImGui_Text(ctx, (S.raw_state or "") .. "   " .. (S.lim_note or ""))
+                if reaper.ImGui_Button(ctx, "Capture##dcapture", 78, 19) then reaper.SetExtState("MPEcreator", "cmd", "capture", false) end
+                tip("Writes the curve of the selected note at every step of the edit (the History) to a file in the captures folder, for Claude to look at. Press it right after something went wrong. Changes nothing.")
                 bottom = reaper.ImGui_GetCursorPosY(ctx) - 12
             end
             reaper.ImGui_SetCursorPos(ctx, 8, bottom + 11)
@@ -5416,10 +5418,8 @@ local function gui()
                 end
                 reaper.ImGui_EndChild(ctx)
             end
-            local cap = at("btn_capture", { x = 8, y = lst.y + lst.h + 6, w = 78, h = 19 })
-            if reaper.ImGui_Button(ctx, "Capture##hcapture", cap.w, cap.h) then reaper.SetExtState("MPEcreator", "cmd", "capture", false) end
-            tip("Writes the curve of the selected note at every step of this edit to a file in the captures folder, for Claude to look at. Press it right after something went wrong. Changes nothing.")
-            local sb = HL.status or { x = 8, y = lst.y + lst.h + 34, w = S.win_w - 16, h = 66 }
+            -- (the Capture button moved to the diagnostics of the Settings page, 18 Dec 2026, his decision: it is for finding problems only)
+            local sb = HL.status or { x = 8, y = lst.y + lst.h + 6, w = S.win_w - 16, h = 66 }
             status_box(sb.x, sb.y, sb.w, sb.h)          -- the same red box as on the main page
         end
         if on_settings or S.test_both then settings_page() end
