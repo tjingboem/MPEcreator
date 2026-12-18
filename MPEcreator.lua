@@ -558,7 +558,7 @@ S.mpe_span = function(take, n, ch)
 end
 S.refused_msg = function()
     if S.ws_fail then return "not written: the MIDI did not come back as written, the old MIDI was restored (" .. S.ws_fail .. ")" end
-    return "refused: no free member channel (2-16) left in this take; " .. (S.refuse_why or "")
+    return "refused: " .. (S.refuse_why or "no free member channel (2-16) left in this take")
 end
 local function choose_channel(take, note)
     S.ws_fail = nil
@@ -581,23 +581,51 @@ local function choose_channel(take, note)
     if note.ch >= 1 and not busy[note.ch] then return note.ch end
     for ch in pairs(cache.chan_used) do used[ch] = true end
     for ch = 1, 15 do if not used[ch] then return ch end end
-    if mpe_ch1 then          -- an MPE score uses many channels: a member channel with no note sounding at that time (2 ticks room on both sides)
-        local last = {}
-        for _, n in ipairs(cache.notes) do if n.ch >= 1 and n.e <= note.s - 2 then last[n.ch] = math.max(last[n.ch] or -1, n.e) end end
-        local best
+    -- Corrections #62 (18 Dec 2026, his choice: "free at that moment"): every channel is used somewhere in the take (a dense item), so the note
+    -- takes a member channel that is free WHILE IT SOUNDS: no other note on it from just before this note's start to the end of its release
+    -- (the last pitch is held for the release time, the sound still rings), the other notes counted with their own release too, and no pitch
+    -- bend of another curve in that stretch. The channel that was quiet longest wins.
+    local function ticks(at, sec) return math.floor(reaper.MIDI_GetPPQPosFromProjTime(take, reaper.MIDI_GetProjTimeFromPPQPos(take, at) + sec) + 0.5) - at end
+    local function rel_of(n) return S.hold_on and math.max(2, ticks(n.e, S.hold_s or 2)) or 2 end
+    local lo, hi = note.s - 2, note.e + rel_of(note)
+    local last, others = {}, 0
+    for i, n in ipairs(cache.notes) do
+        if i - 1 ~= note.idx then
+            if n.ch >= 1 and n.e <= note.s - 2 then last[n.ch] = math.max(last[n.ch] or -1, n.e) end
+            if n.s - 2 < hi and n.e + rel_of(n) > lo then others = others + 1 end
+        end
+    end
+    local best
+    for ch = 1, 15 do
+        local free = true
+        for i, n in ipairs(cache.notes) do
+            if i - 1 ~= note.idx and n.ch == ch and n.s - 2 < hi and n.e + rel_of(n) > lo then free = false break end
+        end
+        if free then
+            for _, e in ipairs(cache.ev[ch] or {}) do if e.ppq > lo and e.ppq < hi then free = false break end end
+        end
+        if free and (not best or (last[ch] or -1) < (last[best] or -1)) then best = ch end
+    end
+    if best then return best end
+    if mpe_ch1 then          -- an MPE score: a member channel with no note sounding at that time (2 ticks room on both sides), release not counted
+        local best1
         for ch = 1, 15 do
             local free = true
             for i, n in ipairs(cache.notes) do
                 if i - 1 ~= note.idx and n.ch == ch and n.s < note.e + 2 and n.e + 2 > note.s then free = false break end
             end
-            if free and (not best or (last[ch] or -1) < (last[best] or -1)) then best = ch end          -- the channel that was quiet longest
+            if free and (not best1 or (last[ch] or -1) < (last[best1] or -1)) then best1 = ch end
         end
-        if best then return best end
+        if best1 then return best1 end
     end
-    local over, list = 0, {}
-    for i, n in ipairs(cache.notes) do if i - 1 ~= note.idx and n.ch == note.ch and overlaps(note.s, note.e, n.s, n.e) then over = over + 1 end end
-    for ch = 0, 15 do if used[ch] then list[#list + 1] = tostring(ch + 1) end end
-    S.refuse_why = string.format("this note is on channel %d (%d note(s) overlap it on that channel); channels in use: %s", note.ch + 1, over, table.concat(list, ","))
+    -- refused: say why and what helps (his idea: a warning with a way out)
+    if S.hold_on then
+        S.refuse_why = string.format("no member channel (2-16) is free while this note sounds, its release of %.1f s included: %d other note(s) sound in that time. "
+            .. "Make the release time shorter (Settings), or spread the notes over two items.", S.hold_s or 2, others)
+    else
+        S.refuse_why = string.format("no member channel (2-16) is free while this note sounds: %d other note(s) sound at the same time. "
+            .. "Spread the notes over two items.", others)
+    end
     return nil
 end
 
@@ -4008,7 +4036,7 @@ local function frame()
                         else S.past_push(st.take, string.format("channel %d -> %d", cs.ch + 1, to + 1)) end
                     end
                 elseif not to then
-                    S.status = "this note has no channel of its own and none is free: " .. (S.refuse_why or "all member channels are in use")
+                    S.status = "this note has no channel of its own: " .. (S.refuse_why or "all member channels are in use")
                 end
             end
         end

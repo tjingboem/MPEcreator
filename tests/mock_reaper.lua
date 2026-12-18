@@ -4219,5 +4219,40 @@ reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
 check((ITEMEXT.P_NOTES or ""):find("MPEcreator Connect!  connections=7 reach=3 seeds=11,22,33 shapes=[^ ]+ unconnected=0%%$") ~= nil, "(134) Connect!: the line in the item notes (" .. tostring(ITEMEXT.P_NOTES) .. ")")
 want_tool = 1; step(4)
 end
+do
+-- (135) Corrections #62 (18 Dec 2026, his choice "free at that moment"): in a dense take that uses every channel somewhere, a note takes a
+-- member channel that is free while it sounds (its release included); when none is, the red line says why and what helps
+local SD = MPECREATOR_TEST.S()
+local hold_was, on_was = SD.hold_s, SD.hold_on
+SD.hold_on, SD.hold_s = true, 2.0
+MPECREATOR_TEST.reset_boxes()
+local function dense(later)
+  W.ccs = {}
+  W.notes = { { s = 20000, e = 21000, ch = 0, pitch = 60, sel = false },
+              { s = 20100, e = 20900, ch = 0, pitch = 64, sel = false }, { s = 20200, e = 20800, ch = 0, pitch = 67, sel = false } }
+  for c = 1, 15 do W.notes[#W.notes + 1] = { s = c * 100, e = c * 100 + 90, ch = c, pitch = 40 + c, sel = false } end
+  if later then for c = 1, 15 do W.notes[#W.notes + 1] = { s = 22000, e = 22500, ch = c, pitch = 70 + c % 10, sel = false } end end
+  want_tool = 1; step(3)
+  W.notes[1].sel = true; step(4)
+end
+dense(false)
+check(W.notes[1].ch >= 1, "(135) every channel used somewhere: the note still gets a member channel that is free at that time (" .. W.notes[1].ch .. ")")
+W.notes[1].sel = false; step(2)
+dense(true)
+check(W.notes[1].ch == 0, "(135) a note on every member channel within the release: the note stays")
+check((SD.status or ""):find("its release of 2.0 s included", 1, true) and (SD.status or ""):find("Make the release time shorter (Settings)", 1, true),
+  "(135) the red line says why and what helps (" .. tostring(SD.status) .. ")")
+W.notes[1].sel = false; step(2)
+SD.hold_s = 0.2
+dense(true)
+check(W.notes[1].ch >= 1, "(135) with a shorter release time the note gets a member channel (" .. W.notes[1].ch .. ")")
+W.notes[1].sel = false; step(2)
+SD.hold_on = false
+dense(true)
+check(W.notes[1].ch >= 1, "(135) without a release hold the note gets a member channel too (" .. W.notes[1].ch .. ")")
+SD.hold_s, SD.hold_on = hold_was, on_was
+W.notes[1].sel = false; MPECREATOR_TEST.reset_boxes(); step(2)
+W.ccs = {}; W.notes = { { s = 0, e = 960, ch = 0, pitch = 60, sel = false } }; step(3)
+end
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)
