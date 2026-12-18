@@ -22,6 +22,9 @@ R.MB = function() end
 R.CountTakes = function() return 1 end
 R.GetTake = function() return TAKE end
 R.GetMediaItemTake_Item = function() return ITEM end
+PROJNOTES = ""
+R.GetSetProjectNotes = function(_, set, v) if set then PROJNOTES = v end return PROJNOTES end
+R.MarkProjectDirty = R.MarkProjectDirty or function() end
 local ITEMV = { C_LOCK = 1, B_LOOPSRC = 0, D_POSITION = 10.0, D_LENGTH = 20.0 }          -- locked: the run-up of a first note is left out of the other tests
 R.GetMediaItemInfo_Value = function(_, k) return ITEMV[k] or 0 end
 R.SetMediaItemInfo_Value = function(_, k, v) ITEMV[k] = v; return true end
@@ -4188,6 +4191,33 @@ check(to2 ~= 0 and count(0, 0xE0) == 0 and count(0, 0xB0) == 0 and count(0, 0xD0
 W.notes[1].sel = false; MPECREATOR_TEST.reset_boxes(); step(2)
 reaper.GetSetMediaItemTakeInfo_String(nil, "P_EXT:MPEcreator_resets", "", true)
 W.ccs = {}; W.notes = { { s = 0, e = 960, ch = 0, pitch = 60, sel = false } }; step(3)
+end
+do
+-- (134) the journal (18 Dec 2026, his decision: item notes and project notes): an Apply in Freehand writes the steps and the notes,
+-- an applied Connect! the seeds, Reach, Unconnected, the shapes and the number of connections
+local SA = MPECREATOR_TEST.S()
+check(SA.journal ~= nil, "(134) Journal.lua is loaded")
+MPECREATOR_TEST.reset_boxes(); MPECREATOR_TEST.write_now(false)
+ITEMEXT.P_NOTES = "his text"; PROJNOTES = ""
+W.ccs = {}
+W.notes = { { s = 480, e = 1440, ch = 3, pitch = 60, sel = true } }
+want_tool = 1; want_limit = false; want_smooth = 0; step(8)
+SA.test_handles = false
+reaper.SetExtState("MPEcreator", "cmd", "edit_box", false); step(4)
+MPECREATOR_TEST.import({ entry = { kind = "curve", name = "x", points = { { t = 0, v = 0.5 }, { t = 0.5, v = 0.9 }, { t = 1, v = 0.5 } } } }); step(8)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+check((ITEMEXT.P_NOTES or ""):find("^his text\n%d+%-%d+%-%d+ %d+:%d+  MPEcreator Apply  notes=C4 ch4 steps=import x tool=Freehand$") ~= nil, "(134) Apply: the line in the item notes (" .. tostring(ITEMEXT.P_NOTES) .. ")")
+check(PROJNOTES:find("MPEcreator Apply  .-steps=import x") ~= nil, "(134) and in the project notes (" .. PROJNOTES .. ")")
+SA.test_handles = true
+MPECREATOR_TEST.reset_boxes(); MPECREATOR_TEST.write_now(true)
+ITEMEXT.P_NOTES = ""; PROJNOTES = ""
+W.ccs = {}; W.notes = {}
+for i = 1, 8 do W.notes[i] = { s = (i - 1) * 300, e = (i - 1) * 300 + 250, ch = (i - 1) % 4 + 1, pitch = 55 + (i * 5) % 12, sel = true } end
+want_tool = 6; step(8)
+MPECREATOR_TEST.autoconnect(11, 22, 33, 3, 0); step(10)
+reaper.SetExtState("MPEcreator", "cmd", "apply_box", false); step(8)
+check((ITEMEXT.P_NOTES or ""):find("MPEcreator Connect!  connections=7 reach=3 seeds=11,22,33 shapes=[^ ]+ unconnected=0%%$") ~= nil, "(134) Connect!: the line in the item notes (" .. tostring(ITEMEXT.P_NOTES) .. ")")
+want_tool = 1; step(4)
 end
 print(string.format("MOCK RESULT: %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

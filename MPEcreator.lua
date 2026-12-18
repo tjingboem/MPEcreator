@@ -131,6 +131,13 @@ do
         if not item then return end
         reaper.GetSetMediaItemInfo_String(item, "P_EXT:MPEcreator_ItemSettings",
             "b64:" .. R.b64enc(R.encode(c[1], c[2], c[3], c[4], c[5], c[6])), true)
+        -- the journal line of this Connect!: the seeds that were used, Reach, Unconnected, the allowed shapes, how many connections
+        local shapes, n = {}, 0
+        for name, on in pairs(c[6] or {}) do if on then shapes[#shapes + 1] = tostring(name) end end
+        table.sort(shapes)
+        for _, it in ipairs(G and G.items or {}) do if it.touched then n = n + 1 end end
+        S.journal_write(take, "Connect!", { seeds = string.format("%s,%s,%s", tostring(c[1]), tostring(c[2]), tostring(c[3])), reach = c[4],
+            unconnected = tostring(c[5]) .. "%", shapes = shapes, connections = n })
     end
     -- piece 4: settings that ReaSnap hands over when it reopens MPEcreator for a snapshot
     local pending = reaper.GetExtState("ReaSculpt_Registry", "pending_MPEcreator_settings")
@@ -2332,6 +2339,28 @@ local function boxes_sig(b)
     return table.concat(out, ";")
 end
 -- the note(s) a history step belongs to, as the History page shows it: "C4 ch2", or "3 notes" (pitch 60 = C4, as REAPER names it by default)
+-- Journal (18 Dec 2026, tjingboem: "both, item notes and project notes"): an Apply in Freehand / Points and an applied Connect! write one line into the
+-- item's notes and the project notes (the SWS Notes window shows both). Journal.lua sits next to this file (a copy of ReaTjingboem/lib/Journal.lua);
+-- without it nothing is written. In S: the main chunk is at Lua's 200-locals limit.
+S.journal = (function()
+    local ok, mod = pcall(dofile, dir .. "Journal.lua")
+    if ok and type(mod) == "table" then return mod end
+    S.journal_err = "Journal.lua could not be loaded from " .. dir .. " (" .. tostring(mod) .. ")"
+    return nil
+end)()
+S.journal_write = function(take, action, settings)          -- a failure is kept in S.journal_err; the Apply status names it (journal_note)
+    if not S.journal then return end
+    if not take then S.journal_err = "no take"; return end
+    local ok, err = pcall(function()
+        local item = reaper.GetMediaItemTake_Item(take)
+        if not item then error("the take has no item") end
+        S.journal.write(item, "MPEcreator", action, settings)
+    end)
+    S.journal_err = (not ok) and tostring(err) or S.journal_err
+end
+S.journal_note = function()          -- appended to the status of an Apply: nothing when the journal works
+    return S.journal_err and ("; journal not written: " .. S.journal_err) or ""
+end
 S.note_label = function(take, notes)
     local NN = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }
     if not notes then
@@ -2532,6 +2561,19 @@ S.sess_apply = function(take)
         if n then fix_box(take, n) end
     end
     local steps = s.pos - (s.base or 1)
+    if steps > 0 then          -- the journal line: the steps of this edit and the notes they touched
+        local names, notes = {}, {}
+        for i = (s.base or 1) + 1, s.pos do
+            local h = s.hist[i]
+            if h and not h.applied and h.name then names[#names + 1] = h.name end
+        end
+        for _, nt in ipairs(s.touched) do
+            local n = find_note(take, nt)
+            local lb = n and S.note_label(take, { n })
+            if lb then notes[#notes + 1] = lb end
+        end
+        S.journal_write(take, "Apply", { steps = table.concat(names, "; "), notes = table.concat(notes, "; "), tool = (S.tool == 4) and "Points" or "Freehand" })
+    end
     S.isel_apply(take)
     written = nil
     local n0 = #s.hist
@@ -2539,7 +2581,7 @@ S.sess_apply = function(take)
     if #s.hist == n0 then s.pos = #s.hist end
     s.hist[s.pos].applied = true
     S.sess_close(take, s.pos)
-    S.status = (steps > 0 and string.format("applied: %d step(s), the lines are final, the boxes fit them", steps) or "applied") .. (erased > 0 and "; the curve outside the moved box is erased (Undo brings it back)" or "")
+    S.status = (steps > 0 and string.format("applied: %d step(s), the lines are final, the boxes fit them", steps) or "applied") .. (erased > 0 and "; the curve outside the moved box is erased (Undo brings it back)" or "") .. S.journal_note()
 end
 end
 -- Capture (History page): what the selected note's curve was at every step of the edit session, written to a text file in captures/, so a
@@ -3119,7 +3161,7 @@ do
         if glide and glide.ac and glide.written then S.rs.write_item(take, glide) end
         local steps = S.gsess and (S.gsess.pos - 1) or 0
         glide, written, S.gsess = nil, nil, nil
-        S.status = string.format("applied: the connections of step %d are final", steps + 1)
+        S.status = string.format("applied: the connections of step %d are final", steps + 1) .. S.journal_note()
     end
 end
 cancel_stroke = function(take)
