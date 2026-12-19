@@ -8,7 +8,7 @@ Heading 1 and 2 dark blue (#1f3864) with a blue rule (#2e75b6) below, Heading 3 
 black serif, "user guide" in big blue, "tjingboem productions" and the month; tables 6.69 in wide, header row dark blue with white
 bold text, first column shaded light blue (#d0e4f5) and bold, 9 pt text, thin grey borders.
 
-Usage: make_manual.py <draft.md> <out.odt> [Month Year]
+Usage: make_manual.py <draft.md> <out.odt> [Month Year] [subtitle, default "user guide"]
 Source markup (a small subset; "> " lines = paragraphs of a white box): '# ' title, '## ' chapter (Heading 1), '### ' section (Heading 2), '- ' bullet, '| a | b |' table
 (second line '|---|' marks the header row), '**bold**' inside a line. A line starting 'Draft text' is skipped. The first chapter
 starts on a new page.
@@ -18,6 +18,7 @@ from xml.sax.saxutils import escape
 
 src, dst = sys.argv[1], sys.argv[2]
 month = sys.argv[3] if len(sys.argv) > 3 else datetime.date.today().strftime('%B %Y')
+subtitle = sys.argv[4] if len(sys.argv) > 4 else 'user guide'
 
 lines = open(src, encoding='utf8').read().split('\n')
 title = 'MPEcreator'
@@ -117,6 +118,18 @@ for kind, d in blocks:
             avg = sum(lens) / len(lens)
             weights.append(min(max(avg, 7), 60) ** 0.8)
         s = sum(weights); widths = [w / s * TOTAL for w in weights]
+        # a column is never narrower than its longest word (9 pt bold, about 0.075 in a letter, plus the padding),
+        # so names such as "ScalaTuner" are not broken; the room comes from the other columns
+        need = [max([len(w) for r in rows if j < len(r) for w in re.sub(r'[*`]', '', r[j]).split()] or [0]) * 0.075 + 0.2
+                for j in range(ncol)]
+        for _ in range(3):
+            fix = [j for j in range(ncol) if widths[j] < need[j]]
+            if not fix: break
+            for j in fix: widths[j] = need[j]
+            free = [j for j in range(ncol) if j not in fix]
+            if not free: break
+            rest = TOTAL - sum(widths[j] for j in fix); fs = sum(widths[j] for j in free)
+            for j in free: widths[j] = widths[j] / fs * rest
         for j, w in enumerate(widths):
             auto.append('<style:style style:name="Col%d_%d" style:family="table-column"><style:table-column-properties style:column-width="%.4fin"/></style:style>' % (k, j, w))
         t = ['<table:table table:name="Table%d" table:style-name="HouseTbl">' % k]
@@ -205,8 +218,8 @@ TITLE_AUTO = (
   '<style:style style:name="HouseBold" style:family="paragraph" style:parent-style-name="Standard">' + tp(9, True) + '</style:style>'
   '<style:style style:name="HouseText" style:family="paragraph" style:parent-style-name="Standard">' + tp(9) + '</style:style>')
 
-title_page = ('<text:p text:style-name="TitleMain">%s</text:p><text:p text:style-name="TitleUserGuide">user guide</text:p>'
-              '<text:p text:style-name="TitleLine">tjingboem productions</text:p><text:p text:style-name="TitleLine">%s</text:p>' % (escape(title), escape(month)))
+title_page = ('<text:p text:style-name="TitleMain">%s</text:p><text:p text:style-name="TitleUserGuide">%s</text:p>'
+              '<text:p text:style-name="TitleLine">tjingboem productions</text:p><text:p text:style-name="TitleLine">%s</text:p>' % (escape(title), escape(subtitle), escape(month)))
 content = ('<?xml version="1.0" encoding="UTF-8"?><office:document-content %s office:version="1.2">' % NS + FONTS +
            '<office:automatic-styles>' + TITLE_AUTO + ''.join(auto) + '</office:automatic-styles>'
            '<office:body><office:text>' + title_page + ''.join(body) + '</office:text></office:body></office:document-content>')
